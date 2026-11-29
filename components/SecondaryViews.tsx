@@ -30,6 +30,7 @@ import {
   ShieldCheck,
   Shuffle,
   Smartphone,
+  Sprout,
   Star,
   Store,
   Sun,
@@ -258,11 +259,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const feedbackActive = soundEnabled || hapticsEnabled;
 
   const isPersonal = workspaceBadge === 'Personal';
-  const isDefaultStoreName = !business.name || business.name.trim() === 'My Store';
+  const isAgriculture = workspaceBadge === 'Agriculture';
+  const isDefaultStoreName =
+    !business.name ||
+    business.name.trim() === 'My Store' ||
+    business.name.trim() === 'Personal Profile' ||
+    business.name.trim() === 'Farm Profile';
   const displayShopName = isPersonal
     ? (isDefaultStoreName ? 'Personal Vault' : business.name.trim())
-    : (isDefaultStoreName ? 'Your Shop' : business.name.trim());
-  const shopConfirmTarget = (isPersonal && isDefaultStoreName ? 'Personal Vault' : (business.name || 'My Store')).trim();
+    : isAgriculture
+      ? (isDefaultStoreName ? 'My Farm' : business.name.trim())
+      : (isDefaultStoreName ? 'Your Shop' : business.name.trim());
+  const shopConfirmTarget = (
+    isPersonal && isDefaultStoreName
+      ? 'Personal Vault'
+      : isAgriculture && isDefaultStoreName
+        ? 'My Farm'
+        : (business.name || 'My Store')
+  ).trim();
   const maskedIdentity = maskContactIdentifier(verifiedPhone);
   const maskedShopMobile = maskContactIdentifier(mobileNumber);
   const lastBackupLabel = formatLastBackupLabel(lastBackupAtIso);
@@ -473,9 +487,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {/* Group 1: Shop / Personal */}
+      {/* Group 1: Shop / Personal / Farm */}
       <div>
-        <InsetSectionLabel>{isPersonal ? 'Personal' : 'Shop'}</InsetSectionLabel>
+        <InsetSectionLabel>
+          {isPersonal ? 'Personal' : isAgriculture ? 'Farm' : 'Shop'}
+        </InsetSectionLabel>
         <section className="ios27-inset-group rounded-[24px] divide-y divide-[var(--glass-border)] overflow-hidden">
           {onOpenBusinessProfile && (
             <button
@@ -488,19 +504,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               <span className="flex items-center gap-3 min-w-0">
                 <span className="w-8 h-8 rounded-[9px] bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
-                  {isPersonal ? <User className="w-4 h-4" /> : <Store className="w-4 h-4" />}
+                  {isPersonal ? (
+                    <User className="w-4 h-4" />
+                  ) : isAgriculture ? (
+                    <Sprout className="w-4 h-4" />
+                  ) : (
+                    <Store className="w-4 h-4" />
+                  )}
                 </span>
                 <span className="text-sm font-semibold text-[var(--ink)] truncate">
-                  {isPersonal ? 'Profile' : 'Shop Profile'}
+                  {isPersonal ? 'Profile' : isAgriculture ? 'Farm Profile' : 'Shop Profile'}
                 </span>
               </span>
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)] shrink-0 max-w-[155px]">
                 <span className="truncate">
-                  {!isPersonal && business.gstNumber
+                  {!isPersonal && !isAgriculture && business.gstNumber
                     ? business.gstNumber
-                    : isDefaultStoreName
-                      ? 'Set Name'
-                      : displayShopName}
+                    : isAgriculture && business.category && business.category !== 'General Store'
+                      ? business.category
+                      : isDefaultStoreName
+                        ? 'Set Name'
+                        : displayShopName}
                 </span>
                 <ChevronRight className="w-4 h-4 shrink-0" />
               </span>
@@ -764,7 +788,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Trash2 className="w-4 h-4" />
               </span>
               <span className="text-sm font-semibold text-[var(--credit-red)] truncate">
-                Reset Shop Data
+                {isPersonal
+                  ? 'Reset Personal Data'
+                  : isAgriculture
+                    ? 'Reset Farm Data'
+                    : 'Reset Shop Data'}
               </span>
             </span>
             <ChevronRight className="w-4 h-4 text-[var(--credit-red)] shrink-0" />
@@ -1198,19 +1226,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </DetentSheetOverlay>
 
-      {/* Sheet 4: Shop Mobile & UPI QR */}
+      {/* Sheet 4: Mobile & UPI QR */}
       <DetentSheetOverlay
         open={activeSheet === 'payments'}
         onClose={() => setActiveSheet(null)}
         title="UPI QR & Mobile"
-        subtitle="Used on reminder slips and GST bills"
+        subtitle={
+          isPersonal
+            ? 'Used on payment links and cards'
+            : isAgriculture
+              ? 'Used on farm buyer slips and payment links'
+              : 'Used on reminder slips and GST bills'
+        }
         initialDetent="peek"
         allowDetentToggle={false}
       >
         <div className="space-y-4">
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-[var(--ink-muted)]">
-              Shop Mobile Number
+              {isPersonal ? 'Your Mobile Number' : isAgriculture ? 'Farmer Mobile Number' : 'Shop Mobile Number'}
             </label>
             <div className="flex gap-2">
               <input
@@ -1244,14 +1278,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-[var(--ink-muted)]">
-              Shop UPI ID (VPA)
+              {isPersonal || isAgriculture ? 'UPI ID (VPA)' : 'Shop UPI ID (VPA)'}
             </label>
             <div className="flex gap-2">
               <input
                 type="text"
                 value={upiInput}
                 onChange={(e) => setUpiInput(e.target.value)}
-                placeholder="shopname@okicici"
+                placeholder={isPersonal || isAgriculture ? 'yourname@okicici' : 'shopname@okicici'}
                 className="flex-1 min-h-[46px] rounded-xl bg-[var(--surface-subtle)] px-3.5 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
               />
               <button
@@ -1346,21 +1380,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </DetentSheetOverlay>
 
-      {/* Sheet 6: Confirm Reset Shop Data (Requires typing Shop Name) */}
+      {/* Sheet 6: Confirm Reset Workspace Data */}
       <DetentSheetOverlay
         open={activeSheet === 'clear-data'}
         onClose={() => {
           setDangerConfirmInput('');
           setActiveSheet(null);
         }}
-        title="Reset Shop Data"
+        title={isPersonal ? 'Reset Personal Data' : isAgriculture ? 'Reset Farm Data' : 'Reset Shop Data'}
         subtitle={displayShopName}
         initialDetent="peek"
         allowDetentToggle={false}
       >
         <div className="space-y-4">
           <div className="rounded-2xl bg-[var(--credit-tint)] p-4 text-xs font-bold text-[var(--credit-red)] leading-relaxed">
-            This will permanently erase all parties, entries, bills, cashbook, staff logs, and stock items for{' '}
+            {isAgriculture
+              ? 'This will permanently erase all dealers, buyers, and synced entries for '
+              : isPersonal
+                ? 'This will permanently erase all contacts and entries for '
+                : 'This will permanently erase all parties, entries, bills, cashbook, staff logs, and stock items for '}
             <span className="underline">{shopConfirmTarget}</span>. Export a JSON backup first.
           </div>
 
@@ -1391,13 +1429,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     await onClearAll();
                     setDangerConfirmInput('');
                   },
-                  'All shop data cleared',
+                  isAgriculture ? 'Farm data cleared' : isPersonal ? 'Personal data cleared' : 'All shop data cleared',
                   true
                 )
               }
               className="min-h-[48px] rounded-2xl bg-[var(--credit-red)] text-white text-xs font-extrabold disabled:opacity-40 transition"
             >
-              {busyAction === 'clear' ? 'Resetting...' : 'Reset Shop Data'}
+              {busyAction === 'clear'
+                ? 'Resetting...'
+                : isAgriculture
+                  ? 'Reset Farm Data'
+                  : isPersonal
+                    ? 'Reset Personal Data'
+                    : 'Reset Shop Data'}
             </button>
             <button
               type="button"
@@ -1490,15 +1534,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 interface BusinessProfileViewProps {
   business: Business;
   isPersonal?: boolean;
+  isAgriculture?: boolean;
   canDeleteBusiness?: boolean;
   onBack: () => void;
   onSave: (patch: Partial<Business>) => Promise<void>;
   onDeleteBusiness?: () => Promise<void>;
 }
 
+function parseFarmAreaFromCategory(rawCat: string): { area: string; unit: 'Bigha' | 'Acre' } {
+  const match = String(rawCat || '').match(/^(\d+(?:\.\d+)?)\s*(Bigha|Acre)$/i);
+  if (match) {
+    return {
+      area: match[1],
+      unit: match[2].toLowerCase() === 'acre' ? 'Acre' : 'Bigha',
+    };
+  }
+  return { area: '', unit: 'Bigha' };
+}
+
 export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
   business,
   isPersonal = false,
+  isAgriculture = false,
   canDeleteBusiness = false,
   onBack,
   onSave,
@@ -1508,12 +1565,18 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
     !business.name ||
     business.name.trim() === 'My Store' ||
     business.name.trim() === 'My Shop' ||
-    business.name.trim() === 'Personal Profile';
-  const [name, setName] = useState(isPersonal && isDefaultStore ? '' : business.name);
+    business.name.trim() === 'Personal Profile' ||
+    business.name.trim() === 'Farm Profile';
+  const parsedFarmArea = parseFarmAreaFromCategory(business.category);
+  const [name, setName] = useState(
+    (isPersonal || isAgriculture) && isDefaultStore ? '' : business.name
+  );
   const [phone, setPhone] = useState(business.phone);
   const [gstNumber, setGstNumber] = useState(business.gstNumber);
   const [businessType, setBusinessType] = useState(business.businessType);
   const [category, setCategory] = useState(business.category);
+  const [farmLandArea, setFarmLandArea] = useState(parsedFarmArea.area);
+  const [farmLandUnit, setFarmLandUnit] = useState<'Bigha' | 'Acre'>(parsedFarmArea.unit);
   const [address, setAddress] = useState(business.address);
   const [email, setEmail] = useState(business.email);
   const [about, setAbout] = useState(business.about);
@@ -1528,9 +1591,16 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
   useBackStack(showCardModal, () => setShowCardModal(false));
   const gstCheck = verifyGstinChecksum(gstNumber);
 
+  const isNonRetail = isPersonal || isAgriculture;
   const cardDisplayName = isPersonal
     ? name.trim() || 'Personal Profile'
-    : name.trim() || 'My Shop';
+    : isAgriculture
+      ? name.trim() || 'Farm Profile'
+      : name.trim() || 'My Shop';
+
+  const farmAreaDisplay = farmLandArea.trim()
+    ? `${farmLandArea.trim()} ${farmLandUnit}`
+    : '';
 
   const handleSave = async () => {
     setFormError('');
@@ -1538,13 +1608,13 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
       setFormError('Enter a valid 10-digit Indian mobile number.');
       return;
     }
-    if (!isPersonal && gstNumber && !isValidGstNumber(gstNumber)) {
+    if (!isNonRetail && gstNumber && !isValidGstNumber(gstNumber)) {
       setFormError('GSTIN must be 15 valid characters (e.g. 27AABCU9603R1ZM).');
       return;
     }
     if (upiId && !isValidUpiId(upiId)) {
       setFormError(
-        isPersonal
+        isNonRetail
           ? 'Enter a valid UPI ID (e.g. yourname@okicici).'
           : 'Enter a valid UPI ID (e.g. shopname@okicici).'
       );
@@ -1553,15 +1623,24 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
     setSaving(true);
     try {
       await onSave({
-        name: isPersonal ? name.trim() || 'Personal Profile' : name.trim() || 'My Shop',
+        name: isPersonal
+          ? name.trim() || 'Personal Profile'
+          : isAgriculture
+            ? name.trim() || 'Farm Profile'
+            : name.trim() || 'My Shop',
         phone: phone.trim(),
         ...(isPersonal
           ? {}
-          : {
-              gstNumber: gstNumber.trim().toUpperCase(),
-              businessType: businessType.trim(),
-              category: category.trim(),
-            }),
+          : isAgriculture
+            ? {
+                businessType: 'Agriculture & Farming',
+                category: farmLandArea.trim() ? `${farmLandArea.trim()} ${farmLandUnit}` : '',
+              }
+            : {
+                gstNumber: gstNumber.trim().toUpperCase(),
+                businessType: businessType.trim(),
+                category: category.trim(),
+              }),
         address: address.trim(),
         email: email.trim(),
         about: about.trim(),
@@ -1590,12 +1669,14 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
           </button>
           <div>
             <h1 className="font-display text-2xl font-extrabold tracking-tight text-[var(--ink)]">
-              {isPersonal ? 'Personal Profile' : 'Shop Profile'}
+              {isPersonal ? 'Personal Profile' : isAgriculture ? 'Farm Profile' : 'Shop Profile'}
             </h1>
             <p className="text-xs font-medium text-[var(--ink-muted)]">
               {isPersonal
                 ? 'Your personal details and UPI payment card'
-                : 'Store details, GSTIN, and visiting card'}
+                : isAgriculture
+                  ? 'Farmer name, village, land area and UPI details'
+                  : 'Store details, GSTIN, and visiting card'}
             </p>
           </div>
         </div>
@@ -1610,7 +1691,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
         </button>
       </div>
 
-      {/* Profile / Business Card Preview */}
+      {/* Profile / Farm / Business Card Preview */}
       <div className="ios27-pass-indigo rounded-[22px] p-5 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -1622,21 +1703,26 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
               <p className="text-xs opacity-90">
                 {isPersonal
                   ? about.trim() || 'Personal Ledger'
-                  : `${category || 'General Store'} · ${businessType || 'Retail'}`}
+                  : isAgriculture
+                    ? [farmAreaDisplay, address.trim()].filter(Boolean).join(' · ') || 'Agriculture & Farming'
+                    : `${category || 'General Store'} · ${businessType || 'Retail'}`}
               </p>
             </div>
           </div>
           {isPersonal ? (
             <User className="w-6 h-6 opacity-80" />
+          ) : isAgriculture ? (
+            <Sprout className="w-6 h-6 opacity-80" />
           ) : (
             <Building2 className="w-6 h-6 opacity-80" />
           )}
         </div>
         <div className="text-xs space-y-1 opacity-95 pt-2">
           {phone && <p className="font-tabular">Mobile: +91 {phone}</p>}
-          {!isPersonal && gstNumber && <p className="font-tabular">GSTIN: {gstNumber}</p>}
+          {!isNonRetail && gstNumber && <p className="font-tabular">GSTIN: {gstNumber}</p>}
           {upiId && <p className="font-tabular">UPI: {upiId}</p>}
-          {address && <p>{address}</p>}
+          {address && !isAgriculture && <p>{address}</p>}
+          {isAgriculture && about && <p>{about}</p>}
         </div>
       </div>
 
@@ -1645,13 +1731,19 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-              {isPersonal ? 'Full Name' : 'Business / Shop Name'}
+              {isPersonal ? 'Full Name' : isAgriculture ? 'Farmer Name' : 'Business / Shop Name'}
             </label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder={isPersonal ? 'Enter your full name' : 'Enter shop name'}
+              placeholder={
+                isPersonal
+                  ? 'Enter your full name'
+                  : isAgriculture
+                    ? 'Enter farmer name'
+                    : 'Enter shop name'
+              }
               className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
             />
           </div>
@@ -1668,7 +1760,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
               className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-tabular font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
             />
           </div>
-          {!isPersonal && (
+          {!isNonRetail && (
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
                 GST Number
@@ -1695,19 +1787,58 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
               )}
             </div>
           )}
+
+          {isAgriculture && (
+            <div>
+              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                Total Land Area
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={farmLandArea}
+                  onChange={(e) => setFarmLandArea(e.target.value)}
+                  placeholder="e.g. 12"
+                  className="flex-1 min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-tabular font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
+                />
+                <div className="grid grid-cols-2 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 shrink-0">
+                  {(['Bigha', 'Acre'] as const).map((unit) => (
+                    <button
+                      key={unit}
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        setFarmLandUnit(unit);
+                      }}
+                      className={`min-h-[36px] px-3 rounded-xl text-xs font-bold transition ${
+                        farmLandUnit === unit
+                          ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                          : 'text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      {unit}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-              UPI ID {isPersonal ? '(for payment QR)' : ''}
+              UPI ID {isNonRetail ? '(for payment QR)' : ''}
             </label>
             <input
               type="text"
               value={upiId}
               onChange={(e) => setUpiId(e.target.value)}
-              placeholder={isPersonal ? 'yourname@okicici' : 'shopname@okicici'}
+              placeholder={isNonRetail ? 'yourname@okicici' : 'shopname@okicici'}
               className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
             />
           </div>
-          {!isPersonal && (
+          {!isNonRetail && (
             <>
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
@@ -1737,19 +1868,29 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
 
         <div>
           <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-            {isPersonal ? 'Address / City (Optional)' : 'Shop Address'}
+            {isPersonal
+              ? 'Address / City (Optional)'
+              : isAgriculture
+                ? 'Village / City'
+                : 'Shop Address'}
           </label>
           <input
             type="text"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            placeholder={isPersonal ? 'City or home area' : 'Main Market Road'}
+            placeholder={
+              isPersonal
+                ? 'City or home area'
+                : isAgriculture
+                  ? 'Village, Tehsil or City'
+                  : 'Main Market Road'
+            }
             className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
           />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          {!isPersonal && (
+          {!isNonRetail && (
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">Email</label>
               <input
@@ -1760,16 +1901,24 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
               />
             </div>
           )}
-          <div className={isPersonal ? 'sm:col-span-2' : ''}>
+          <div className={isNonRetail ? 'sm:col-span-2' : ''}>
             <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-              {isPersonal ? 'About / Note (Optional)' : 'About Shop'}
+              {isPersonal
+                ? 'About / Note (Optional)'
+                : isAgriculture
+                  ? 'About Farm (Optional)'
+                  : 'About Shop'}
             </label>
             <input
               type="text"
               value={about}
               onChange={(e) => setAbout(e.target.value)}
               placeholder={
-                isPersonal ? 'Short bio or payment note' : 'Fresh groceries & daily essentials'
+                isPersonal
+                  ? 'Short bio or payment note'
+                  : isAgriculture
+                    ? 'Main crops or farm note'
+                    : 'Fresh groceries & daily essentials'
               }
               className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
             />
@@ -1790,7 +1939,9 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
               ? 'Saved ✓'
               : isPersonal
                 ? 'Save Profile'
-                : 'Save Shop Profile'}
+                : isAgriculture
+                  ? 'Save Farm Profile'
+                  : 'Save Shop Profile'}
         </button>
 
         {canDeleteBusiness && onDeleteBusiness && (
@@ -1801,15 +1952,15 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                 onClick={() => setConfirmDeleteBiz(true)}
                 className="w-full min-h-[44px] rounded-xl bg-[var(--credit-tint)] text-xs font-bold text-[var(--credit-red)] active:scale-95 transition"
               >
-                {isPersonal
+                {isNonRetail
                   ? `Delete Workspace (${cardDisplayName})`
                   : `Delete This Business (${business.name})`}
               </button>
             ) : (
               <div className="rounded-2xl bg-[var(--credit-tint)] p-3.5 space-y-2.5">
                 <p className="text-xs font-bold text-[var(--credit-red)] text-center">
-                  {isPersonal
-                    ? `Delete ${cardDisplayName} and all its personal entries?`
+                  {isNonRetail
+                    ? `Delete ${cardDisplayName} and all its entries?`
                     : `Delete ${business.name} and all its customers, bills & stock?`}
                 </p>
                 <div className="grid grid-cols-2 gap-2">
@@ -1848,7 +1999,13 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
       <DetentSheetOverlay
         open={showCardModal}
         onClose={() => setShowCardModal(false)}
-        title={isPersonal ? 'Personal Payment Card' : 'Digital Visiting Card'}
+        title={
+          isPersonal
+            ? 'Personal Payment Card'
+            : isAgriculture
+              ? 'Farmer Contact & UPI Card'
+              : 'Digital Visiting Card'
+        }
         subtitle={cardDisplayName}
         initialDetent="peek"
       >
@@ -1856,7 +2013,11 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
           <div className="ios27-pass-indigo rounded-[24px] p-5 space-y-2 text-left">
             <p className="font-display text-xl font-extrabold">{cardDisplayName}</p>
             <p className="text-xs opacity-90">
-              {isPersonal ? about || 'Personal Ledger' : about || category}
+              {isPersonal
+                ? about || 'Personal Ledger'
+                : isAgriculture
+                  ? [farmAreaDisplay, about].filter(Boolean).join(' · ') || 'Agriculture & Farming'
+                  : about || category}
             </p>
             {phone && <p className="text-xs font-tabular">Mobile: +91 {phone}</p>}
             {address && <p className="text-xs">{address}</p>}
@@ -1868,10 +2029,10 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
           )}
           <a
             href={`https://wa.me/?text=${encodeURIComponent(
-              isPersonal
-                ? `${cardDisplayName}${phone ? ` · Mobile +91 ${phone}` : ''}${
-                    address ? ` · ${address}` : ''
-                  }${upiId ? ` · Pay via UPI: ${upiId}` : ''}`
+              isPersonal || isAgriculture
+                ? `${cardDisplayName}${farmAreaDisplay ? ` (${farmAreaDisplay})` : ''}${
+                    phone ? ` · Mobile +91 ${phone}` : ''
+                  }${address ? ` · ${address}` : ''}${upiId ? ` · Pay via UPI: ${upiId}` : ''}`
                 : `Visit ${cardDisplayName}${phone ? ` · Call +91 ${phone}` : ''}${
                     address ? ` · ${address}` : ''
                   }${upiId ? ` · Pay UPI: ${upiId}` : ''}`
@@ -1894,6 +2055,7 @@ interface AccountSummaryViewProps {
   transactions: LedgerTransaction[];
   showBackButton?: boolean;
   isPersonal?: boolean;
+  isAgriculture?: boolean;
   onBack: () => void;
   onExportJson: () => void;
   onExportCsv: () => void;
@@ -1904,12 +2066,13 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
   transactions,
   showBackButton = true,
   isPersonal = false,
+  isAgriculture = false,
   onBack,
   onExportJson,
   onExportCsv,
 }) => {
   const isPersonalMode =
-    isPersonal || accounts.every((a) => !a.kind || a.kind === 'customer');
+    isPersonal || (!isAgriculture && accounts.every((a) => !a.kind || a.kind === 'customer'));
   const customers = accounts.filter((a) => a.kind === 'customer');
   const suppliers = accounts.filter((a) => a.kind === 'supplier');
   const custDue = customers.filter((a) => a.balance > 0).reduce((s, a) => s + a.balance, 0);
@@ -1944,16 +2107,20 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
       <div className="ios27-inset-group rounded-[22px] p-5 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-base font-extrabold text-[var(--ink)]">
-            {isPersonalMode ? 'People (Receivable)' : 'Customer Accounts'}
+            {isPersonalMode
+              ? 'People (Receivable)'
+              : isAgriculture
+                ? 'Crop Buyers (Receivable)'
+                : 'Customer Accounts'}
           </h2>
           <span className="text-xs font-semibold text-[var(--ink-muted)] font-tabular">
-            {customers.length} {isPersonalMode ? 'people' : 'customers'}
+            {customers.length} {isPersonalMode ? 'people' : isAgriculture ? 'buyers' : 'customers'}
           </span>
         </div>
         <div className="grid grid-cols-2 gap-3 font-tabular">
           <div className="rounded-2xl bg-[var(--debit-tint)] p-4 truncate">
             <p className="text-xs font-bold text-[var(--debit-green)]">
-              {isPersonalMode ? 'You Will Get' : 'Receivable'}
+              {isPersonalMode || isAgriculture ? 'You Will Get' : 'Receivable'}
             </p>
             <p className="text-base sm:text-xl font-extrabold text-[var(--debit-green)] mt-0.5 truncate whitespace-nowrap">
               {custDue >= 10000000 ? formatINRCompact(custDue) : formatINR(custDue)}
@@ -1961,7 +2128,7 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
           </div>
           <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-4 truncate">
             <p className="text-xs font-bold text-[var(--ink-muted)]">
-              {isPersonalMode ? 'Advance Paid' : 'Advance'}
+              {isPersonalMode || isAgriculture ? 'Advance Paid' : 'Advance'}
             </p>
             <p className="text-base sm:text-xl font-extrabold text-[var(--ink)] mt-0.5 truncate whitespace-nowrap">
               {custAdv >= 10000000 ? formatINRCompact(custAdv) : formatINR(custAdv)}
@@ -1973,17 +2140,21 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
       <div className="ios27-inset-group rounded-[22px] p-5 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-base font-extrabold text-[var(--ink)]">
-            {isPersonalMode ? 'People (Payable)' : 'Supplier Accounts'}
+            {isPersonalMode
+              ? 'People (Payable)'
+              : isAgriculture
+                ? 'Dealers & Suppliers (Payable)'
+                : 'Supplier Accounts'}
           </h2>
           <span className="text-xs font-semibold text-[var(--ink-muted)] font-tabular">
-            {suppliers.length} {isPersonalMode ? 'people' : 'suppliers'}
+            {suppliers.length} {isPersonalMode ? 'people' : isAgriculture ? 'dealers' : 'suppliers'}
           </span>
         </div>
         <p className="text-base sm:text-2xl font-extrabold font-tabular text-[var(--credit-red)] truncate whitespace-nowrap">
           {suppDue >= 10000000 ? formatINRCompact(suppDue) : formatINR(suppDue)}
         </p>
         <p className="text-xs text-[var(--ink-muted)] font-tabular">
-          Total recorded ledger entries across this ledger: {transactions.length}
+          Total recorded entries: {transactions.length}
         </p>
       </div>
 

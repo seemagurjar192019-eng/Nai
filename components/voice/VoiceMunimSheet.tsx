@@ -41,6 +41,7 @@ export interface VoiceMunimSheetProps {
     items: BillLineItem[];
   }) => void;
   onInterestLoanSaved?: () => void;
+  onAgriEntrySaved?: (target: 'home' | 'labour' | 'dealers') => void;
 }
 
 /**

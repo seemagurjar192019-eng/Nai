@@ -2,7 +2,17 @@
 
 import React from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { Activity, Home, NotebookPen, Percent, Receipt, Settings, Users } from 'lucide-react';
+import {
+  Activity,
+  Briefcase,
+  Home,
+  NotebookPen,
+  Percent,
+  Receipt,
+  Settings,
+  Store,
+  Users,
+} from 'lucide-react';
 import { haptics } from '@/utils/haptics';
 import { MunimVoiceOrb } from '../voice/MunimVoiceOrb';
 import {
@@ -12,7 +22,7 @@ import {
 } from '../motion/SpatialMotionEngine';
 import type { PersonaCapabilities } from '@/lib/persona';
 
-export type DockDestination = 'home' | 'interest' | 'bills' | 'overdue' | 'settings';
+export type DockDestination = 'home' | 'interest' | 'labour' | 'bills' | 'overdue' | 'settings';
 
 export interface BottomSpatialDockProps {
   activeDestination: DockDestination;
@@ -123,12 +133,19 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
               icon: Percent,
               onClick: onSelectBills,
             })
-          : renderDockButton({
-              id: 'bills',
-              label: 'Ledger',
-              icon: BillsIcon,
-              onClick: onSelectBills,
-            })}
+          : capabilities.focus === 'mandi'
+            ? renderDockButton({
+                id: 'labour',
+                label: 'Labour',
+                icon: Briefcase,
+                onClick: onSelectBills,
+              })
+            : renderDockButton({
+                id: 'bills',
+                label: 'Ledger',
+                icon: BillsIcon,
+                onClick: onSelectBills,
+              })}
 
         {/* Centered Elevated Voice Munim Orb */}
         <div className="flex items-center justify-center -mt-4 px-1 relative z-20 shrink-0">
@@ -136,14 +153,14 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
             size="dock"
             listening={voiceModalOpen}
             onClick={onOpenVoice}
-            ariaLabel="Open Voice Munim Transaction Entry"
+            ariaLabel="Open Voice Entry"
           />
         </div>
 
         {renderDockButton({
           id: 'overdue',
-          label: 'Contacts',
-          icon: OverdueIcon,
+          label: capabilities.focus === 'mandi' ? 'Dealers' : 'Contacts',
+          icon: capabilities.focus === 'mandi' ? Store : OverdueIcon,
           onClick: onSelectOverdue,
         })}
         {renderDockButton({

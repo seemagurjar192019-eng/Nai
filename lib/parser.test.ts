@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   TEST_CASES,
   amountToHinglishWords,
+  parseAgricultureVoicePhrase,
   parseHinglishEntry,
   parseVoiceCommand,
 } from './bolbahi-parser';
@@ -368,4 +369,59 @@ test('formatINRCompact formats amounts in lakhs, crores, and thousands per Maste
   assert.equal(formatINRCompact(125000), '₹1.25L');
   assert.equal(formatINRCompact(10000000), '₹1Cr');
 });
+
+test('parseAgricultureVoicePhrase parses fertilizer credit, labour work, advance, and harvest sale', () => {
+  const urea = parseAgricultureVoicePhrase(
+    '4 bags urea 1100 for Wheat on credit from Sharma Krishi Kendra'
+  );
+  assert.ok(urea && urea.kind === 'expense');
+  if (urea && urea.kind === 'expense') {
+    assert.equal(urea.category, 'fertilizer');
+    assert.equal(urea.amount, 1100);
+    assert.equal(urea.cropName, 'Wheat');
+    assert.equal(urea.quantityNote, '4 Bags Urea');
+    assert.equal(urea.paymentMode, 'dealer_credit');
+    assert.equal(urea.dealerName, 'Sharma Krishi Kendra');
+  }
+
+  const labour = parseAgricultureVoicePhrase('Ramesh 1 day work on Wheat 400');
+  assert.ok(labour && labour.kind === 'labour');
+  if (labour && labour.kind === 'labour') {
+    assert.equal(labour.workerName, 'Ramesh');
+    assert.equal(labour.daysWorked, 1);
+    assert.equal(labour.cropName, 'Wheat');
+    assert.equal(labour.amount, 400);
+  }
+
+  const adv = parseAgricultureVoicePhrase('Gave 500 advance to Ramesh');
+  assert.ok(adv && adv.kind === 'worker_advance');
+  if (adv && adv.kind === 'worker_advance') {
+    assert.equal(adv.workerName, 'Ramesh');
+    assert.equal(adv.amount, 500);
+  }
+
+  const sale = parseAgricultureVoicePhrase('Sold 20 quintal Wheat at 2400');
+  assert.ok(sale && sale.kind === 'sale');
+  if (sale && sale.kind === 'sale') {
+    assert.equal(sale.qty, 20);
+    assert.equal(sale.unit, 'Quintal');
+    assert.equal(sale.cropName, 'Wheat');
+    assert.equal(sale.ratePerUnit, 2400);
+    assert.equal(sale.netAmount, 48000);
+    assert.equal(sale.paymentMode, 'cash');
+  }
+
+  const saleCredit = parseVoiceCommand('Sold 15 bags Soybean at 2200 to Patel Traders on credit', {
+    mode: 'agriculture',
+  });
+  assert.equal(saleCredit.intent, 'agriculture_entry');
+  if (saleCredit.intent === 'agriculture_entry' && saleCredit.agri.kind === 'sale') {
+    assert.equal(saleCredit.agri.unit, 'Bags');
+    assert.equal(saleCredit.agri.cropName, 'Soybean');
+    assert.equal(saleCredit.agri.netAmount, 33000);
+    assert.equal(saleCredit.agri.paymentMode, 'vyapari_credit');
+    assert.equal(saleCredit.agri.buyerName, 'Patel Traders');
+  }
+});
+
 

@@ -16,5 +16,6 @@ export type MainTab =
   | 'stock'
   | 'account-summary'
   | 'more'
-  | 'interest';
+  | 'interest'
+  | 'labour';
 export type CashKhataSegment = 'customer' | 'supplier' | 'galla';

@@ -118,12 +118,22 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
 
   const absNet = Math.abs(netBalance);
   const netSign = netBalance < 0 ? '-' : '';
+  const isDefaultBizName =
+    !business.name ||
+    business.name.trim() === 'My Store' ||
+    business.name.trim() === 'My Shop' ||
+    business.name.trim() === 'Personal Profile' ||
+    business.name.trim() === 'Farm Profile';
   const headerTitle =
     capabilities.focus === 'personal'
-      ? !business.name || business.name.trim() === 'My Store'
+      ? isDefaultBizName
         ? 'Personal Ledger'
         : business.name
-      : business.name || 'My Store';
+      : capabilities.focus === 'mandi'
+        ? isDefaultBizName
+          ? 'Agriculture & Farming'
+          : business.name
+        : business.name || 'My Store';
   const initialLetter = (headerTitle || 'U').charAt(0).toUpperCase();
 
   // Auto-focus search input cleanly when Search Mode opens

@@ -49,11 +49,11 @@ export const PERSONA_OPTIONS: PersonaOptionMeta[] = [
   },
   {
     id: 'mandi',
-    title: 'Mandi / Grain Trade',
-    subtitle: 'Bag count, weight, grower accounts & commission math',
-    badge: 'Mandi',
-    accentHex: '#D97706',
-    tintBg: '#FEF3C7',
+    title: 'Agriculture & Farming',
+    subtitle: 'Crops, labour, inputs & harvest profit',
+    badge: 'Agriculture',
+    accentHex: '#15803D',
+    tintBg: '#DCFCE7',
   },
   {
     id: 'wholesale',
@@ -147,21 +147,21 @@ export function getPersonaAdaptation(
     case 'mandi':
       return {
         activeFocus: 'mandi',
-        focusBadge: 'Mandi / Vyapari',
-        heroCaption: 'Bags · Weight · Commission Ledger',
-        quickNotePlaceholder: 'Note (e.g. 12 Bori Wheat, 520kg, Aadat 2%)',
-        quickNotePresets: ['10 Bori', 'Weight Slip', 'Aadat Settled', 'Freight Paid'],
-        voicePlaceholder: 'Say "Ramesh 12 bori gehu 24000" or "Aadat 1500 mila"',
+        focusBadge: 'Agriculture',
+        heroCaption: 'Crops · Labour · Harvest Profit',
+        quickNotePlaceholder: 'Note (e.g. 4 bags Urea, Tractor diesel, Harvest sale)',
+        quickNotePresets: ['Fertilizer', 'Pesticide', 'Tractor Diesel', 'Harvest Sale'],
+        voicePlaceholder: 'Say "4 bags urea 1100 for Wheat" or "Ramesh 1 day work on Wheat 400"',
         voiceSamples: [
-          'Ramesh 12 bori gehu 24000 udhaar',
-          'Kisan 8500 aadat mila',
-          'Ramesh ka hisaab batao',
-          'Aaj ka hisaab',
+          '4 bags urea 1100 for Wheat on credit from Sharma Krishi Kendra',
+          'Ramesh 1 day work on Wheat 400',
+          'Gave 500 advance to Ramesh',
+          'Sold 20 quintal Wheat at 2400',
         ],
         emptyStateHint:
-          'Log bags, weight, and commission by voice or scan a handwritten mandi slip.',
-        addPartyPlaceholder: 'Kisan / Trader Name',
-        featuredToolsLabel: 'Mandi Receipts & Cashbook',
+          'Add your first crop or tap the Mic button below to record farm expenses, labour, or sales.',
+        addPartyPlaceholder: 'Sharma Krishi Kendra',
+        featuredToolsLabel: 'Crops, Labour & Dealers',
       };
     case 'wholesale':
       return {
@@ -244,19 +244,19 @@ export function getPersonaCapabilities(focus: PersonaCategoryId): PersonaCapabil
     case 'mandi':
       return {
         focus: 'mandi',
-        showGalla: true,
+        showGalla: false,
         showSuppliers: true,
-        showGstBills: true,
+        showGstBills: false,
         showStock: false,
-        showMandiCalculator: true,
-        feedTitle: 'Mandi Ledger',
-        primarySegmentLabel: 'Kisan',
-        secondarySegmentLabel: 'Vyapari',
-        gallaSegmentLabel: 'Mandi Cash',
-        leftDockLabel: 'Overdue',
-        rightDockLabel: 'Bills',
-        lenaLabel: 'Receivable',
-        denaLabel: 'Payable',
+        showMandiCalculator: false,
+        feedTitle: 'Agriculture & Farming',
+        primarySegmentLabel: 'Buyers',
+        secondarySegmentLabel: 'Dealers',
+        gallaSegmentLabel: null,
+        leftDockLabel: 'Labour',
+        rightDockLabel: 'Dealers',
+        lenaLabel: 'You Will Get',
+        denaLabel: 'You Will Give',
       };
     case 'wholesale':
       return {

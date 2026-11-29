@@ -13,7 +13,7 @@ import {
   Mic,
   Package,
   Receipt,
-  Scale,
+  Sprout,
   ShieldCheck,
   Store,
   User,
@@ -45,7 +45,7 @@ interface PersonaOnboardingSheetProps {
 const PERSONA_ICONS: Record<PersonaCategoryId, React.ComponentType<{ className?: string }>> = {
   personal: User,
   kirana: Store,
-  mandi: Scale,
+  mandi: Sprout,
   wholesale: Package,
 };
 
@@ -59,8 +59,8 @@ const WORKSPACE_ENGLISH_COPY: Record<PersonaCategoryId, { title: string; subtitl
     subtitle: 'Customer credit, bills, and cashbook',
   },
   mandi: {
-    title: 'Grain & Produce',
-    subtitle: 'Weight, bags, and trade accounts',
+    title: 'Agriculture & Farming',
+    subtitle: 'Crops, labour, inputs & harvest profit',
   },
   wholesale: {
     title: 'Wholesale & Supply',

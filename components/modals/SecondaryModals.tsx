@@ -152,84 +152,97 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
               className="w-full max-w-[460px] rounded-t-[28px] bg-[var(--surface)] border-t border-[var(--glass-border)] shadow-2xl p-6 space-y-4 pb-safe"
             >
               <div className="w-10 h-1 rounded-full bg-[var(--surface-subtle)] mx-auto" />
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-lg font-extrabold">Switch Business</h3>
-                <button
-                  type="button"
-                  onClick={onCloseBizSwitcher}
-                  aria-label="Close switcher"
-                  className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+              {(() => {
+                const isPersonal = focusBadge.toLowerCase().includes('personal');
+                const isAgri = focusBadge.toLowerCase().includes('agri') || focusBadge.toLowerCase().includes('farming');
+                const switcherTitle = isPersonal ? 'Personal Profiles' : isAgri ? 'Farm Profiles' : 'Switch Business';
+                const createNewLabel = isPersonal ? 'Create New Profile' : isAgri ? 'Create New Farm' : 'Create New Business';
+                const createPlaceholder = isPersonal ? 'e.g. Family Ledger' : isAgri ? 'e.g. North Acre Farm' : 'e.g. Sharma Wholesale';
+                const changeModeLabel = isPersonal ? 'Change Mode (Personal)' : isAgri ? 'Change Mode (Agriculture)' : `Change Business Mode (${focusBadge})`;
 
-              <div className="space-y-2 max-h-60 overflow-y-auto no-scrollbar">
-                {activeBusinesses.map((biz) => {
-                  const active = biz.id === currentBusiness.id;
-                  return (
-                    <button
-                      key={biz.id}
-                      type="button"
-                      onClick={() => onSwitchBusiness(biz.id)}
-                      className={`w-full min-h-[54px] px-4 rounded-[20px] flex items-center justify-between gap-3 active:scale-95 transition ${
-                        active
-                          ? 'bg-[var(--brand-tint)] ring-1 ring-[var(--brand-accent)]'
-                          : 'bg-[var(--app-bg)] hover:bg-[var(--surface-subtle)]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          style={{ backgroundColor: getAvatarColor(biz.name) }}
-                          className="w-9 h-9 rounded-full text-white font-bold flex items-center justify-center shrink-0"
+                return (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-display text-lg font-extrabold">{switcherTitle}</h3>
+                      <button
+                        type="button"
+                        onClick={onCloseBizSwitcher}
+                        aria-label="Close switcher"
+                        className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-2 max-h-60 overflow-y-auto no-scrollbar">
+                      {activeBusinesses.map((biz) => {
+                        const active = biz.id === currentBusiness.id;
+                        return (
+                          <button
+                            key={biz.id}
+                            type="button"
+                            onClick={() => onSwitchBusiness(biz.id)}
+                            className={`w-full min-h-[54px] px-4 rounded-[20px] flex items-center justify-between gap-3 active:scale-95 transition ${
+                              active
+                                ? 'bg-[var(--brand-tint)] ring-1 ring-[var(--brand-accent)]'
+                                : 'bg-[var(--app-bg)] hover:bg-[var(--surface-subtle)]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div
+                                style={{ backgroundColor: getAvatarColor(biz.name) }}
+                                className="w-9 h-9 rounded-full text-white font-bold flex items-center justify-center shrink-0"
+                              >
+                                {biz.name.charAt(0).toUpperCase()}
+                              </div>
+                              <span className="font-bold text-sm truncate">{biz.name}</span>
+                            </div>
+                            {active && <Check className="w-4 h-4 text-[var(--brand-accent)] shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="pt-2 space-y-2">
+                      <p className="text-xs font-bold uppercase text-[var(--ink-muted)]">
+                        {createNewLabel}
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={newBizName}
+                          onChange={(e) => onChangeNewBizName(e.target.value)}
+                          placeholder={createPlaceholder}
+                          className="flex-1 min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-bold outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
+                        />
+                        <button
+                          type="button"
+                          disabled={creatingBiz || !newBizName.trim()}
+                          onClick={onCreateExtraBusiness}
+                          className="min-h-[46px] px-4 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50 active:scale-95 transition"
                         >
-                          {biz.name.charAt(0).toUpperCase()}
-                        </div>
-                        <span className="font-bold text-sm truncate">{biz.name}</span>
+                          <Plus className="w-4 h-4" />
+                          <span>Create</span>
+                        </button>
                       </div>
-                      {active && <Check className="w-4 h-4 text-[var(--brand-accent)] shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
+                    </div>
 
-              <div className="pt-2 space-y-2">
-                <p className="text-xs font-bold uppercase text-[var(--ink-muted)]">
-                  Create New Business
-                </p>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newBizName}
-                    onChange={(e) => onChangeNewBizName(e.target.value)}
-                    placeholder="e.g. Sharma Wholesale"
-                    className="flex-1 min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-bold outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
-                  />
-                  <button
-                    type="button"
-                    disabled={creatingBiz || !newBizName.trim()}
-                    onClick={onCreateExtraBusiness}
-                    className="min-h-[46px] px-4 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50 active:scale-95 transition"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Create</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptics.tap();
-                    onOpenBusinessModes();
-                  }}
-                  className="w-full min-h-[46px] rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-accent)] text-xs font-extrabold inline-flex items-center justify-center gap-2 active:scale-95 transition"
-                >
-                  <SlidersHorizontal className="w-4 h-4" />
-                  <span>Change Business Mode ({focusBadge})</span>
-                </button>
-              </div>
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.tap();
+                          onOpenBusinessModes();
+                        }}
+                        className="w-full min-h-[46px] rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-accent)] text-xs font-extrabold inline-flex items-center justify-center gap-2 active:scale-95 transition"
+                      >
+                        <SlidersHorizontal className="w-4 h-4" />
+                        <span>{changeModeLabel}</span>
+                      </button>
+                    </div>
+                  </>
+                );
+              })()}
             </motion.div>
           </motion.div>
         )}

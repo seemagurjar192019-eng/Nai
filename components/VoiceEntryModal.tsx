@@ -23,8 +23,19 @@ import { requestNativeMicrophonePermission } from '@/lib/native-permissions';
 import {
   amountToHinglishWords,
   parseVoiceCommand,
+  type AgriVoiceCategory,
+  type ParsedAgriVoiceEntry,
   type ParsedHinglishEntry,
 } from '@/lib/bolbahi-parser';
+import {
+  AGRI_CATEGORY_META,
+  addCropExpenseWithWorkerSync,
+  addCropSale,
+  findOrCreateAgriCropByName,
+  recordWorkerAdvance,
+  type AgriSalePaymentMode,
+  type AgriSaleUnit,
+} from '@/lib/agriculture-store';
 import {
   createInterestLoan,
   type InterestRatePeriod,
@@ -117,6 +128,7 @@ interface VoiceEntryModalProps {
     items: BillLineItem[];
   }) => void;
   onInterestLoanSaved?: () => void;
+  onAgriEntrySaved?: (target: 'home' | 'labour' | 'dealers') => void;
 }
 
 import {
@@ -151,6 +163,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
   onUndoQueueItem,
   onCreateBillFromVoice,
   onInterestLoanSaved,
+  onAgriEntrySaved,
 }) => {
   const t = getUIStrings(language);
   const activeAdaptation = useMemo(
@@ -158,11 +171,16 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
     [personaAdaptation]
   );
   const isPersonal = activeAdaptation.activeFocus === 'personal';
-  const [stage, setStage] = useState<'listen' | 'confirm' | 'interest' | 'batch' | 'bill' | 'balance' | 'saved'>('listen');
+  const isAgriculture = activeAdaptation.activeFocus === 'mandi';
+  const [stage, setStage] = useState<
+    'listen' | 'confirm' | 'interest' | 'agri' | 'batch' | 'bill' | 'balance' | 'saved'
+  >('listen');
   const [continuousMode, setContinuousMode] = useState(initialCounterMode);
   const [sessionQueue, setSessionQueue] = useState<SessionQueueSavedItem[]>([]);
   const [listening, setListening] = useState(false);
-  const [speechLang, setSpeechLang] = useState<'hi-IN' | 'en-IN'>(() => (language === 'hi' ? 'hi-IN' : 'hi-IN'));
+  const [speechLang, setSpeechLang] = useState<'hi-IN' | 'en-IN'>(() =>
+    isAgriculture ? 'en-IN' : language === 'hi' ? 'hi-IN' : 'hi-IN'
+  );
   const [statusText, setStatusText] = useState('Tap Mic to speak or start talking...');
   const [transcript, setTranscript] = useState('');
   const [manualText, setManualText] = useState('');
@@ -229,6 +247,9 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
   const [intDirection, setIntDirection] = useState<LoanDirection>('given');
   const [intType, setIntType] = useState<InterestType>('simple');
 
+  // Agriculture voice draft state
+  const [agriDraft, setAgriDraft] = useState<ParsedAgriVoiceEntry | null>(null);
+
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const finalTranscriptRef = useRef('');
   const appliedThisListenRef = useRef(false);
@@ -260,22 +281,37 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
   const liveStreamPreview = useMemo(() => {
     const activePhrase = (transcript || manualText).trim();
     if (!activePhrase) return null;
-    const cmd = parseVoiceCommand(activePhrase);
+    const cmd = parseVoiceCommand(activePhrase, {
+      mode: isAgriculture ? 'agriculture' : 'default',
+    });
     if (cmd.intent === 'entries' && cmd.entries.length > 0) {
       return cmd.entries;
     }
     return null;
-  }, [transcript, manualText]);
+  }, [transcript, manualText, isAgriculture]);
 
   const liveInterestPreview = useMemo(() => {
     const activePhrase = (transcript || manualText).trim();
     if (!activePhrase) return null;
-    const cmd = parseVoiceCommand(activePhrase);
+    const cmd = parseVoiceCommand(activePhrase, {
+      mode: isAgriculture ? 'agriculture' : 'default',
+    });
     if (cmd.intent === 'interest_loan') {
       return cmd.loan;
     }
     return null;
-  }, [transcript, manualText]);
+  }, [transcript, manualText, isAgriculture]);
+
+  const liveAgriPreview = useMemo(() => {
+    if (!isAgriculture) return null;
+    const activePhrase = (transcript || manualText).trim();
+    if (!activePhrase) return null;
+    const cmd = parseVoiceCommand(activePhrase, { mode: 'agriculture' });
+    if (cmd.intent === 'agriculture_entry') {
+      return cmd.agri;
+    }
+    return null;
+  }, [transcript, manualText, isAgriculture]);
 
   const matchedAccount = useMemo(() => {
     const clean = (stage === 'balance' ? queriedName : name).trim().toLowerCase();
@@ -432,7 +468,17 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
   const applyTranscriptToConfirm = (phrase: string) => {
     stopMic();
     setParseSource('local');
-    const cmd = parseVoiceCommand(phrase);
+    const cmd = parseVoiceCommand(phrase, {
+      mode: isAgriculture ? 'agriculture' : 'default',
+    });
+
+    if (cmd.intent === 'agriculture_entry') {
+      setAgriDraft(cmd.agri);
+      setRawPhrase(phrase);
+      setConfirmError('');
+      setStage('agri');
+      return;
+    }
 
     const looksLikeSpokenBill =
       /\b(bill|invoice|parchi|bana\s*do|banao|ka\s+bill)\b/i.test(phrase) &&
@@ -587,7 +633,11 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
 
       rec.onstart = () => {
         setListening(true);
-        setStatusText('Listening... speak clearly (e.g. Sharma 500 udhar)');
+        setStatusText(
+          isAgriculture
+            ? 'Listening... speak clearly (e.g. 4 bags urea 1100 for Wheat)'
+            : 'Listening... speak clearly (e.g. Sharma 500 udhar)'
+        );
       };
 
       rec.onresult = (ev) => {
@@ -611,10 +661,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
           autoConfirmTimerRef.current = setTimeout(() => {
             const active = finalTranscriptRef.current.trim();
             if (active && !appliedThisListenRef.current) {
-              const cmd = parseVoiceCommand(active);
+              const cmd = parseVoiceCommand(active, {
+                mode: isAgriculture ? 'agriculture' : 'default',
+              });
               if (
                 (cmd.intent === 'entries' && cmd.entries.length > 0 && cmd.entries[0].amount > 0) ||
-                cmd.intent === 'interest_loan'
+                cmd.intent === 'interest_loan' ||
+                cmd.intent === 'agriculture_entry'
               ) {
                 appliedThisListenRef.current = true;
                 applyTranscriptToConfirm(active);
@@ -656,7 +709,11 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       recognitionRef.current = rec;
       rec.start();
       setListening(true);
-      setStatusText('Listening... speak clearly (e.g. Sharma 500 udhar)');
+      setStatusText(
+        isAgriculture
+          ? 'Listening... speak clearly (e.g. 4 bags urea 1100 for Wheat)'
+          : 'Listening... speak clearly (e.g. Sharma 500 udhar)'
+      );
     } catch (err: unknown) {
       setListening(false);
       setStatusText('Tap Mic button to start');
@@ -680,7 +737,11 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       setMicDenied(false);
       setVoiceError('');
       setConfirmError('');
-      startMic();
+      const targetLang = isAgriculture ? 'en-IN' : speechLang;
+      if (isAgriculture && speechLang !== 'en-IN') {
+        setSpeechLang('en-IN');
+      }
+      startMic(targetLang);
     }, 0);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !saving) onClose();
@@ -989,7 +1050,54 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   )}
 
                   {/* Live streaming parsed preview card while user speaks or types */}
-                  {liveInterestPreview ? (
+                  {liveAgriPreview ? (
+                    <motion.div
+                      initial={{ opacity: 0, y: -8, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      transition={SPRING_FAST}
+                      className="rounded-[22px] ios27-ceramic-tile ring-2 ring-emerald-500 p-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
+                          <Mic className="w-3 h-3" />
+                          <span>
+                            {liveAgriPreview.kind === 'expense'
+                              ? 'Crop Expense Draft'
+                              : liveAgriPreview.kind === 'labour'
+                                ? 'Labour Work Draft'
+                                : liveAgriPreview.kind === 'worker_advance'
+                                  ? 'Worker Advance Draft'
+                                  : 'Harvest Sale Draft'}
+                          </span>
+                        </span>
+                        <p className="text-sm font-extrabold text-[var(--ink)] truncate">
+                          {liveAgriPreview.kind === 'expense'
+                            ? `${liveAgriPreview.cropName} · ${AGRI_CATEGORY_META[liveAgriPreview.category].shortLabel}`
+                            : liveAgriPreview.kind === 'labour'
+                              ? `${liveAgriPreview.workerName} · ${liveAgriPreview.daysWorked}d on ${liveAgriPreview.cropName}`
+                              : liveAgriPreview.kind === 'worker_advance'
+                                ? `${liveAgriPreview.workerName} · Advance`
+                                : `${liveAgriPreview.cropName} · ${liveAgriPreview.qty} ${liveAgriPreview.unit}`}
+                        </p>
+                        <p className="text-[11px] text-[var(--ink-muted)] truncate">
+                          {liveAgriPreview.kind === 'expense' && liveAgriPreview.dealerName
+                            ? `Credit from ${liveAgriPreview.dealerName}`
+                            : liveAgriPreview.kind === 'sale' && liveAgriPreview.buyerName
+                              ? `Pending from ${liveAgriPreview.buyerName}`
+                              : 'Tap Next or check mark to confirm'}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-display text-lg font-extrabold font-tabular text-[var(--ink)]">
+                          {formatINR(
+                            liveAgriPreview.kind === 'sale'
+                              ? liveAgriPreview.netAmount
+                              : liveAgriPreview.amount
+                          )}
+                        </p>
+                      </div>
+                    </motion.div>
+                  ) : liveInterestPreview ? (
                     <motion.div
                       initial={{ opacity: 0, y: -8, scale: 0.97 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1076,11 +1184,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     <div className="rounded-[22px] bg-[var(--app-bg)] p-4 min-h-[68px] flex items-center justify-center text-center">
                       <p className="text-sm font-bold text-[var(--ink)] leading-relaxed">
                         {transcript ||
-                          (isPersonal
-                            ? 'Say "Gave 500 to Naitik" or "Gave 10000 to Naitik at 2% interest"...'
-                            : allowBills
-                              ? 'Speak entry, multi-item bill, balance check, or "Today summary"...'
-                              : 'Speak entry, balance check, or "Today summary"...')}
+                          (isAgriculture
+                            ? 'Say "4 bags urea 1100 for Wheat", "Ramesh 1 day work on Wheat 400", or "Sold 20 quintal Wheat at 2400"...'
+                            : isPersonal
+                              ? 'Say "Gave 500 to Naitik" or "Gave 10000 to Naitik at 2% interest"...'
+                              : allowBills
+                                ? 'Speak entry, multi-item bill, balance check, or "Today summary"...'
+                                : 'Speak entry, balance check, or "Today summary"...')}
                       </p>
                     </div>
                   )}
@@ -1146,7 +1256,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     }}
                     className="min-h-[28px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-bold text-[var(--ink)] inline-flex items-center gap-1.5 hover:bg-[var(--brand-tint)] active:scale-95 transition"
                   >
-                    <span>{speechLang === 'hi-IN' ? '🇮🇳 हिन्दी' : '🌐 Hinglish'}</span>
+                    <span>
+                      {speechLang === 'hi-IN'
+                        ? '🇮🇳 हिन्दी'
+                        : isAgriculture
+                          ? '🌐 English'
+                          : '🌐 Hinglish'}
+                    </span>
                     <span className="text-[10px] text-[var(--ink-muted)]">· Switch</span>
                   </button>
                   <span className="text-[11px] font-medium text-[var(--ink-muted)] truncate max-w-[220px]">
@@ -1191,7 +1307,9 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       }}
                       placeholder={
                         prefillCustomerName
-                          ? `${prefillCustomerName} paanch sau udhaar`
+                          ? isAgriculture
+                            ? `${prefillCustomerName} 500`
+                            : `${prefillCustomerName} paanch sau udhaar`
                           : activeAdaptation.voicePlaceholder
                       }
                       className="flex-1 min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-medium text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
@@ -1933,6 +2051,590 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   >
                     <Check className="w-4 h-4" />
                     <span>Confirm &amp; Save</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {stage === 'agri' && agriDraft && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                      {agriDraft.kind === 'expense'
+                        ? 'Crop Expense'
+                        : agriDraft.kind === 'labour'
+                          ? 'Worker & Crop Labour'
+                          : agriDraft.kind === 'worker_advance'
+                            ? 'Worker Advance Note'
+                            : 'Harvest Sale'}
+                    </p>
+                    <h2 className="font-display text-xl font-extrabold text-[var(--ink)]">
+                      Confirm Farm Entry
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close farm entry confirm"
+                    className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="rounded-[24px] bg-[var(--app-bg)] p-4 space-y-3 text-xs">
+                  {agriDraft.kind === 'expense' && (
+                    <>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Crop
+                          </label>
+                          <input
+                            type="text"
+                            value={agriDraft.cropName}
+                            onChange={(e) =>
+                              setAgriDraft({ ...agriDraft, cropName: e.target.value })
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold text-[var(--ink)] outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Category
+                          </label>
+                          <select
+                            value={agriDraft.category}
+                            onChange={(e) =>
+                              setAgriDraft({
+                                ...agriDraft,
+                                category: e.target.value as AgriVoiceCategory,
+                              })
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2 text-xs font-bold text-[var(--ink)] outline-none"
+                          >
+                            <option value="fertilizer">Fertilizer / Urea</option>
+                            <option value="pesticide">Pesticide</option>
+                            <option value="seeds">Seeds</option>
+                            <option value="tractor">Tractor / Diesel</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Amount (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            value={agriDraft.amount || ''}
+                            onChange={(e) =>
+                              setAgriDraft({
+                                ...agriDraft,
+                                amount: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Quantity / Note
+                          </label>
+                          <input
+                            type="text"
+                            value={agriDraft.quantityNote || ''}
+                            onChange={(e) =>
+                              setAgriDraft({ ...agriDraft, quantityNote: e.target.value })
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-xs font-semibold text-[var(--ink)] outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAgriDraft({ ...agriDraft, paymentMode: 'cash' })
+                          }
+                          className={`min-h-[40px] rounded-xl font-bold transition ${
+                            agriDraft.paymentMode === 'cash'
+                              ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                              : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                          }`}
+                        >
+                          Paid Cash
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAgriDraft({ ...agriDraft, paymentMode: 'dealer_credit' })
+                          }
+                          className={`min-h-[40px] rounded-xl font-bold transition ${
+                            agriDraft.paymentMode === 'dealer_credit'
+                              ? 'bg-[var(--credit-red)] text-white'
+                              : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                          }`}
+                        >
+                          Dealer Credit
+                        </button>
+                      </div>
+
+                      {agriDraft.paymentMode === 'dealer_credit' && (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Dealer Name (Syncs to Dealers)
+                          </label>
+                          <input
+                            type="text"
+                            value={agriDraft.dealerName || ''}
+                            onChange={(e) =>
+                              setAgriDraft({ ...agriDraft, dealerName: e.target.value })
+                            }
+                            placeholder="e.g. Sharma Krishi Kendra"
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold text-[var(--ink)] outline-none"
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {agriDraft.kind === 'labour' && (
+                    <>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Worker Name
+                          </label>
+                          <input
+                            type="text"
+                            value={agriDraft.workerName}
+                            onChange={(e) =>
+                              setAgriDraft({ ...agriDraft, workerName: e.target.value })
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold text-[var(--ink)] outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Crop
+                          </label>
+                          <input
+                            type="text"
+                            value={agriDraft.cropName}
+                            onChange={(e) =>
+                              setAgriDraft({ ...agriDraft, cropName: e.target.value })
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold text-[var(--ink)] outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Days Worked
+                          </label>
+                          <input
+                            type="number"
+                            min="0.5"
+                            step="0.5"
+                            value={agriDraft.daysWorked || ''}
+                            onChange={(e) =>
+                              setAgriDraft({
+                                ...agriDraft,
+                                daysWorked: Number(e.target.value) || 1,
+                              })
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Wage (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            value={agriDraft.amount || ''}
+                            onChange={(e) =>
+                              setAgriDraft({
+                                ...agriDraft,
+                                amount: Number(e.target.value) || 0,
+                              })
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {agriDraft.kind === 'worker_advance' && (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                          Worker Name
+                        </label>
+                        <input
+                          type="text"
+                          value={agriDraft.workerName}
+                          onChange={(e) =>
+                            setAgriDraft({ ...agriDraft, workerName: e.target.value })
+                          }
+                          className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold text-[var(--ink)] outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                          Advance Amount (₹)
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={agriDraft.amount || ''}
+                          onChange={(e) =>
+                            setAgriDraft({
+                              ...agriDraft,
+                              amount: Number(e.target.value) || 0,
+                            })
+                          }
+                          className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {agriDraft.kind === 'sale' && (
+                    <>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Crop
+                          </label>
+                          <input
+                            type="text"
+                            value={agriDraft.cropName}
+                            onChange={(e) =>
+                              setAgriDraft({ ...agriDraft, cropName: e.target.value })
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold text-[var(--ink)] outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Unit
+                          </label>
+                          <select
+                            value={agriDraft.unit}
+                            onChange={(e) =>
+                              setAgriDraft({
+                                ...agriDraft,
+                                unit: e.target.value as AgriSaleUnit,
+                              })
+                            }
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2 text-xs font-bold text-[var(--ink)] outline-none"
+                          >
+                            <option value="Quintal">Quintal</option>
+                            <option value="Bags">Bags</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Qty
+                          </label>
+                          <input
+                            type="number"
+                            min="0.1"
+                            step="0.5"
+                            value={agriDraft.qty || ''}
+                            onChange={(e) => {
+                              const qty = Number(e.target.value) || 0;
+                              setAgriDraft({
+                                ...agriDraft,
+                                qty,
+                                netAmount: Math.round(qty * agriDraft.ratePerUnit * 100) / 100,
+                              });
+                            }}
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Rate (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            value={agriDraft.ratePerUnit || ''}
+                            onChange={(e) => {
+                              const ratePerUnit = Number(e.target.value) || 0;
+                              setAgriDraft({
+                                ...agriDraft,
+                                ratePerUnit,
+                                netAmount: Math.round(agriDraft.qty * ratePerUnit * 100) / 100,
+                              });
+                            }}
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Total (₹)
+                          </label>
+                          <div className="min-h-[42px] rounded-xl bg-[var(--debit-tint)] px-2.5 flex items-center text-sm font-extrabold font-tabular text-[var(--debit-green)]">
+                            {formatINR(agriDraft.netAmount)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAgriDraft({
+                              ...agriDraft,
+                              paymentMode: 'cash' as AgriSalePaymentMode,
+                            })
+                          }
+                          className={`min-h-[40px] rounded-xl font-bold transition ${
+                            agriDraft.paymentMode === 'cash'
+                              ? 'bg-[var(--debit-green)] text-white'
+                              : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                          }`}
+                        >
+                          Cash Received
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAgriDraft({
+                              ...agriDraft,
+                              paymentMode: 'vyapari_credit' as AgriSalePaymentMode,
+                            })
+                          }
+                          className={`min-h-[40px] rounded-xl font-bold transition ${
+                            agriDraft.paymentMode === 'vyapari_credit'
+                              ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                              : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                          }`}
+                        >
+                          Vyapari Credit
+                        </button>
+                      </div>
+
+                      {agriDraft.paymentMode === 'vyapari_credit' && (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                            Buyer Name (Syncs to Dealers)
+                          </label>
+                          <input
+                            type="text"
+                            value={agriDraft.buyerName || ''}
+                            onChange={(e) =>
+                              setAgriDraft({ ...agriDraft, buyerName: e.target.value })
+                            }
+                            placeholder="e.g. Patel Grain Traders"
+                            className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold text-[var(--ink)] outline-none"
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {confirmError && (
+                  <p className="text-xs font-semibold text-[var(--credit-red)]">{confirmError}</p>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setStage('listen')}
+                    className="min-h-[48px] rounded-2xl bg-[var(--app-bg)] text-[var(--ink)] font-bold text-sm active:scale-95 transition"
+                  >
+                    Edit / Re-Record
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={async () => {
+                      setConfirmError('');
+                      setSaving(true);
+                      try {
+                        if (agriDraft.kind === 'expense') {
+                          if (!agriDraft.cropName.trim() || agriDraft.amount <= 0) {
+                            setConfirmError('Enter crop name and amount.');
+                            setSaving(false);
+                            return;
+                          }
+                          if (
+                            agriDraft.paymentMode === 'dealer_credit' &&
+                            !(agriDraft.dealerName || '').trim()
+                          ) {
+                            setConfirmError('Enter dealer name for Dealer Credit.');
+                            setSaving(false);
+                            return;
+                          }
+                          const crop = findOrCreateAgriCropByName(
+                            business.id,
+                            agriDraft.cropName.trim()
+                          );
+                          addCropExpenseWithWorkerSync({
+                            businessId: business.id,
+                            cropId: crop.id,
+                            category: agriDraft.category,
+                            amount: agriDraft.amount,
+                            quantityNote: agriDraft.quantityNote,
+                            paymentMode: agriDraft.paymentMode,
+                            dealerName: agriDraft.dealerName,
+                          });
+                          if (agriDraft.paymentMode === 'dealer_credit' && agriDraft.dealerName) {
+                            await onSaveEntry({
+                              customerName: agriDraft.dealerName.trim(),
+                              direction: 'received',
+                              amount: agriDraft.amount,
+                              note: `${crop.name}: ${
+                                AGRI_CATEGORY_META[agriDraft.category].shortLabel
+                              }${agriDraft.quantityNote ? ` (${agriDraft.quantityNote})` : ''}`,
+                              voiceRaw: rawPhrase,
+                              kind: 'supplier',
+                            });
+                          }
+                          setSavedSnapshot({
+                            partyName: crop.name,
+                            previousBalance: 0,
+                            newBalance: -agriDraft.amount,
+                            amount: agriDraft.amount,
+                            direction: 'given',
+                          });
+                          onAgriEntrySaved?.('home');
+                        } else if (agriDraft.kind === 'labour') {
+                          if (
+                            !agriDraft.workerName.trim() ||
+                            !agriDraft.cropName.trim() ||
+                            agriDraft.amount <= 0
+                          ) {
+                            setConfirmError('Enter worker name, crop, and wage amount.');
+                            setSaving(false);
+                            return;
+                          }
+                          const crop = findOrCreateAgriCropByName(
+                            business.id,
+                            agriDraft.cropName.trim()
+                          );
+                          addCropExpenseWithWorkerSync({
+                            businessId: business.id,
+                            cropId: crop.id,
+                            category: 'labour',
+                            amount: agriDraft.amount,
+                            workerName: agriDraft.workerName.trim(),
+                            daysWorked: agriDraft.daysWorked || 1,
+                            paymentMode: 'cash',
+                            note: `${crop.name} (${agriDraft.daysWorked || 1}d)`,
+                          });
+                          setSavedSnapshot({
+                            partyName: `${agriDraft.workerName.trim()} (${crop.name})`,
+                            previousBalance: 0,
+                            newBalance: agriDraft.amount,
+                            amount: agriDraft.amount,
+                            direction: 'given',
+                          });
+                          onAgriEntrySaved?.('labour');
+                        } else if (agriDraft.kind === 'worker_advance') {
+                          if (!agriDraft.workerName.trim() || agriDraft.amount <= 0) {
+                            setConfirmError('Enter worker name and advance amount.');
+                            setSaving(false);
+                            return;
+                          }
+                          recordWorkerAdvance({
+                            businessId: business.id,
+                            workerName: agriDraft.workerName.trim(),
+                            amount: agriDraft.amount,
+                            note: agriDraft.note || 'Cash advance',
+                          });
+                          setSavedSnapshot({
+                            partyName: `${agriDraft.workerName.trim()} Advance`,
+                            previousBalance: 0,
+                            newBalance: agriDraft.amount,
+                            amount: agriDraft.amount,
+                            direction: 'given',
+                          });
+                          onAgriEntrySaved?.('labour');
+                        } else if (agriDraft.kind === 'sale') {
+                          if (
+                            !agriDraft.cropName.trim() ||
+                            agriDraft.qty <= 0 ||
+                            agriDraft.ratePerUnit <= 0
+                          ) {
+                            setConfirmError('Enter crop, quantity, and rate.');
+                            setSaving(false);
+                            return;
+                          }
+                          if (
+                            agriDraft.paymentMode === 'vyapari_credit' &&
+                            !(agriDraft.buyerName || '').trim()
+                          ) {
+                            setConfirmError('Enter buyer name for Vyapari Credit.');
+                            setSaving(false);
+                            return;
+                          }
+                          const crop = findOrCreateAgriCropByName(
+                            business.id,
+                            agriDraft.cropName.trim()
+                          );
+                          addCropSale({
+                            businessId: business.id,
+                            cropId: crop.id,
+                            qty: agriDraft.qty,
+                            unit: agriDraft.unit,
+                            ratePerUnit: agriDraft.ratePerUnit,
+                            paymentMode: agriDraft.paymentMode,
+                            buyerName: agriDraft.buyerName,
+                          });
+                          if (agriDraft.paymentMode === 'vyapari_credit' && agriDraft.buyerName) {
+                            await onSaveEntry({
+                              customerName: agriDraft.buyerName.trim(),
+                              direction: 'given',
+                              amount: agriDraft.netAmount,
+                              note: `Sold ${agriDraft.qty} ${agriDraft.unit} ${crop.name}`,
+                              voiceRaw: rawPhrase,
+                              kind: 'customer',
+                            });
+                          }
+                          setSavedSnapshot({
+                            partyName: `${crop.name} Sale`,
+                            previousBalance: 0,
+                            newBalance: agriDraft.netAmount,
+                            amount: agriDraft.netAmount,
+                            direction: 'received',
+                          });
+                          onAgriEntrySaved?.('home');
+                        }
+
+                        haptic.success();
+                        setSaving(false);
+                        setStage('saved');
+                        setTimeout(() => {
+                          onClose();
+                        }, 1100);
+                      } catch (err) {
+                        setSaving(false);
+                        setConfirmError(
+                          err instanceof Error ? err.message : 'Failed to save farm entry.'
+                        );
+                      }
+                    }}
+                    className="min-h-[48px] rounded-2xl bg-emerald-500 text-black font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20 active:scale-95 transition"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>{saving ? 'Saving...' : 'Confirm & Save'}</span>
                   </button>
                 </div>
               </div>

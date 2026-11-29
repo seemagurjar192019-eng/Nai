@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   deleteUser,
+  getRedirectResult,
   GoogleAuthProvider,
   isSignInWithEmailLink,
   onAuthStateChanged,
@@ -15,10 +16,12 @@ import {
   signInWithEmailLink,
   signInWithPhoneNumber,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type ConfirmationResult,
   type User,
 } from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -170,6 +173,9 @@ import {
   type PersonaCategoryId,
   type PersonaPrefs,
 } from '@/lib/persona';
+import { AgricultureDealersView } from './agriculture/AgricultureDealersView';
+import { AgricultureHomeView } from './agriculture/AgricultureHomeView';
+import { AgricultureLabourView } from './agriculture/AgricultureLabourView';
 import { BillsView, getNextSequenceNumber, type BillExternalDraft } from './BillsView';
 import { CashKhataFeed } from './cockpit/CashKhataFeed';
 import { CollectionView } from './CollectionView';
@@ -970,6 +976,85 @@ function BolBahiAppInner() {
           Promise.resolve().then(() => setEmailConfirmPrompt(true));
         }
       }
+
+      // Handle Capacitor Email Link Deep Link Event
+      const handleEmailLinkUrlEvent = async (e: Event) => {
+        const customEvent = e as CustomEvent<{ url: string }>;
+        const url = customEvent.detail?.url;
+        if (url && isSignInWithEmailLink(auth, url)) {
+          const pendingEmail = (() => {
+            try {
+              return localStorage.getItem('ucred_email_link_pending') || '';
+            } catch {
+              return '';
+            }
+          })();
+          if (pendingEmail) {
+            authFlowBusyRef.current = true;
+            try {
+              const cred = await signInWithEmailLink(auth, pendingEmail, url);
+              try {
+                localStorage.removeItem('ucred_email_link_pending');
+              } catch {}
+              const existing = await getUserProfile(cred.user.uid);
+              const { dek, needsPin } = await resolveCloudDekForUid(cred.user.uid);
+              if (!needsPin) {
+                const saved = await mergeGuestVaultIntoFirestore(
+                  cred.user.uid,
+                  mobileNumber,
+                  existing,
+                  dek
+                );
+                setProfile(saved);
+                if (!saved.appLockPin) setPinUnlocked(true);
+              } else if (existing) {
+                setProfile(existing);
+                if (!existing.appLockPin) setPinUnlocked(true);
+              }
+              setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
+            } catch (err) {
+              setAuthError(
+                err instanceof Error ? err.message : 'Email verification link expired or invalid.'
+              );
+            } finally {
+              authFlowBusyRef.current = false;
+            }
+          }
+        }
+      };
+      window.addEventListener('ucred:email-link-url', handleEmailLinkUrlEvent as EventListener);
+
+      // Handle Google Redirect Result
+      getRedirectResult(auth)
+        .then(async (result) => {
+          if (result?.user) {
+            const fbUser = result.user;
+            const phoneDigits =
+              (fbUser.phoneNumber || '').replace(/^\+91/, '').replace(/\D/g, '').slice(-10) ||
+              mobileNumber;
+            const existing = await getUserProfile(fbUser.uid);
+            const { dek, needsPin } = await resolveCloudDekForUid(fbUser.uid);
+            if (!needsPin) {
+              const saved = await mergeGuestVaultIntoFirestore(fbUser.uid, phoneDigits, existing, dek);
+              setProfile(saved);
+              if (!saved.appLockPin) setPinUnlocked(true);
+            } else if (existing) {
+              setProfile(existing);
+              if (!existing.appLockPin) setPinUnlocked(true);
+            }
+            setSyncSuccessMsg('Google Cloud Sync connected!');
+            setTimeout(() => {
+              setSyncSheetOpen(false);
+              setSyncSuccessMsg('');
+              setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
+            }, 1100);
+          }
+        })
+        .catch(() => {});
+
+      return () => {
+        window.removeEventListener('ucred:email-link-url', handleEmailLinkUrlEvent as EventListener);
+      };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1478,7 +1563,26 @@ function BolBahiAppInner() {
     try {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
-      const cred = await signInWithPopup(auth, provider);
+      if (Capacitor.isNativePlatform()) {
+        await signInWithRedirect(auth, provider);
+        return;
+      }
+      let cred;
+      try {
+        cred = await signInWithPopup(auth, provider);
+      } catch (popupErr: any) {
+        const msg = String(popupErr?.message || popupErr);
+        if (
+          msg.includes('popup-blocked') ||
+          msg.includes('operation-not-supported-in-this-environment') ||
+          msg.includes('auth/unauthorized-domain') ||
+          msg.includes('cancelled-popup-request')
+        ) {
+          await signInWithRedirect(auth, provider);
+          return;
+        }
+        throw popupErr;
+      }
       const fbUser = cred.user;
       const phoneDigits =
         (fbUser.phoneNumber || '').replace(/^\+91/, '').replace(/\D/g, '').slice(-10) ||
@@ -2475,7 +2579,9 @@ function BolBahiAppInner() {
         ? 'ledger'
         : mainTab === 'interest' && capabilities.focus !== 'personal'
           ? 'ledger'
-          : mainTab;
+          : mainTab === 'labour' && capabilities.focus !== 'mandi'
+            ? 'ledger'
+            : mainTab;
   const effectiveSecondaryRoute: SecondaryRoute | null =
     secondaryRoute === 'galla' && !capabilities.showGalla ? null : secondaryRoute;
 
@@ -2503,6 +2609,7 @@ function BolBahiAppInner() {
     if (!nextCaps.showGstBills && mainTab === 'bills') setMainTab('ledger');
     if (!nextCaps.showStock && mainTab === 'stock') setMainTab('ledger');
     if (nextCaps.focus !== 'personal' && mainTab === 'interest') setMainTab('ledger');
+    if (nextCaps.focus !== 'mandi' && mainTab === 'labour') setMainTab('ledger');
     if (!nextCaps.showGalla && secondaryRoute === 'galla') setSecondaryRoute(null);
     setSelectedAccountId(null);
   };
@@ -2548,19 +2655,23 @@ function BolBahiAppInner() {
       ? 'settings'
       : effectiveMainTab === 'interest'
         ? 'interest'
-        : effectiveMainTab === 'bills' ||
-            effectiveMainTab === 'stock' ||
-            effectiveMainTab === 'account-summary'
-          ? 'bills'
-          : effectiveMainTab === 'collection'
-            ? 'overdue'
-            : 'home';
+        : effectiveMainTab === 'labour'
+          ? 'labour'
+          : effectiveMainTab === 'bills' ||
+              effectiveMainTab === 'stock' ||
+              effectiveMainTab === 'account-summary'
+            ? 'bills'
+            : effectiveMainTab === 'collection'
+              ? 'overdue'
+              : 'home';
 
   const showSubNavStrip =
     !selectedAccount &&
     !effectiveSecondaryRoute &&
     effectiveMainTab !== 'ledger' &&
     effectiveMainTab !== 'interest' &&
+    effectiveMainTab !== 'labour' &&
+    !(capabilities.focus === 'mandi' && effectiveMainTab === 'collection') &&
     effectiveMainTab !== 'more';
   const hasForegroundOverlay = Boolean(selectedAccount || effectiveSecondaryRoute);
 
@@ -2731,8 +2842,21 @@ function BolBahiAppInner() {
           </div>
         )}
 
-        {/* Home Cockpit: Cash & Khata Feed (Always mounted behind overlays when on ledger or foreground overlay) */}
-        {(effectiveMainTab === 'ledger' || Boolean(effectiveSecondaryRoute)) && (
+        {/* Home Cockpit: Agriculture Home OR Cash & Khata Feed */}
+        {!effectiveSecondaryRoute &&
+          effectiveMainTab === 'ledger' &&
+          capabilities.focus === 'mandi' && (
+            <AgricultureHomeView
+              businessId={currentBusiness.id}
+              accounts={scopedAccounts}
+              searchQuery={searchQuery}
+              hideBalance={hideBalance}
+              onSyncLedgerParty={handleInlineQuickAdd}
+            />
+          )}
+
+        {((effectiveMainTab === 'ledger' && capabilities.focus !== 'mandi') ||
+          Boolean(effectiveSecondaryRoute)) && (
           <CashKhataFeed
             accounts={scopedAccounts}
             transactions={scopedTransactions}
@@ -2828,6 +2952,28 @@ function BolBahiAppInner() {
           />
         )}
 
+          {!effectiveSecondaryRoute &&
+            effectiveMainTab === 'labour' &&
+            capabilities.focus === 'mandi' && (
+              <motion.div
+                key="tab-labour"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <AgricultureLabourView
+                  businessId={currentBusiness.id}
+                  farmName={
+                    currentBusiness.name && currentBusiness.name !== 'My Store'
+                      ? currentBusiness.name
+                      : 'Agriculture & Farming'
+                  }
+                  searchQuery={searchQuery}
+                  hideBalance={hideBalance}
+                />
+              </motion.div>
+            )}
+
           {!effectiveSecondaryRoute && effectiveMainTab === 'collection' && (
             <motion.div
               key="tab-collection"
@@ -2835,37 +2981,84 @@ function BolBahiAppInner() {
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             >
-              <CollectionView
-            key={`${currentBusiness.id}_${currentBusiness.upiId || ''}`}
-            accounts={scopedAccounts}
-            business={currentBusiness}
-            language={language}
-            capabilities={capabilities}
-            onUpdateAccountDue={async (accountId, dueDate) => {
-              if (isGuestMode) {
-                updateGuestVault((prev) => applyUpdateAccountMeta(prev, accountId, { dueDate }));
-              } else {
-                await updateAccountMeta(accountId, { dueDate }, cloudDek);
-              }
-              const target = activeAccounts.find((a) => a.id === accountId);
-              logActivity(
-                'account',
-                `Set due date ${dueDate} for ${target?.name || 'Party'}`,
-                target?.name
-              );
-            }}
-            onSaveUpiId={async (upiId) => {
-              if (isGuestMode) {
-                updateGuestVault((prev) => applyUpdateBusiness(prev, currentBusiness.id, { upiId }));
-                return;
-              }
-              await updateBusiness(currentBusiness.id, { upiId }, cloudDek);
-            }}
-            onOpenAccount={(acc) => {
-              setSelectedAccountId(acc.id);
-              setMainTab('ledger');
-            }}
-          />
+              {capabilities.focus === 'mandi' ? (
+                <AgricultureDealersView
+                  accounts={scopedAccounts}
+                  searchQuery={searchQuery}
+                  hideBalance={hideBalance}
+                  onSelectAccount={(acc) => setSelectedAccountId(acc.id)}
+                  onCreateParty={async (payload) => {
+                    if (isGuestMode) {
+                      const res = applyCreateAccount(guestVaultRef.current, {
+                        businessId: currentBusiness.id,
+                        kind: payload.kind,
+                        personaContext: 'mandi',
+                        name: payload.name,
+                        phone: payload.phone,
+                        dueDate: '',
+                      });
+                      const finalVault = applyRecordActivityLog(res.vault, {
+                        businessId: currentBusiness.id,
+                        actorName: activeOperator.name,
+                        actorRole: activeOperator.role,
+                        actionType: 'account',
+                        summary: `Added ${payload.kind} ${payload.name}`,
+                        targetName: payload.name,
+                      });
+                      commitGuestVault(finalVault);
+                      triggerAccountHighlight(res.created.id);
+                      setSelectedAccountId(res.created.id);
+                      return;
+                    }
+                    if (!user) return;
+                    const created = await createAccount({
+                      ownerId: user.uid,
+                      businessId: currentBusiness.id,
+                      kind: payload.kind,
+                      personaContext: 'mandi',
+                      name: payload.name,
+                      phone: payload.phone,
+                      dueDate: '',
+                      dek: cloudDek,
+                    });
+                    logActivity('account', `Added ${payload.kind} ${payload.name}`, payload.name);
+                    triggerAccountHighlight(created.id);
+                    setSelectedAccountId(created.id);
+                  }}
+                />
+              ) : (
+                <CollectionView
+                  key={`${currentBusiness.id}_${currentBusiness.upiId || ''}`}
+                  accounts={scopedAccounts}
+                  business={currentBusiness}
+                  language={language}
+                  capabilities={capabilities}
+                  onUpdateAccountDue={async (accountId, dueDate) => {
+                    if (isGuestMode) {
+                      updateGuestVault((prev) => applyUpdateAccountMeta(prev, accountId, { dueDate }));
+                    } else {
+                      await updateAccountMeta(accountId, { dueDate }, cloudDek);
+                    }
+                    const target = activeAccounts.find((a) => a.id === accountId);
+                    logActivity(
+                      'account',
+                      `Set due date ${dueDate} for ${target?.name || 'Party'}`,
+                      target?.name
+                    );
+                  }}
+                  onSaveUpiId={async (upiId) => {
+                    if (isGuestMode) {
+                      updateGuestVault((prev) => applyUpdateBusiness(prev, currentBusiness.id, { upiId }));
+                      return;
+                    }
+                    await updateBusiness(currentBusiness.id, { upiId }, cloudDek);
+                  }}
+                  onOpenAccount={(acc) => {
+                    setSelectedAccountId(acc.id);
+                    setMainTab('ledger');
+                  }}
+                />
+              )}
             </motion.div>
           )}
 
@@ -3144,6 +3337,7 @@ function BolBahiAppInner() {
                 transactions={scopedTransactions}
                 showBackButton={false}
                 isPersonal={capabilities.focus === 'personal'}
+                isAgriculture={capabilities.focus === 'mandi'}
                 onBack={() => setMainTab('ledger')}
                 onExportJson={handleExportJson}
                 onExportCsv={handleExportCsv}
@@ -3741,6 +3935,7 @@ function BolBahiAppInner() {
                   key={currentBusiness.id}
                   business={currentBusiness}
                   isPersonal={capabilities.focus === 'personal'}
+                  isAgriculture={capabilities.focus === 'mandi'}
                   canDeleteBusiness={activeBusinesses.length > 1}
                   onBack={() => setSecondaryRoute(null)}
                   onSave={async (patch) => {
@@ -3816,6 +4011,10 @@ function BolBahiAppInner() {
             mainScrollRef.current?.scrollTo({ top: 0, behavior: 'instant' });
             if (capabilities.focus === 'personal') {
               setMainTab('interest');
+              return;
+            }
+            if (capabilities.focus === 'mandi') {
+              setMainTab('labour');
               return;
             }
             if (!capabilities.showGstBills) {
@@ -4000,6 +4199,15 @@ function BolBahiAppInner() {
             setMainTab('interest');
           }
         }}
+        onAgriEntrySaved={(target) => {
+          setSecondaryRoute(null);
+          setSelectedAccountId(null);
+          if (capabilities.focus === 'mandi') {
+            if (target === 'labour') setMainTab('labour');
+            else if (target === 'dealers') setMainTab('collection');
+            else setMainTab('ledger');
+          }
+        }}
       />
 
       {/* First-Time Greeting, Optional Multi-Auth & Workspace Setup (Zero Forced Login) */}
@@ -4026,6 +4234,7 @@ function BolBahiAppInner() {
             if (!nextCaps.showGstBills && mainTab === 'bills') setMainTab('ledger');
             if (!nextCaps.showStock && mainTab === 'stock') setMainTab('ledger');
             if (nextCaps.focus !== 'personal' && mainTab === 'interest') setMainTab('ledger');
+            if (nextCaps.focus !== 'mandi' && mainTab === 'labour') setMainTab('ledger');
             if (!nextCaps.showGalla && secondaryRoute === 'galla') setSecondaryRoute(null);
             setSelectedAccountId(null);
           }}

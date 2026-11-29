@@ -42,10 +42,10 @@ describe('Persona Adaptation & Greeting Helpers', () => {
   });
 
   it('adapts voice hints and quick notes per selected category', () => {
-    const mandi = getPersonaAdaptation(['mandi', 'kirana'], 'mandi');
-    assert.equal(mandi.focusBadge, 'Mandi / Vyapari');
-    assert.ok(mandi.voiceSamples.some((s) => s.toLowerCase().includes('bori')));
-    assert.ok(mandi.quickNotePresets.some((p) => p.toLowerCase().includes('aadat')));
+    const agri = getPersonaAdaptation(['mandi', 'kirana'], 'mandi');
+    assert.equal(agri.focusBadge, 'Agriculture');
+    assert.ok(agri.voiceSamples.some((s) => s.toLowerCase().includes('wheat')));
+    assert.ok(agri.quickNotePresets.some((p) => p.toLowerCase().includes('fertilizer')));
 
     const wholesale = getPersonaAdaptation(['wholesale'], 'wholesale');
     assert.equal(wholesale.focusBadge, 'Wholesale');
@@ -61,12 +61,13 @@ describe('Persona Adaptation & Greeting Helpers', () => {
     assert.equal(personal.leftDockLabel, 'Notes');
     assert.equal(personal.rightDockLabel, 'Activity');
 
-    const mandi = getPersonaCapabilities('mandi');
-    assert.equal(mandi.showGalla, true);
-    assert.equal(mandi.showMandiCalculator, true);
-    assert.equal(mandi.primarySegmentLabel, 'Kisan');
-    assert.equal(mandi.secondarySegmentLabel, 'Vyapari');
-    assert.equal(mandi.gallaSegmentLabel, 'Mandi Cash');
+    const agri = getPersonaCapabilities('mandi');
+    assert.equal(agri.showGalla, false);
+    assert.equal(agri.showSuppliers, true);
+    assert.equal(agri.showGstBills, false);
+    assert.equal(agri.showMandiCalculator, false);
+    assert.equal(agri.leftDockLabel, 'Labour');
+    assert.equal(agri.rightDockLabel, 'Dealers');
 
     const store = getPersonaCapabilities('kirana');
     assert.equal(store.showGalla, true);

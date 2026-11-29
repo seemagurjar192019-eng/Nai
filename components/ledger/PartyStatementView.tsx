@@ -609,7 +609,13 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 type="text"
                 value={calcNote}
                 onChange={(e) => setCalcNote(e.target.value)}
-                placeholder="Add Notes (e.g. 2kg chini, atta)"
+                placeholder={
+                  capabilities.focus === 'mandi'
+                    ? 'Add a note (e.g. 4 bags Urea, Wheat sale)'
+                    : capabilities.focus === 'personal'
+                      ? 'Add a note (e.g. Dinner split, Rent)'
+                      : 'Add Notes (e.g. 2kg sugar, flour)'
+                }
                 className="flex-1 bg-transparent text-sm font-medium text-[var(--ink)] outline-none"
               />
               <button
@@ -974,7 +980,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 className="min-h-[32px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold text-[var(--ink)] inline-flex items-center gap-1 hover:bg-[var(--brand-tint)] active:scale-95 transition"
               >
                 <Calculator className="w-3 h-3 text-[var(--ink-muted)]" />
-                <span>Vyaaj</span>
+                <span>
+                  {capabilities.focus === 'personal' || capabilities.focus === 'mandi'
+                    ? 'Interest'
+                    : 'Vyaaj'}
+                </span>
               </button>
             )}
           </div>
@@ -1058,12 +1068,14 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               ? business.name
               : capabilities.focus === 'personal'
                 ? 'Personal Ledger'
-                : 'Your Shop'}
+                : capabilities.focus === 'mandi'
+                  ? 'Agriculture & Farming'
+                  : 'Your Shop'}
           </h1>
           {(business.gstNumber || business.phone || business.address) && (
             <p className="text-xs text-slate-600">
               {[
-                business.gstNumber ? `GSTIN: ${business.gstNumber}` : '',
+                capabilities.showGstBills && business.gstNumber ? `GSTIN: ${business.gstNumber}` : '',
                 business.phone ? `Ph: ${business.phone}` : '',
                 business.address || '',
               ]
@@ -1092,7 +1104,9 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   ? business.name
                   : capabilities.focus === 'personal'
                     ? 'Personal Ledger'
-                    : 'Your Shop',
+                    : capabilities.focus === 'mandi'
+                      ? 'Agriculture & Farming'
+                      : 'Your Shop',
                 absBal
               )}
               size={84}

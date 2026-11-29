@@ -45,6 +45,12 @@ export function CapacitorInitializer() {
       }
     });
 
+    const urlOpenListener = App.addListener('appUrlOpen', ({ url }) => {
+      if (url) {
+        window.dispatchEvent(new CustomEvent('ucred:email-link-url', { detail: { url } }));
+      }
+    });
+
     // Auto-scroll focused inputs into view above on-screen keyboard
     const handleFocusIn = (e: FocusEvent) => {
       const target = e.target as HTMLElement | null;
@@ -62,6 +68,7 @@ export function CapacitorInitializer() {
       observer.disconnect();
       window.removeEventListener('focusin', handleFocusIn);
       void backButtonListener.then((listener) => listener.remove());
+      void urlOpenListener.then((listener) => listener.remove());
     };
   }, []);
 
