@@ -12,6 +12,19 @@ export interface NativeMediaCaptureResult {
   source: 'native-camera' | 'native-gallery' | 'web-input';
 }
 
+function isPermissionAllowed(state: string | undefined): boolean {
+  return state === 'granted' || state === 'limited';
+}
+
+export function isSpeechRecognitionSupported(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as {
+    SpeechRecognition?: unknown;
+    webkitSpeechRecognition?: unknown;
+  };
+  return Boolean(win.SpeechRecognition || win.webkitSpeechRecognition);
+}
+
 /**
  * Checks and requests Camera & Photos permissions natively on Capacitor Android / iOS,
  * with zero-crash browser fallback via standard HTML file input.
@@ -24,13 +37,17 @@ export async function captureBillPhoto(options: {
   if (Capacitor.isNativePlatform()) {
     try {
       const check = await Camera.checkPermissions();
-      if (check.camera !== 'granted' || check.photos !== 'granted') {
+      const needsPermission = fromGallery
+        ? !isPermissionAllowed(check.photos)
+        : !isPermissionAllowed(check.camera);
+
+      if (needsPermission) {
         const req = await Camera.requestPermissions({
-          permissions: fromGallery ? ['photos'] : ['camera', 'photos'],
+          permissions: fromGallery ? ['photos'] : ['camera'],
         });
         if (
-          (!fromGallery && req.camera !== 'granted') ||
-          (fromGallery && req.photos !== 'granted')
+          (!fromGallery && !isPermissionAllowed(req.camera)) ||
+          (fromGallery && !isPermissionAllowed(req.photos))
         ) {
           return {
             success: false,
@@ -75,6 +92,15 @@ export async function captureBillPhoto(options: {
         return {
           success: false,
           error: 'User cancelled image selection',
+          source: fromGallery ? 'native-gallery' : 'native-camera',
+        };
+      }
+      if (message.toLowerCase().includes('denied') || message.toLowerCase().includes('permission')) {
+        return {
+          success: false,
+          error: fromGallery
+            ? 'Photo Gallery permission is required. Allow Photos access in Android App Settings.'
+            : 'Camera permission is required. Allow Camera access in Android App Settings.',
           source: fromGallery ? 'native-gallery' : 'native-camera',
         };
       }
@@ -138,7 +164,7 @@ export async function captureBillPhoto(options: {
 }
 
 /**
- * Checks and prompts for native microphone permissions.
+ * Checks and prompts for native microphone permissions on demand.
  */
 export async function requestNativeMicrophonePermission(): Promise<{
   granted: boolean;
@@ -155,15 +181,21 @@ export async function requestNativeMicrophonePermission(): Promise<{
     return { granted: true };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.name : 'NotAllowedError';
-    if (msg === 'NotAllowedError' || msg === 'PermissionDeniedError') {
+    if (msg === 'NotAllowedError' || msg === 'PermissionDeniedError' || msg === 'SecurityError') {
       return {
         granted: false,
         error: 'Microphone permission was denied. Please allow microphone access to use voice ledger.',
       };
     }
+    if (msg === 'NotFoundError' || msg === 'DevicesNotFoundError') {
+      return {
+        granted: false,
+        error: 'No microphone hardware found on this device.',
+      };
+    }
     return {
       granted: false,
-      error: 'Microphone could not be accessed. Check hardware or device settings.',
+      error: 'Microphone could not be accessed. Check hardware or device App Settings.',
     };
   }
 }

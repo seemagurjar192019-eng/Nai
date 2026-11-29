@@ -23,101 +23,160 @@ jobs:
 
       - name: Configure Static Export & Build Web App
         run: |
-          if [ -f "next.config.ts" ]; then
-            cat << 'EOF' > next.config.ts
-          import type { NextConfig } from "next";
-          const nextConfig: NextConfig = {
-            output: "export",
-            images: { unoptimized: true },
-            typescript: { ignoreBuildErrors: true },
-            eslint: { ignoreDuringBuilds: true },
-          };
-          export default nextConfig;
-          EOF
-          elif [ -f "next.config.mjs" ]; then
-            cat << 'EOF' > next.config.mjs
-          /** @type {import('next').NextConfig} */
-          const nextConfig = {
-            output: "export",
-            images: { unoptimized: true },
-            typescript: { ignoreBuildErrors: true },
-            eslint: { ignoreDuringBuilds: true },
-          };
-          export default nextConfig;
-          EOF
-          elif [ -f "next.config.js" ]; then
-            cat << 'EOF' > next.config.js
-          /** @type {import('next').NextConfig} */
-          const nextConfig = {
-            output: "export",
-            images: { unoptimized: true },
-            typescript: { ignoreBuildErrors: true },
-            eslint: { ignoreDuringBuilds: true },
-          };
-          module.exports = nextConfig;
-          EOF
+          set -e
+          cleanup() {
+            if [ -d "/tmp/ucred_app_api_backup" ] && [ ! -d "app/api" ]; then
+              mv /tmp/ucred_app_api_backup app/api
+            fi
+          }
+          trap cleanup EXIT
+
+          if [ -d "app/api" ]; then
+            rm -rf /tmp/ucred_app_api_backup
+            mv app/api /tmp/ucred_app_api_backup
           fi
+
+          cat << 'EOF' > next.config.ts
+          import type { NextConfig } from 'next';
+
+          const nextConfig: NextConfig = {
+            output: 'export',
+            trailingSlash: true,
+            reactStrictMode: true,
+            poweredByHeader: false,
+            images: {
+              unoptimized: true,
+            },
+            transpilePackages: ['motion', 'framer-motion'],
+            typescript: {
+              ignoreBuildErrors: true,
+            },
+            eslint: {
+              ignoreDuringBuilds: true,
+            },
+          };
+
+          export default nextConfig;
+          EOF
+
           npm run build
 
-      - name: Setup Capacitor Android & Microphone Permissions
+          if [ ! -f "out/index.html" ]; then
+            echo "ERROR: Static export out/index.html was not generated!"
+            exit 1
+          fi
+
+      - name: Setup Capacitor Android, Permissions & Native Config
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
-          WEB_DIR="out"
-          if [ -d "dist" ]; then WEB_DIR="dist"; fi
-          if [ -d "build" ]; then WEB_DIR="build"; fi
-          mkdir -p "$WEB_DIR"
-          cat << EOF > capacitor.config.json
-          {
-            "appId": "com.ucred.app",
-            "appName": "Ucred",
-            "webDir": "$WEB_DIR",
-            "server": {
-              "androidScheme": "https"
-            }
-          }
-          EOF
+          set -e
+          # Use capacitor.config.ts as the single source of truth
+          rm -f capacitor.config.json
           rm -rf android
           npx cap add android
 
-          # 1. AndroidManifest.xml mein Microphone & Audio permissions add karein
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          sed -i 's/<\/manifest>/    <uses-permission android:name="android.permission.RECORD_AUDIO" \/>\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" \/>\n<\/manifest>/' "$MANIFEST"
+          # 1. Deterministic AndroidManifest.xml patching (permissions + hardware features + Android 11+ queries + adjustPan)
+          node -e '
+            const fs = require("fs");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(manifestPath, "utf8");
 
-          # 2. MainActivity mein WebView WebChromeClient ko Mic permission auto-grant karne ke liye configure karein
+            const permissions = [
+              `<uses-permission android:name="android.permission.INTERNET" />`,
+              `<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />`,
+              `<uses-permission android:name="android.permission.RECORD_AUDIO" />`,
+              `<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />`,
+              `<uses-permission android:name="android.permission.CAMERA" />`,
+              `<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />`,
+              `<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />`,
+              `<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />`,
+            ];
+
+            const features = [
+              `<uses-feature android:name="android.hardware.camera" android:required="false" />`,
+              `<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />`,
+              `<uses-feature android:name="android.hardware.microphone" android:required="false" />`,
+            ];
+
+            for (const tag of [...permissions, ...features]) {
+              const nameMatch = tag.match(/android:name="([^"]+)"/);
+              if (nameMatch && !xml.includes(nameMatch[1])) {
+                xml = xml.replace("</manifest>", `    ${tag}\n</manifest>`);
+              }
+            }
+
+            const queriesBlock = [
+              `    <queries>`,
+              `        <intent>`,
+              `            <action android:name="android.intent.action.VIEW" />`,
+              `            <data android:scheme="https" />`,
+              `        </intent>`,
+              `        <intent>`,
+              `            <action android:name="android.intent.action.VIEW" />`,
+              `            <data android:scheme="http" />`,
+              `        </intent>`,
+              `        <intent>`,
+              `            <action android:name="android.intent.action.VIEW" />`,
+              `            <data android:scheme="upi" />`,
+              `        </intent>`,
+              `        <intent>`,
+              `            <action android:name="android.intent.action.DIAL" />`,
+              `            <data android:scheme="tel" />`,
+              `        </intent>`,
+              `        <intent>`,
+              `            <action android:name="android.intent.action.SENDTO" />`,
+              `            <data android:scheme="mailto" />`,
+              `        </intent>`,
+              `        <intent>`,
+              `            <action android:name="android.media.action.IMAGE_CAPTURE" />`,
+              `        </intent>`,
+              `        <intent>`,
+              `            <action android:name="android.intent.action.GET_CONTENT" />`,
+              `        </intent>`,
+              `        <intent>`,
+              `            <action android:name="android.intent.action.PICK" />`,
+              `        </intent>`,
+              `        <package android:name="com.whatsapp" />`,
+              `        <package android:name="com.whatsapp.w4b" />`,
+              `    </queries>`,
+            ].join("\n");
+
+            if (!xml.includes("<queries>")) {
+              xml = xml.replace("</manifest>", `${queriesBlock}\n</manifest>`);
+            }
+
+            if (/android:windowSoftInputMode="[^"]*"/.test(xml)) {
+              xml = xml.replace(/android:windowSoftInputMode="[^"]*"/, `android:windowSoftInputMode="adjustPan"`);
+            } else {
+              xml = xml.replace(
+                `android:name=".MainActivity"`,
+                `android:name=".MainActivity"\n            android:windowSoftInputMode="adjustPan"`
+              );
+            }
+
+            fs.writeFileSync(manifestPath, xml, "utf8");
+          '
+
+          # 2. MainActivity.java: Keep Capacitor BridgeWebChromeClient intact (do NOT replace with bare WebChromeClient)
+          #    so <input type="file">, Camera/Mic on-demand PermissionRequest, JS dialogs & back button all work cleanly.
           MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" -o -name "MainActivity.kt" | head -n 1)
           if [[ "$MAIN_ACT" == *.java ]]; then
             cat << 'EOF' > "$MAIN_ACT"
           package com.ucred.app;
 
-          import android.Manifest;
-          import android.content.pm.PackageManager;
+          import android.graphics.Color;
+          import android.os.Build;
           import android.os.Bundle;
-          import android.webkit.PermissionRequest;
-          import android.webkit.WebChromeClient;
-          import android.webkit.WebView;
-          import androidx.core.app.ActivityCompat;
-          import androidx.core.content.ContextCompat;
+          import androidx.core.view.WindowCompat;
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
               @Override
-              public void onCreate(Bundle savedInstanceState) {
+              protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
-                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                      ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, 101);
+                  if (Build.VERSION.SDK_INT < 35) {
+                      WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
                   }
-              }
-
-              @Override
-              public void onStart() {
-                  super.onStart();
-                  WebView webView = getBridge().getWebView();
-                  webView.setWebChromeClient(new WebChromeClient() {
-                      @Override
-                      public void onPermissionRequest(final PermissionRequest request) {
-                          runOnUiThread(() -> request.grant(request.getResources()));
-                      }
-                  });
+                  getWindow().getDecorView().setBackgroundColor(Color.parseColor("#0A0A0A"));
               }
           }
           EOF
@@ -135,7 +194,7 @@ jobs:
         run: chmod +x android/gradlew
 
       - name: Build Debug APK
-        run: cd android && ./gradlew assembleDebug
+        run: cd android && ./gradlew assembleDebug --no-daemon
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4

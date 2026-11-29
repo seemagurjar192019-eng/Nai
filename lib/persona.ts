@@ -133,16 +133,16 @@ export function getPersonaAdaptation(
         heroCaption: 'Personal Ledger · On-Device Privacy',
         quickNotePlaceholder: 'Note (e.g. Cab split, Rent, Coffee, Dinner)',
         quickNotePresets: ['Lunch Split', 'Rent', 'UPI Return', 'Travel'],
-        voicePlaceholder: 'Say "Rahul 500 credit" or "Amit 300 mila"',
+        voicePlaceholder: 'Say "Gave 500 to Naitik" or "Gave 10000 to Naitik at 2% interest"',
         voiceSamples: [
-          'Rahul 500 credit',
-          'Amit 1200 received',
-          'Rahul ka hisaab batao',
-          'Aaj ka hisaab',
+          'Gave 500 to Naitik',
+          'Got 1200 from Rahul',
+          'Gave 10000 to Naitik at 2 percent interest',
+          'Rahul balance',
         ],
-        emptyStateHint: 'Add a contact or tap Speak to Save below to log an entry.',
+        emptyStateHint: 'Add a person or tap the Mic button below to log an entry.',
         addPartyPlaceholder: 'Rahul Sharma',
-        featuredToolsLabel: 'Expense Log & Exports',
+        featuredToolsLabel: 'Interest Book & Summary',
       };
     case 'mandi':
       return {

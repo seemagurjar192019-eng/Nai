@@ -12,8 +12,9 @@ export function CapacitorInitializer() {
     const syncStatusBar = () => {
       const isDark = document.documentElement.classList.contains('dark');
       try {
+        void StatusBar.setOverlaysWebView({ overlay: false });
         void StatusBar.setStyle({ style: isDark ? Style.Dark : Style.Light });
-        void StatusBar.setBackgroundColor({ color: isDark ? '#000000' : '#FFFFFF' });
+        void StatusBar.setBackgroundColor({ color: isDark ? '#0A0A0A' : '#FFFFFF' });
       } catch {
         // Ignore on unsupported devices
       }

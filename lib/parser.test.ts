@@ -81,6 +81,31 @@ test('parseVoiceCommand handles balance queries, daily summary, and multi-entry 
     assert.equal(compoundSingle.entries.length, 1);
     assert.equal(compoundSingle.entries[0].amount, 3400);
   }
+
+  const engGave = parseVoiceCommand('Gave 500 to Naitik');
+  assert.equal(engGave.intent, 'entries');
+  if (engGave.intent === 'entries') {
+    assert.equal(engGave.entries[0].name, 'Naitik');
+    assert.equal(engGave.entries[0].amount, 500);
+    assert.equal(engGave.entries[0].type, 'credit');
+  }
+
+  const engGot = parseVoiceCommand('Got 1200 from Rahul');
+  assert.equal(engGot.intent, 'entries');
+  if (engGot.intent === 'entries') {
+    assert.equal(engGot.entries[0].name, 'Rahul');
+    assert.equal(engGot.entries[0].amount, 1200);
+    assert.equal(engGot.entries[0].type, 'debit');
+  }
+
+  const engInterest = parseVoiceCommand('Gave 10000 to Naitik at 2 percent interest');
+  assert.equal(engInterest.intent, 'interest_loan');
+  if (engInterest.intent === 'interest_loan') {
+    assert.equal(engInterest.loan.personName, 'Naitik');
+    assert.equal(engInterest.loan.principal, 10000);
+    assert.equal(engInterest.loan.ratePct, 2);
+    assert.equal(engInterest.loan.direction, 'given');
+  }
 });
 
 test('parser handles honorifics, currency punctuation, lakh fractions, and item notes', () => {

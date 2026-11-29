@@ -157,6 +157,7 @@ import type {
 import type { MainTab } from '@/types';
 import { useBackStack } from '@/hooks/useBackStack';
 import { useLedgerBackup } from '@/hooks/useLedgerBackup';
+import { useNativeViewport } from '@/hooks/useNativeViewport';
 import { useOfflineSyncQueue } from '@/hooks/useOfflineSyncQueue';
 import { usePersonaGate } from '@/hooks/usePersonaGate';
 import { useSpatialMotion } from '@/hooks/useSpatialMotion';
@@ -174,6 +175,7 @@ import { CashKhataFeed } from './cockpit/CashKhataFeed';
 import { CollectionView } from './CollectionView';
 import { ErrorBoundary } from './ErrorBoundary';
 import { GallaCashbookView } from './GallaCashbookView';
+import { InterestView } from './interest/InterestView';
 import { BottomSpatialDock, type DockDestination } from './layout/BottomSpatialDock';
 import { DynamicIslandHeader, type DynamicIslandToast } from './layout/DynamicIslandHeader';
 import { PartyStatementView } from './ledger/PartyStatementView';
@@ -1502,8 +1504,14 @@ function BolBahiAppInner() {
       const code = err instanceof Error ? err.message : String(err || '');
       if (code.includes('popup-closed-by-user')) {
         setAuthError('Google sign-in cancelled.');
-      } else if (code.includes('popup-blocked')) {
-        setAuthError('Browser blocked pop-up. Allow pop-ups or use Email Verification Link below.');
+      } else if (
+        code.includes('popup-blocked') ||
+        code.includes('operation-not-supported-in-this-environment') ||
+        code.includes('auth/unauthorized-domain')
+      ) {
+        setAuthError(
+          'Google pop-up sign-in is unavailable in this app container. Use "Sign in with Email Link" or "Continue Without Account" for offline storage.'
+        );
       } else if (code.includes('operation-not-allowed')) {
         setAuthError('Google sign-in is disabled in Firebase Console. Enable Google under Authentication.');
       } else {
@@ -1996,6 +2004,13 @@ function BolBahiAppInner() {
 
   // Unified LIFO Hardware Back & Escape Navigation Stack
   useBackStack(
+    shellReady && searchOpen && !selectedAccountId && !secondaryRoute,
+    () => {
+      setSearchQuery('');
+      setSearchOpen(false);
+    }
+  );
+  useBackStack(
     shellReady && mainTab !== 'ledger' && !secondaryRoute && !selectedAccountId,
     () => setMainTab('ledger')
   );
@@ -2404,32 +2419,7 @@ function BolBahiAppInner() {
     return tabs;
   }, [capabilities.showGstBills, capabilities.showStock, capabilities.focus]);
 
-  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const initialHeight = window.innerHeight;
-    const handleResize = () => {
-      if (window.innerHeight < initialHeight - 140) {
-        setIsKeyboardOpen(true);
-      } else {
-        setIsKeyboardOpen(false);
-      }
-    };
-    window.addEventListener('resize', handleResize);
-    if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', () => {
-        if (window.visualViewport && window.visualViewport.height < initialHeight - 140) {
-          setIsKeyboardOpen(true);
-        } else {
-          setIsKeyboardOpen(false);
-        }
-      });
-    }
-    return () => {
-      window.removeEventListener('resize', handleResize);
-    };
-  }, []);
+  const { isKeyboardOpen, viewportHeight } = useNativeViewport();
 
   // Optional 4-ID PIN Lock Gate (when configured)
   if (appLockPin && !pinUnlocked) {
@@ -2483,7 +2473,9 @@ function BolBahiAppInner() {
       ? 'ledger'
       : mainTab === 'stock' && !capabilities.showStock
         ? 'ledger'
-        : mainTab;
+        : mainTab === 'interest' && capabilities.focus !== 'personal'
+          ? 'ledger'
+          : mainTab;
   const effectiveSecondaryRoute: SecondaryRoute | null =
     secondaryRoute === 'galla' && !capabilities.showGalla ? null : secondaryRoute;
 
@@ -2510,6 +2502,7 @@ function BolBahiAppInner() {
     const nextCaps = getPersonaCapabilities(updated.activeFocus);
     if (!nextCaps.showGstBills && mainTab === 'bills') setMainTab('ledger');
     if (!nextCaps.showStock && mainTab === 'stock') setMainTab('ledger');
+    if (nextCaps.focus !== 'personal' && mainTab === 'interest') setMainTab('ledger');
     if (!nextCaps.showGalla && secondaryRoute === 'galla') setSecondaryRoute(null);
     setSelectedAccountId(null);
   };
@@ -2553,23 +2546,29 @@ function BolBahiAppInner() {
   const activeDockDestination: DockDestination =
     effectiveMainTab === 'more' || effectiveSecondaryRoute === 'settings'
       ? 'settings'
-      : effectiveMainTab === 'bills' ||
-          effectiveMainTab === 'stock' ||
-          effectiveMainTab === 'account-summary'
-        ? 'bills'
-        : effectiveMainTab === 'collection'
-          ? 'overdue'
-          : 'home';
+      : effectiveMainTab === 'interest'
+        ? 'interest'
+        : effectiveMainTab === 'bills' ||
+            effectiveMainTab === 'stock' ||
+            effectiveMainTab === 'account-summary'
+          ? 'bills'
+          : effectiveMainTab === 'collection'
+            ? 'overdue'
+            : 'home';
 
   const showSubNavStrip =
     !selectedAccount &&
     !effectiveSecondaryRoute &&
     effectiveMainTab !== 'ledger' &&
+    effectiveMainTab !== 'interest' &&
     effectiveMainTab !== 'more';
   const hasForegroundOverlay = Boolean(selectedAccount || effectiveSecondaryRoute);
 
   return (
-    <div className="w-full max-w-[480px] mx-auto min-h-[100dvh] h-[100dvh] overflow-hidden relative shadow-2xl flex flex-col select-none spatial-shell-bg native-app-shell text-[var(--ink)]">
+    <div
+      style={{ height: viewportHeight ? `${viewportHeight}px` : '100dvh' }}
+      className="w-full max-w-[480px] mx-auto min-h-0 overflow-hidden relative shadow-2xl flex flex-col select-none spatial-shell-bg native-app-shell text-[var(--ink)]"
+    >
       <LegalConsentGate />
       <OfflineIndicator />
 
@@ -2643,21 +2642,26 @@ function BolBahiAppInner() {
         />
       )}
 
-      {/* Cockpit Full-Bleed Scroll Canvas (Glides Behind Frosted Top Chrome & Bottom Dock) */}
+      {/* Cockpit Flex Scroll Canvas (Sits strictly between pinned flex header & pinned flex bottom dock) */}
       <motion.main
         ref={mainScrollRef}
+        onTouchMove={() => {
+          if (searchOpen && document.activeElement instanceof HTMLInputElement) {
+            document.activeElement.blur();
+          }
+        }}
         animate={
           hasForegroundOverlay
             ? { scale: 0.92, y: -10, opacity: 0.45 }
             : { scale: 1, y: 0, opacity: 1 }
         }
         transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.8 }}
-        className={`h-full w-full overflow-y-auto overscroll-y-contain no-scrollbar px-4 lg:px-6 pb-44 origin-top will-change-transform ${
-          !hasForegroundOverlay && !personaOnboardingOpen
-            ? personaPrefs.categories.length > 1
-              ? 'pt-[102px]'
-              : 'pt-[68px]'
-            : 'pt-4'
+        className={`flex-1 min-h-0 w-full overflow-y-auto overscroll-contain no-scrollbar px-4 lg:px-6 origin-top will-change-transform ${
+          isKeyboardOpen || searchOpen ? 'pb-4' : 'pb-32'
+        } ${
+          hasForegroundOverlay || personaOnboardingOpen
+            ? 'pt-[max(12px,var(--safe-top))]'
+            : 'pt-1'
         } ${
           hasForegroundOverlay ? 'rounded-[34px] pointer-events-none' : ''
         }`}
@@ -2736,6 +2740,7 @@ function BolBahiAppInner() {
             cashbookEntries={capabilities.showGalla ? activeCashbookEntries : []}
             language={language}
             searchQuery={searchQuery}
+            isSearchActive={searchOpen}
             gallaPulse={gallaPulse}
             selectedAccountId={selectedAccountId}
             recentlyUpdatedAccountId={recentlyUpdatedAccountId}
@@ -3109,6 +3114,24 @@ function BolBahiAppInner() {
             </motion.div>
           )}
 
+          {!effectiveSecondaryRoute && effectiveMainTab === 'interest' && capabilities.focus === 'personal' && (
+            <motion.div
+              key="tab-interest"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <InterestView
+                accounts={scopedAccounts}
+                onOpenVoice={() => {
+                  setVoicePrefillName('');
+                  setVoiceCounterMode(false);
+                  setVoiceModalOpen(true);
+                }}
+              />
+            </motion.div>
+          )}
+
           {!effectiveSecondaryRoute && effectiveMainTab === 'account-summary' && (
             <motion.div
               key="tab-account-summary"
@@ -3120,6 +3143,7 @@ function BolBahiAppInner() {
                 accounts={scopedAccounts}
                 transactions={scopedTransactions}
                 showBackButton={false}
+                isPersonal={capabilities.focus === 'personal'}
                 onBack={() => setMainTab('ledger')}
                 onExportJson={handleExportJson}
                 onExportCsv={handleExportCsv}
@@ -3716,6 +3740,7 @@ function BolBahiAppInner() {
                 <BusinessProfileView
                   key={currentBusiness.id}
                   business={currentBusiness}
+                  isPersonal={capabilities.focus === 'personal'}
                   canDeleteBusiness={activeBusinesses.length > 1}
                   onBack={() => setSecondaryRoute(null)}
                   onSave={async (patch) => {
@@ -3772,12 +3797,12 @@ function BolBahiAppInner() {
         )}
       </AnimatePresence>
 
-      {/* Liquid Glass iOS 27 Floating Capsule Dock */}
+      {/* Pinned Flex Bottom Navigation Dock (Hidden immediately on keyboard open or search mode) */}
       {!hasForegroundOverlay && !personaOnboardingOpen && (
         <BottomSpatialDock
           activeDestination={activeDockDestination}
           voiceModalOpen={voiceModalOpen}
-          isDockVisible={spatialMotion.isHeaderVisible && !searchOpen && !isKeyboardOpen}
+          isDockVisible={!searchOpen && !isKeyboardOpen}
           capabilities={capabilities}
           onSelectHome={() => {
             setSecondaryRoute(null);
@@ -3789,6 +3814,10 @@ function BolBahiAppInner() {
             setSelectedAccountId(null);
             setSecondaryRoute(null);
             mainScrollRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+            if (capabilities.focus === 'personal') {
+              setMainTab('interest');
+              return;
+            }
             if (!capabilities.showGstBills) {
               setMainTab('account-summary');
               return;
@@ -3964,6 +3993,13 @@ function BolBahiAppInner() {
           setSelectedAccountId(null);
           setMainTab('bills');
         }}
+        onInterestLoanSaved={() => {
+          setSecondaryRoute(null);
+          setSelectedAccountId(null);
+          if (capabilities.focus === 'personal') {
+            setMainTab('interest');
+          }
+        }}
       />
 
       {/* First-Time Greeting, Optional Multi-Auth & Workspace Setup (Zero Forced Login) */}
@@ -3989,6 +4025,7 @@ function BolBahiAppInner() {
             const nextCaps = getPersonaCapabilities(saved.activeFocus);
             if (!nextCaps.showGstBills && mainTab === 'bills') setMainTab('ledger');
             if (!nextCaps.showStock && mainTab === 'stock') setMainTab('ledger');
+            if (nextCaps.focus !== 'personal' && mainTab === 'interest') setMainTab('ledger');
             if (!nextCaps.showGalla && secondaryRoute === 'galla') setSecondaryRoute(null);
             setSelectedAccountId(null);
           }}

@@ -8,9 +8,19 @@ export interface ParsedHinglishEntry {
   raw: string;
 }
 
+export interface ParsedInterestLoan {
+  personName: string;
+  principal: number;
+  ratePct: number;
+  ratePeriod: 'month' | 'year';
+  direction: 'given' | 'taken';
+  raw: string;
+}
+
 export type VoiceCommandResult =
   | { intent: 'daily_summary'; raw: string }
   | { intent: 'balance_query'; customerName: string; raw: string }
+  | { intent: 'interest_loan'; loan: ParsedInterestLoan; raw: string }
   | { intent: 'entries'; entries: ParsedHinglishEntry[]; raw: string };
 
 export interface ParserTestCase {
@@ -186,6 +196,7 @@ const CREDIT_WORDS: Record<string, boolean> = {
   dena: true, dene: true,
   bakaya: true, baaki: true, baki: true,
   bheja: true, lena: true, kharch: true, kharcha: true,
+  gave: true, give: true, lent: true, credit: true, sent: true,
 };
 
 const DEBIT_WORDS: Record<string, boolean> = {
@@ -197,6 +208,7 @@ const DEBIT_WORDS: Record<string, boolean> = {
   aaya: true, aaye: true, aayi: true,
   vasool: true, vasooli: true, wasool: true, wasooli: true, ugrahi: true,
   rokad: true, nagad: true, nakad: true,
+  got: true, took: true, taken: true, received: true, receive: true, borrowed: true,
 };
 
 const STOP_WORDS: Record<string, boolean> = {
@@ -210,6 +222,8 @@ const STOP_WORDS: Record<string, boolean> = {
   mein: true, me: true, par: true, pe: true,
   likh: true, likho: true, likhna: true, kardo: true, karo: true,
   de: true, entry: true, hisab: true, hisaab: true,
+  to: true, from: true, at: true, for: true, i: true, my: true,
+  in: true, on: true, of: true, with: true, the_: true, and: true,
 };
 
 function capitalize(str: string): string {
@@ -392,6 +406,51 @@ const SUMMARY_CONTEXT_WORDS = new Set([
   'summary',
 ]);
 
+export function parseInterestVoicePhrase(input: string): ParsedInterestLoan | null {
+  const raw = String(input || '').trim();
+  if (!raw) return null;
+
+  const hasInterestIntent =
+    /\b(interest|vyaaj|byaaj|byaj|percent|pct|monthly|yearly|annual)\b/i.test(raw) ||
+    /%/.test(raw);
+  if (!hasInterestIntent) return null;
+
+  // Extract rate percentage e.g. "2%", "2 percent", "at 1.5 interest", "2 pct"
+  const rateMatch =
+    raw.match(/(\d+(?:\.\d+)?)\s*(?:%|percent|pct)\b/i) ||
+    raw.match(/(?:at|@)\s*(\d+(?:\.\d+)?)\s*(?:interest|vyaaj|byaaj|byaj|monthly|yearly|per\s*(?:month|year))?/i) ||
+    raw.match(/(\d+(?:\.\d+)?)\s*(?:interest|vyaaj|byaaj|byaj)/i);
+
+  const ratePct = rateMatch ? parseFloat(rateMatch[1]) : 0;
+  if (!ratePct || ratePct <= 0) return null;
+
+  const ratePeriod: 'month' | 'year' =
+    /\b(year|yearly|annual|annum|saal|salana)\b/i.test(raw) ? 'year' : 'month';
+
+  const isTaken =
+    /\b(took|taken|borrowed|liya|from)\b/i.test(raw) &&
+    !/\b(gave|give|lent|given|diya|to)\b/i.test(raw);
+  const direction: 'given' | 'taken' = isTaken ? 'taken' : 'given';
+
+  // Strip the rate phrase and interest keywords so parseHinglishEntry extracts principal & personName cleanly
+  const withoutRate = raw
+    .replace(rateMatch ? rateMatch[0] : '', ' ')
+    .replace(/\b(interest|vyaaj|byaaj|byaj|percent|pct|per\s*month|per\s*year|monthly|yearly|annual|annum|loan)\b/gi, ' ')
+    .replace(/%/g, ' ');
+
+  const parsedCore = parseHinglishEntry(withoutRate);
+  if (parsedCore.amount <= 0) return null;
+
+  return {
+    personName: parsedCore.name,
+    principal: parsedCore.amount,
+    ratePct,
+    ratePeriod,
+    direction,
+    raw,
+  };
+}
+
 export function parseVoiceCommand(input: string): VoiceCommandResult {
   const raw = String(input || '').trim();
   if (!raw) {
@@ -400,6 +459,11 @@ export function parseVoiceCommand(input: string): VoiceCommandResult {
       entries: [{ name: '', amount: 0, type: 'credit', raw: '' }],
       raw: '',
     };
+  }
+
+  const interestLoan = parseInterestVoicePhrase(raw);
+  if (interestLoan) {
+    return { intent: 'interest_loan', loan: interestLoan, raw };
   }
 
   const normalizedTokens = normalizeDigitsAndPunctuation(raw)

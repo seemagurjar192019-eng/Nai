@@ -40,6 +40,7 @@ export interface VoiceMunimSheetProps {
     paymentStatus: 'paid' | 'unpaid';
     items: BillLineItem[];
   }) => void;
+  onInterestLoanSaved?: () => void;
 }
 
 /**

@@ -25,6 +25,12 @@ import {
   parseVoiceCommand,
   type ParsedHinglishEntry,
 } from '@/lib/bolbahi-parser';
+import {
+  createInterestLoan,
+  type InterestRatePeriod,
+  type InterestType,
+  type LoanDirection,
+} from '@/lib/interest-store';
 import { SmartEntrySavedStage } from './SmartEntrySavedStage';
 import { VoiceWaveform } from './voice/VoiceWaveform';
 import {
@@ -110,6 +116,7 @@ interface VoiceEntryModalProps {
     paymentStatus: 'paid' | 'unpaid';
     items: BillLineItem[];
   }) => void;
+  onInterestLoanSaved?: () => void;
 }
 
 import {
@@ -143,13 +150,15 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
   onSaveEntry,
   onUndoQueueItem,
   onCreateBillFromVoice,
+  onInterestLoanSaved,
 }) => {
   const t = getUIStrings(language);
   const activeAdaptation = useMemo(
     () => personaAdaptation || getPersonaAdaptation(['kirana'], 'kirana'),
     [personaAdaptation]
   );
-  const [stage, setStage] = useState<'listen' | 'confirm' | 'batch' | 'bill' | 'balance' | 'saved'>('listen');
+  const isPersonal = activeAdaptation.activeFocus === 'personal';
+  const [stage, setStage] = useState<'listen' | 'confirm' | 'interest' | 'batch' | 'bill' | 'balance' | 'saved'>('listen');
   const [continuousMode, setContinuousMode] = useState(initialCounterMode);
   const [sessionQueue, setSessionQueue] = useState<SessionQueueSavedItem[]>([]);
   const [listening, setListening] = useState(false);
@@ -212,6 +221,14 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
   // Balance query state
   const [queriedName, setQueriedName] = useState('');
 
+  // Interest loan voice draft state
+  const [intPersonName, setIntPersonName] = useState('');
+  const [intPrincipal, setIntPrincipal] = useState(0);
+  const [intRatePct, setIntRatePct] = useState(2);
+  const [intRatePeriod, setIntRatePeriod] = useState<InterestRatePeriod>('month');
+  const [intDirection, setIntDirection] = useState<LoanDirection>('given');
+  const [intType, setIntType] = useState<InterestType>('simple');
+
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const finalTranscriptRef = useRef('');
   const appliedThisListenRef = useRef(false);
@@ -246,6 +263,16 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
     const cmd = parseVoiceCommand(activePhrase);
     if (cmd.intent === 'entries' && cmd.entries.length > 0) {
       return cmd.entries;
+    }
+    return null;
+  }, [transcript, manualText]);
+
+  const liveInterestPreview = useMemo(() => {
+    const activePhrase = (transcript || manualText).trim();
+    if (!activePhrase) return null;
+    const cmd = parseVoiceCommand(activePhrase);
+    if (cmd.intent === 'interest_loan') {
+      return cmd.loan;
     }
     return null;
   }, [transcript, manualText]);
@@ -423,6 +450,19 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       return;
     }
 
+    if (cmd.intent === 'interest_loan') {
+      setIntPersonName(cmd.loan.personName || prefillCustomerName || 'Person');
+      setIntPrincipal(cmd.loan.principal);
+      setIntRatePct(cmd.loan.ratePct);
+      setIntRatePeriod(cmd.loan.ratePeriod);
+      setIntDirection(cmd.loan.direction);
+      setIntType('simple');
+      setRawPhrase(phrase);
+      setConfirmError('');
+      setStage('interest');
+      return;
+    }
+
     if (cmd.intent === 'balance_query') {
       const targetName = cmd.customerName || prefillCustomerName || '';
       const found =
@@ -572,7 +612,10 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
             const active = finalTranscriptRef.current.trim();
             if (active && !appliedThisListenRef.current) {
               const cmd = parseVoiceCommand(active);
-              if (cmd.intent === 'entries' && cmd.entries.length > 0 && cmd.entries[0].amount > 0) {
+              if (
+                (cmd.intent === 'entries' && cmd.entries.length > 0 && cmd.entries[0].amount > 0) ||
+                cmd.intent === 'interest_loan'
+              ) {
                 appliedThisListenRef.current = true;
                 applyTranscriptToConfirm(active);
               }
@@ -946,7 +989,41 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   )}
 
                   {/* Live streaming parsed preview card while user speaks or types */}
-                  {liveStreamPreview ? (
+                  {liveInterestPreview ? (
+                    <motion.div
+                      initial={{ opacity: 0, y: -8, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      transition={SPRING_FAST}
+                      className="rounded-[22px] ios27-ceramic-tile ring-2 ring-emerald-500 p-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
+                          <Mic className="w-3 h-3" />
+                          <span>Interest Book Draft</span>
+                        </span>
+                        <p className="text-sm font-extrabold text-[var(--ink)] truncate">
+                          {liveInterestPreview.personName || prefillCustomerName || 'Person'}
+                        </p>
+                        <p className="text-[11px] text-[var(--ink-muted)] truncate">
+                          {liveInterestPreview.ratePct}% per {liveInterestPreview.ratePeriod}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p
+                          className={`font-display text-lg font-extrabold font-tabular ${
+                            liveInterestPreview.direction === 'given'
+                              ? 'text-[var(--debit-green)]'
+                              : 'text-[var(--credit-red)]'
+                          }`}
+                        >
+                          {formatINR(liveInterestPreview.principal)}
+                        </p>
+                        <p className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
+                          {liveInterestPreview.direction === 'given' ? 'Lent' : 'Borrowed'}
+                        </p>
+                      </div>
+                    </motion.div>
+                  ) : liveStreamPreview ? (
                     <motion.div
                       initial={{ opacity: 0, y: -8, scale: 0.97 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -961,10 +1038,10 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           <div className="min-w-0">
                             <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[var(--brand-accent)]">
                               <Mic className="w-3 h-3" />
-                              <span>Live Draft</span>
+                              <span>{isPersonal ? 'Home Khata Draft' : 'Live Draft'}</span>
                             </span>
                             <p className="text-sm font-extrabold text-[var(--ink)] truncate">
-                              {entry.name || prefillCustomerName || 'Customer'}
+                              {entry.name || prefillCustomerName || (isPersonal ? 'Person' : 'Customer')}
                             </p>
                             {entry.note && (
                               <p className="text-[11px] text-[var(--ink-muted)] truncate">
@@ -983,7 +1060,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                               {entry.amount > 0 ? formatINR(entry.amount) : '₹...'}
                             </p>
                             <p className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                              {entry.type === 'debit' ? 'Received' : 'Credit (Given)'}
+                              {isPersonal
+                                ? entry.type === 'debit'
+                                  ? 'You Got'
+                                  : 'You Gave'
+                                : entry.type === 'debit'
+                                  ? 'Received'
+                                  : 'Credit (Given)'}
                             </p>
                           </div>
                         </div>
@@ -993,9 +1076,11 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     <div className="rounded-[22px] bg-[var(--app-bg)] p-4 min-h-[68px] flex items-center justify-center text-center">
                       <p className="text-sm font-bold text-[var(--ink)] leading-relaxed">
                         {transcript ||
-                          (allowBills
-                            ? 'Speak entry, multi-item bill, balance check, or "Today summary"...'
-                            : 'Speak entry, balance check, or "Today summary"...')}
+                          (isPersonal
+                            ? 'Say "Gave 500 to Naitik" or "Gave 10000 to Naitik at 2% interest"...'
+                            : allowBills
+                              ? 'Speak entry, multi-item bill, balance check, or "Today summary"...'
+                              : 'Speak entry, balance check, or "Today summary"...')}
                       </p>
                     </div>
                   )}
@@ -1339,7 +1424,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                         }`}
                       >
-                        Given (Credit)
+                        {isPersonal ? 'You Gave ₹' : 'Given (Credit)'}
                       </button>
                       <button
                         type="button"
@@ -1350,7 +1435,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                         }`}
                       >
-                        Received
+                        {isPersonal ? 'You Got ₹' : 'Received'}
                       </button>
                     </div>
                   </div>
@@ -1693,6 +1778,164 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   Ask Another Question
                 </button>
               </>
+            )}
+
+            {stage === 'interest' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[10px] font-bold uppercase tracking-wider mb-1">
+                      Routing to Interest Book
+                    </span>
+                    <h2 className="font-display text-xl font-extrabold text-[var(--ink)]">
+                      Confirm Interest Loan
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close interest confirm"
+                    className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="rounded-[24px] bg-[var(--app-bg)] p-4 space-y-3 text-xs">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIntDirection('given')}
+                      className={`min-h-[40px] rounded-xl font-bold transition ${
+                        intDirection === 'given'
+                          ? 'bg-emerald-500 text-black'
+                          : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      I Gave Money (Lent)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIntDirection('taken')}
+                      className={`min-h-[40px] rounded-xl font-bold transition ${
+                        intDirection === 'taken'
+                          ? 'bg-rose-500 text-white'
+                          : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      I Took Money (Borrowed)
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                      Person Name
+                    </label>
+                    <input
+                      type="text"
+                      value={intPersonName}
+                      onChange={(e) => setIntPersonName(e.target.value)}
+                      className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold text-[var(--ink)] outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="col-span-1">
+                      <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                        Principal (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={intPrincipal || ''}
+                        onChange={(e) => setIntPrincipal(Number(e.target.value) || 0)}
+                        className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                        Rate (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        value={intRatePct || ''}
+                        onChange={(e) => setIntRatePct(Number(e.target.value) || 0)}
+                        className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                        Period
+                      </label>
+                      <select
+                        value={intRatePeriod}
+                        onChange={(e) => setIntRatePeriod(e.target.value as InterestRatePeriod)}
+                        className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2 text-xs font-bold text-[var(--ink)] outline-none"
+                      >
+                        <option value="month">Monthly</option>
+                        <option value="year">Yearly</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {confirmError && (
+                  <p className="text-xs font-semibold text-[var(--credit-red)]">{confirmError}</p>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setStage('listen')}
+                    className="min-h-[48px] rounded-2xl bg-[var(--app-bg)] text-[var(--ink)] font-bold text-sm active:scale-95 transition"
+                  >
+                    Edit / Re-Record
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      if (!intPersonName.trim()) {
+                        setConfirmError('Please enter a person name');
+                        return;
+                      }
+                      if (!intPrincipal || intPrincipal <= 0) {
+                        setConfirmError('Please enter a valid principal amount');
+                        return;
+                      }
+                      haptic.success();
+                      createInterestLoan({
+                        businessId: business.id,
+                        personName: intPersonName.trim(),
+                        direction: intDirection,
+                        principal: intPrincipal,
+                        ratePct: intRatePct,
+                        ratePeriod: intRatePeriod,
+                        interestType: intType,
+                        note: rawPhrase ? `Voice: ${rawPhrase}` : undefined,
+                      });
+                      setSavedSnapshot({
+                        partyName: intPersonName.trim(),
+                        previousBalance: 0,
+                        newBalance: intDirection === 'given' ? intPrincipal : -intPrincipal,
+                        amount: intPrincipal,
+                        direction: intDirection === 'given' ? 'given' : 'received',
+                      });
+                      setStage('saved');
+                      onInterestLoanSaved?.();
+                      setTimeout(() => {
+                        onClose();
+                      }, 1100);
+                    }}
+                    className="min-h-[48px] rounded-2xl bg-emerald-500 text-black font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20 active:scale-95 transition"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Confirm &amp; Save</span>
+                  </button>
+                </div>
+              </div>
             )}
 
             {stage === 'saved' && (

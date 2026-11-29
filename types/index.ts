@@ -9,5 +9,12 @@ export type {
   PersonaPrefs,
 } from '@/lib/persona';
 
-export type MainTab = 'ledger' | 'collection' | 'bills' | 'stock' | 'account-summary' | 'more';
+export type MainTab =
+  | 'ledger'
+  | 'collection'
+  | 'bills'
+  | 'stock'
+  | 'account-summary'
+  | 'more'
+  | 'interest';
 export type CashKhataSegment = 'customer' | 'supplier' | 'galla';

@@ -145,7 +145,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 pb-8">
+    <div className="space-y-4 pb-36">
       <div className="flex items-center justify-between gap-2">
         <div>
           <h2 className="font-display text-2xl font-extrabold tracking-tight text-[var(--ink)]">

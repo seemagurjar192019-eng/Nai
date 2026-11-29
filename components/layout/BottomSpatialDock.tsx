@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { Activity, Home, NotebookPen, Receipt, Settings, Users } from 'lucide-react';
+import { Activity, Home, NotebookPen, Percent, Receipt, Settings, Users } from 'lucide-react';
 import { haptics } from '@/utils/haptics';
 import { MunimVoiceOrb } from '../voice/MunimVoiceOrb';
 import {
@@ -12,7 +12,7 @@ import {
 } from '../motion/SpatialMotionEngine';
 import type { PersonaCapabilities } from '@/lib/persona';
 
-export type DockDestination = 'home' | 'bills' | 'overdue' | 'settings';
+export type DockDestination = 'home' | 'interest' | 'bills' | 'overdue' | 'settings';
 
 export interface BottomSpatialDockProps {
   activeDestination: DockDestination;
@@ -46,6 +46,11 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
   const BillsIcon = capabilities.showGstBills ? Receipt : Activity;
   const OverdueIcon = capabilities.showGstBills ? Users : NotebookPen;
   const effectiveDockVisible = isDockVisible || voiceModalOpen;
+
+  // Immediately hide/unmount whenever keyboard is open or search mode is active
+  if (!effectiveDockVisible) {
+    return null;
+  }
 
   const renderDockButton = (params: {
     id: DockDestination;
@@ -95,22 +100,15 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
   };
 
   return (
-    <motion.div
-      initial={false}
-      animate={
-        prefersReducedMotion
-          ? { opacity: effectiveDockVisible ? 1 : 0 }
-          : { y: effectiveDockVisible ? 0 : 124, opacity: effectiveDockVisible ? 1 : 0 }
-      }
-      transition={getChromeGlideTransition(effectiveDockVisible)}
-      aria-hidden={!effectiveDockVisible}
-      className="no-print absolute bottom-0 inset-x-0 z-40 pb-safe pointer-events-none flex justify-center bg-gradient-to-t from-[var(--app-bg)]/90 via-[var(--app-bg)]/35 to-transparent pt-3 will-change-transform"
+    <motion.footer
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={getChromeGlideTransition(true)}
+      className="no-print relative shrink-0 z-40 w-full flex justify-center pt-3 pb-[max(8px,var(--safe-bottom))] bg-[var(--app-bg)]"
     >
       <nav
         aria-label="Primary navigation"
-        className={`${
-          effectiveDockVisible ? 'pointer-events-auto' : 'pointer-events-none'
-        } w-full max-w-[420px] mx-3 mb-2 spatial-dock rounded-full px-2 py-1.5 flex items-center justify-between gap-1`}
+        className="w-full max-w-[420px] mx-3 mb-1 spatial-dock rounded-full px-2 py-1.5 flex items-center justify-between gap-1"
       >
         {renderDockButton({
           id: 'home',
@@ -118,15 +116,22 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
           icon: Home,
           onClick: onSelectHome,
         })}
-        {renderDockButton({
-          id: 'bills',
-          label: 'Ledger',
-          icon: BillsIcon,
-          onClick: onSelectBills,
-        })}
+        {capabilities.focus === 'personal'
+          ? renderDockButton({
+              id: 'interest',
+              label: 'Interest',
+              icon: Percent,
+              onClick: onSelectBills,
+            })
+          : renderDockButton({
+              id: 'bills',
+              label: 'Ledger',
+              icon: BillsIcon,
+              onClick: onSelectBills,
+            })}
 
         {/* Centered Elevated Voice Munim Orb */}
-        <div className="flex items-center justify-center -mt-5 px-1 relative z-20 shrink-0">
+        <div className="flex items-center justify-center -mt-4 px-1 relative z-20 shrink-0">
           <MunimVoiceOrb
             size="dock"
             listening={voiceModalOpen}
@@ -148,6 +153,6 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
           onClick: onSelectSettings,
         })}
       </nav>
-    </motion.div>
+    </motion.footer>
   );
 };

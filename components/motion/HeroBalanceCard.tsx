@@ -105,20 +105,27 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
     ? Math.max(0.04, Math.min(0.96, cashflow.totalReceivable / totalVolume))
     : 0.5;
 
+  const isPersonal = capabilities.focus === 'personal';
+  const lenaLabel = isPersonal ? 'You Will Get' : capabilities.lenaLabel;
+  const denaLabel = isPersonal ? 'You Will Give' : capabilities.denaLabel;
+
   const statusDirectionLabel = netPositive
-    ? `Net ${capabilities.lenaLabel}`
+    ? `Net ${lenaLabel}`
     : netNegative
-      ? `Net ${capabilities.denaLabel}`
+      ? `Net ${denaLabel}`
       : 'All Settled';
 
   const hasTodayFlow = todayInflow > 0 || todayOutflow > 0;
-  const showCashColumn = capabilities.showGalla && cashDrawerBalance !== undefined;
+  const showCashColumn = !isPersonal && capabilities.showGalla && cashDrawerBalance !== undefined;
+  const showPayableColumn = isPersonal || capabilities.showSuppliers;
   const footerCols =
-    capabilities.showSuppliers && showCashColumn
-      ? 'grid-cols-3'
-      : capabilities.showSuppliers || showCashColumn
-        ? 'grid-cols-2'
-        : 'grid-cols-1';
+    isPersonal
+      ? 'grid-cols-2'
+      : capabilities.showSuppliers && showCashColumn
+        ? 'grid-cols-3'
+        : capabilities.showSuppliers || showCashColumn
+          ? 'grid-cols-2'
+          : 'grid-cols-1';
 
   const absNet = Math.abs(cashflow.netCashflow);
   const numDigits = Math.round(absNet).toString().length;
@@ -243,6 +250,8 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
                   -{formatINRCompact(todayOutflow)}
                 </span>
               </>
+            ) : isPersonal ? (
+              `${partyCount} ${partyCount === 1 ? 'Person' : 'People'}`
             ) : (
               'Encrypted · Ready'
             )}
@@ -269,28 +278,30 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
           )}
         </div>
 
-        {/* 7-Day Cashflow Velocity Sparkline (Live Computed) */}
-        <div className="pt-1 flex items-center justify-between gap-1.5 text-[10px] text-[var(--ink-muted)] font-tabular">
-          <span>7d Cash Velocity</span>
-          <div className="flex items-end gap-1 h-4">
-            {(weeklyVelocity && weeklyVelocity.length === 7
-              ? weeklyVelocity
-              : [0, 0, 0, 0, 0, 0, 0]
-            ).map((val, idx) => (
-              <div
-                key={idx}
-                style={{ height: `${val > 0 ? Math.max(6, Math.round(val * 0.16)) : 4}px` }}
-                className={`w-1.5 rounded-full transition-all ${
-                  val > 0
-                    ? idx === 6
-                      ? 'bg-[var(--brand)]'
-                      : 'bg-[var(--ink)]/30'
-                    : 'bg-[var(--ink)]/[0.10]'
-                }`}
-              />
-            ))}
+        {/* 7-Day Cashflow Velocity Sparkline (Only on business/kirana/mandi/wholesale modes) */}
+        {!isPersonal && (
+          <div className="pt-1 flex items-center justify-between gap-1.5 text-[10px] text-[var(--ink-muted)] font-tabular">
+            <span>7d Cash Velocity</span>
+            <div className="flex items-end gap-1 h-4">
+              {(weeklyVelocity && weeklyVelocity.length === 7
+                ? weeklyVelocity
+                : [0, 0, 0, 0, 0, 0, 0]
+              ).map((val, idx) => (
+                <div
+                  key={idx}
+                  style={{ height: `${val > 0 ? Math.max(6, Math.round(val * 0.16)) : 4}px` }}
+                  className={`w-1.5 rounded-full transition-all ${
+                    val > 0
+                      ? idx === 6
+                        ? 'bg-[var(--brand)]'
+                        : 'bg-[var(--ink)]/30'
+                      : 'bg-[var(--ink)]/[0.10]'
+                  }`}
+                />
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Split Metric Cells separated by crisp vertical hairline dividers */}
@@ -309,14 +320,14 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
         >
           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-muted)] max-w-full">
             <ArrowDown className="w-3 h-3 shrink-0" />
-            <span className="truncate">{capabilities.lenaLabel}</span>
+            <span className="truncate">{lenaLabel}</span>
           </span>
           <p className="font-display text-[15px] sm:text-base font-semibold text-[var(--debit-green)] truncate mt-0.5 whitespace-nowrap">
             {hideBalance ? '₹••••' : formatINRCompact(cashflow.totalReceivable)}
           </p>
         </motion.button>
 
-        {capabilities.showSuppliers && (
+        {showPayableColumn && (
           <motion.button
             whileTap={{ scale: 0.97 }}
             transition={SNAPPY_SPRING}
@@ -329,7 +340,7 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
           >
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-muted)] max-w-full">
               <ArrowUp className="w-3 h-3 shrink-0" />
-              <span className="truncate">{capabilities.denaLabel}</span>
+              <span className="truncate">{denaLabel}</span>
             </span>
             <p className="font-display text-[15px] sm:text-base font-semibold text-[var(--credit-red)] truncate mt-0.5 whitespace-nowrap">
               {hideBalance ? '₹••••' : formatINRCompact(cashflow.totalPayable)}

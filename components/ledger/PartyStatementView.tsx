@@ -53,6 +53,7 @@ import {
   estimateInterestDaysForParty,
 } from '@/lib/vyaaj-interest';
 import { useBackStack } from '@/hooks/useBackStack';
+import { requestNativeMicrophonePermission } from '@/lib/native-permissions';
 import type {
   Business,
   CashbookMode,
@@ -438,7 +439,14 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
     }
   };
 
-  const handleDictateNote = () => {
+  const handleDictateNote = async () => {
+    setCalcError('');
+    const perm = await requestNativeMicrophonePermission();
+    if (!perm.granted) {
+      setCalcError(perm.error || 'Microphone permission is needed to dictate a note.');
+      return;
+    }
+
     const win = window as unknown as {
       SpeechRecognition?: new () => {
         lang: string;
@@ -452,7 +460,10 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       };
     };
     const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SR) return;
+    if (!SR) {
+      setCalcError('Live voice dictation is unavailable on this WebView. Please type the note.');
+      return;
+    }
     try {
       const rec = new SR();
       rec.lang = 'hi-IN';
@@ -462,7 +473,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       };
       rec.start();
     } catch {
-      // Ignore speech error
+      setCalcError('Could not start voice dictation. Please type the note.');
     }
   };
 
@@ -529,14 +540,14 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                       : 'text-[var(--debit-green)]'
                   }`}
                 >
-                  {calcDirection === 'given' ? 'Credit (Given)' : 'Payment Received'} ·{' '}
+                  {calcDirection === 'given' ? 'You Gave' : 'You Got'} ·{' '}
                   {hideBalance ? '₹••••' : formatINR(absBal)} {balLabel}
                 </p>
               </div>
             </div>
             {editingTx && (
               <div className="flex gap-1.5">
-                {(['received', 'given'] as const).map((d) => (
+                {(['given', 'received'] as const).map((d) => (
                   <button
                     key={d}
                     type="button"
@@ -552,7 +563,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                         : 'liquid-glass text-[var(--ink)]'
                     }`}
                   >
-                    {d === 'given' ? 'Given' : 'Received'}
+                    {d === 'given' ? 'You Gave' : 'You Got'}
                   </button>
                 ))}
               </div>
@@ -989,8 +1000,8 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             {(
               [
                 { id: 'all', label: 'All' },
-                { id: 'given', label: 'Credit' },
-                { id: 'received', label: 'Received' },
+                { id: 'given', label: 'You Gave' },
+                { id: 'received', label: 'You Got' },
                 { id: 'photos', label: 'Photos' },
               ] as const
             ).map((f) => {
@@ -1043,7 +1054,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             Party Ledger Statement
           </p>
           <h1 className="text-2xl font-bold text-slate-900">
-            {business.name && business.name !== 'My Store' ? business.name : 'Your Shop'}
+            {business.name && business.name !== 'My Store'
+              ? business.name
+              : capabilities.focus === 'personal'
+                ? 'Personal Ledger'
+                : 'Your Shop'}
           </h1>
           {(business.gstNumber || business.phone || business.address) && (
             <p className="text-xs text-slate-600">
@@ -1073,7 +1088,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             <QRCodeSVG
               value={buildUpiUri(
                 business.upiId,
-                business.name && business.name !== 'My Store' ? business.name : 'Your Shop',
+                business.name && business.name !== 'My Store'
+                  ? business.name
+                  : capabilities.focus === 'personal'
+                    ? 'Personal Ledger'
+                    : 'Your Shop',
                 absBal
               )}
               size={84}
@@ -1165,7 +1184,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                                 isGiven ? 'text-[var(--credit-red)]' : 'text-[var(--debit-green)]'
                               }`}
                             >
-                              {isGiven ? 'Credit Given' : 'Payment Received'}
+                              {isGiven ? 'You Gave' : 'You Got'}
                             </span>
                             <ChevronDown
                               className={`w-3.5 h-3.5 text-[var(--ink-muted)] transition-transform ${
@@ -1401,11 +1420,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
           <motion.button
             type="button"
             whileTap={{ scale: 0.94 }}
-            onClick={() => openCalculator('received')}
-            className="flex-1 min-h-[48px] rounded-2xl bg-[var(--debit-tint)] text-[var(--debit-green)] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-xs transition"
+            onClick={() => openCalculator('given')}
+            className="flex-1 min-h-[48px] rounded-2xl bg-[var(--credit-tint)] text-[var(--credit-red)] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-xs transition"
           >
-            <ArrowDown className="w-4 h-4" />
-            <span>+ Received</span>
+            <ArrowUp className="w-4 h-4" />
+            <span>You Gave ₹</span>
           </motion.button>
 
           <motion.button
@@ -1424,11 +1443,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
           <motion.button
             type="button"
             whileTap={{ scale: 0.94 }}
-            onClick={() => openCalculator('given')}
-            className="flex-1 min-h-[48px] rounded-2xl bg-[var(--credit-tint)] text-[var(--credit-red)] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-xs transition"
+            onClick={() => openCalculator('received')}
+            className="flex-1 min-h-[48px] rounded-2xl bg-[var(--debit-tint)] text-[var(--debit-green)] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-xs transition"
           >
-            <ArrowUp className="w-4 h-4" />
-            <span>+ Credit</span>
+            <ArrowDown className="w-4 h-4" />
+            <span>You Got ₹</span>
           </motion.button>
         </div>
       </div>

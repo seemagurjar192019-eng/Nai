@@ -79,6 +79,7 @@ export interface CashKhataFeedProps {
   cashbookEntries?: CashbookEntry[];
   language: LanguageCode;
   searchQuery: string;
+  isSearchActive?: boolean;
   gallaPulse: DailyGallaPulse;
   selectedAccountId?: string | null;
   recentlyUpdatedAccountId?: string | null;
@@ -165,6 +166,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
   cashbookEntries = [],
   language,
   searchQuery,
+  isSearchActive = false,
   gallaPulse,
   selectedAccountId,
   recentlyUpdatedAccountId,
@@ -233,6 +235,8 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
 
   const filterChip: LedgerFilterChip =
     rawFilterChip === 'supplier' && !capabilities.showSuppliers ? 'customer' : rawFilterChip;
+
+  const [personalFilter, setPersonalFilter] = useState<'all' | 'get' | 'give' | 'settled'>('all');
 
   // Add Customer / Supplier Bottom Sheet
   const [showAddModal, setShowAddModal] = useState(false);
@@ -323,18 +327,28 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
   const { filteredAccounts, isFuzzySuggestion } = useMemo(() => {
     let list = [...accounts];
 
-    if (filterChip === 'customer') {
-      list = list.filter((a) => a.kind === 'customer');
-    } else if (filterChip === 'supplier') {
-      list = list.filter((a) => a.kind === 'supplier');
-    } else if (filterChip === 'due-today') {
-      list = list.filter((a) => a.balance > 0 && a.dueDate === todayStr);
-    } else if (filterChip === 'pending-due') {
-      list = list.filter((a) => a.balance > 0);
-    } else if (filterChip === 'upcoming-due') {
-      list = list.filter((a) => a.balance > 0 && a.dueDate > todayStr);
-    } else if (filterChip === 'defaulters') {
-      list = list.filter((a) => a.balance > 0 && a.dueDate !== '' && a.dueDate < todayStr);
+    if (capabilities.focus === 'personal') {
+      if (personalFilter === 'get') {
+        list = list.filter((a) => a.balance > 0);
+      } else if (personalFilter === 'give') {
+        list = list.filter((a) => a.balance < 0);
+      } else if (personalFilter === 'settled') {
+        list = list.filter((a) => a.balance === 0);
+      }
+    } else {
+      if (filterChip === 'customer') {
+        list = list.filter((a) => a.kind === 'customer');
+      } else if (filterChip === 'supplier') {
+        list = list.filter((a) => a.kind === 'supplier');
+      } else if (filterChip === 'due-today') {
+        list = list.filter((a) => a.balance > 0 && a.dueDate === todayStr);
+      } else if (filterChip === 'pending-due') {
+        list = list.filter((a) => a.balance > 0);
+      } else if (filterChip === 'upcoming-due') {
+        list = list.filter((a) => a.balance > 0 && a.dueDate > todayStr);
+      } else if (filterChip === 'defaulters') {
+        list = list.filter((a) => a.balance > 0 && a.dueDate !== '' && a.dueDate < todayStr);
+      }
     }
 
     const searchRes = filterAndSuggestAccounts(list, searchQuery);
@@ -353,7 +367,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
       filteredAccounts: list,
       isFuzzySuggestion: searchRes.isFuzzySuggestion,
     };
-  }, [accounts, filterChip, searchQuery, sortBy, todayStr]);
+  }, [accounts, capabilities.focus, filterChip, personalFilter, searchQuery, sortBy, todayStr]);
 
   const duplicateNameCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -555,12 +569,13 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
       : capabilities.focus === 'personal'
         ? 'Add Contact'
         : 'Add Party';
+  const searching = Boolean(isSearchActive || searchQuery.trim());
 
   return (
-    <div className="pb-44 pt-1">
+    <div className="pb-6 pt-1">
       <div className="space-y-3.5 lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start lg:space-y-0">
         {/* LEFT COLUMN (Mobile Top / Desktop 5-col Sticky): Apple Monochrome Balance Slab + Quick Counter Bar */}
-        {!searchQuery.trim() && (
+        {!searching && (
           <div className="space-y-3 lg:col-span-5 lg:sticky lg:top-2">
             <HeroBalanceCard
               cashflow={cashflow}
@@ -586,23 +601,23 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               }}
             />
 
-            {/* Compact 3-Action Monochrome Counter Strip */}
-            <div className="grid grid-cols-3 gap-2">
-              <motion.button
-                whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
-                transition={SPRING_FAST}
-                type="button"
-                onClick={() => {
-                  haptics.tap();
-                  setShowQuickMenuSheet(true);
-                }}
-                className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5 stroke-[2.2] shrink-0" />
-                <span className="truncate">Quick Entry</span>
-              </motion.button>
+            {/* Compact 3-Action Monochrome Counter Strip (Hidden in Personal Mode for zero-clutter) */}
+            {capabilities.focus !== 'personal' && (
+              <div className="grid grid-cols-3 gap-2">
+                <motion.button
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                  transition={SPRING_FAST}
+                  type="button"
+                  onClick={() => {
+                    haptics.tap();
+                    setShowQuickMenuSheet(true);
+                  }}
+                  className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5 stroke-[2.2] shrink-0" />
+                  <span className="truncate">Quick Entry</span>
+                </motion.button>
 
-              {capabilities.focus !== 'personal' ? (
                 <motion.button
                   whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
                   transition={SPRING_FAST}
@@ -616,52 +631,38 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   <Camera className="w-3.5 h-3.5 stroke-[1.9] shrink-0" />
                   <span className="truncate">Scan Bill</span>
                 </motion.button>
-              ) : (
-                <motion.button
-                  whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
-                  transition={SPRING_FAST}
-                  type="button"
-                  onClick={() => {
-                    haptics.tap();
-                    onOpenVoiceEntry();
-                  }}
-                  className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
-                >
-                  <Mic className="w-3.5 h-3.5 stroke-[1.9] shrink-0" />
-                  <span className="truncate">Voice Log</span>
-                </motion.button>
-              )}
 
-              {capabilities.showGalla ? (
-                <motion.button
-                  whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
-                  transition={SPRING_FAST}
-                  type="button"
-                  onClick={() => {
-                    haptics.tap();
-                    onOpenGalla();
-                  }}
-                  className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
-                >
-                  <Wallet className="w-3.5 h-3.5 stroke-[1.9] shrink-0" />
-                  <span className="truncate">Cashbook</span>
-                </motion.button>
-              ) : (
-                <motion.button
-                  whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
-                  transition={SPRING_FAST}
-                  type="button"
-                  onClick={() => {
-                    haptics.tap();
-                    onOpenCollection();
-                  }}
-                  className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
-                >
-                  <Repeat className="w-3.5 h-3.5 stroke-[1.9] shrink-0" />
-                  <span className="truncate">Dues</span>
-                </motion.button>
-              )}
-            </div>
+                {capabilities.showGalla ? (
+                  <motion.button
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                    transition={SPRING_FAST}
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      onOpenGalla();
+                    }}
+                    className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
+                  >
+                    <Wallet className="w-3.5 h-3.5 stroke-[1.9] shrink-0" />
+                    <span className="truncate">Cashbook</span>
+                  </motion.button>
+                ) : (
+                  <motion.button
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                    transition={SPRING_FAST}
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      onOpenCollection();
+                    }}
+                    className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
+                  >
+                    <Repeat className="w-3.5 h-3.5 stroke-[1.9] shrink-0" />
+                    <span className="truncate">Dues</span>
+                  </motion.button>
+                )}
+              </div>
+            )}
 
             {/* Desktop Counter Pulse Snapshot (Balances 2-column weight cleanly) */}
             <div className="hidden lg:block ios27-inset-group rounded-[22px] p-4 space-y-2.5">
@@ -692,8 +693,8 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
         )}
 
         {/* RIGHT COLUMN (Mobile Feed / Desktop 7-col): Segmented Tabs + Toolbar + Notice Strip + Party List */}
-        <div className="space-y-3 lg:col-span-7">
-          {segmentTabs.length > 1 && (
+        <div className={`space-y-3 ${searching ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
+          {!searching && segmentTabs.length > 1 && (
             <div
               className={`relative grid rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 ${
                 segmentTabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
@@ -726,81 +727,136 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 px-1">
-            <h2 className="font-display text-xs font-medium tracking-normal text-[var(--ink-muted)] inline-flex items-baseline gap-1">
-              {segment === 'galla' ? (
-                'Today in Cashbook'
-              ) : (
-                <>
-                  <span className="font-tabular">{filteredAccounts.length}</span>
-                  <span>{filteredAccounts.length === 1 ? 'Party' : 'Parties'}</span>
-                </>
-              )}
-            </h2>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <motion.button
-                whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
-                transition={SPRING_FAST}
-                type="button"
-                aria-label={hasSecondaryFilter ? `Filter: ${activeFilterLabel}` : 'Filter parties'}
-                onClick={() => {
-                  haptics.tap();
-                  setShowFilterSortSheet(true);
-                }}
-                className={`min-h-[44px] px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
-                  hasSecondaryFilter || showAllModes || sortBy !== 'latest-activity'
-                    ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                    : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] hover:bg-[var(--brand-tint)]'
-                }`}
-              >
-                <Filter className="w-3.5 h-3.5 stroke-[1.9]" />
-                <span>{hasSecondaryFilter ? activeFilterLabel : 'Filter'}</span>
-              </motion.button>
+          {searching ? (
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h2 className="font-display text-xs font-medium tracking-normal text-[var(--ink-muted)] inline-flex items-baseline gap-1">
+                <span className="font-tabular">{filteredAccounts.length}</span>
+                <span>{filteredAccounts.length === 1 ? 'Match' : 'Matches'}</span>
+              </h2>
+            </div>
+          ) : capabilities.focus === 'personal' ? (
+            <div className="flex items-center justify-between gap-2 pt-1 pb-1">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'get', label: 'You Will Get' },
+                    { id: 'give', label: 'You Will Give' },
+                    { id: 'settled', label: 'Settled' },
+                  ] as const
+                ).map((tab) => {
+                  const active = personalFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        haptics.select();
+                        setPersonalFilter(tab.id);
+                      }}
+                      className={`min-h-[34px] px-3 rounded-full text-xs font-semibold whitespace-nowrap transition ${
+                        active
+                          ? 'bg-white text-black shadow-xs'
+                          : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
 
               <motion.button
                 whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
                 transition={SPRING_FAST}
                 type="button"
-                onClick={() =>
-                  handleOpenAddModal(
-                    capabilities.showSuppliers && segment === 'supplier' ? 'supplier' : 'customer'
-                  )
-                }
-                aria-label={addBtnLabel}
-                className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                onClick={() => handleOpenAddModal('customer')}
+                aria-label="Add Person"
+                className="min-h-[38px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs"
               >
                 <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
                 <span>Add</span>
               </motion.button>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h2 className="font-display text-xs font-medium tracking-normal text-[var(--ink-muted)] inline-flex items-baseline gap-1">
+                {segment === 'galla' ? (
+                  'Today in Cashbook'
+                ) : (
+                  <>
+                    <span className="font-tabular">{filteredAccounts.length}</span>
+                    <span>{filteredAccounts.length === 1 ? 'Party' : 'Parties'}</span>
+                  </>
+                )}
+              </h2>
 
-          {/* Sleek ChatGPT-Style Translucent Light-Blue Notice Strip (Contextually placed right above the Ledger Feed) */}
-          <NoticeBoardBanner
-            partyCount={accounts.length}
-            overdueCount={overdueCount}
-            overdueTotal={overdueTotal}
-            todayInflow={gallaPulse.todayInflow}
-            todayOutflow={gallaPulse.todayOutflow}
-            isPersonalMode={capabilities.focus === 'personal'}
-            dismissedKey={dismissedNoticeKey}
-            backupNeeded={backupNeeded}
-            isOffline={isOffline}
-            pendingSyncCount={pendingSyncCount}
-            onDismiss={handleDismissNotice}
-            onReviewOverdue={onOpenCollection}
-            onListenSummary={onOpenDailySummary}
-            onOpenVoice={onOpenVoiceEntry}
-            onExportBackup={onExportBackup}
-          />
+              <div className="flex items-center gap-1.5 shrink-0">
+                <motion.button
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                  transition={SPRING_FAST}
+                  type="button"
+                  aria-label={hasSecondaryFilter ? `Filter: ${activeFilterLabel}` : 'Filter parties'}
+                  onClick={() => {
+                    haptics.tap();
+                    setShowFilterSortSheet(true);
+                  }}
+                  className={`min-h-[44px] px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                    hasSecondaryFilter || showAllModes || sortBy !== 'latest-activity'
+                      ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                      : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] hover:bg-[var(--brand-tint)]'
+                  }`}
+                >
+                  <Filter className="w-3.5 h-3.5 stroke-[1.9]" />
+                  <span>{hasSecondaryFilter ? activeFilterLabel : 'Filter'}</span>
+                </motion.button>
+
+                <motion.button
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
+                  transition={SPRING_FAST}
+                  type="button"
+                  onClick={() =>
+                    handleOpenAddModal(
+                      capabilities.showSuppliers && segment === 'supplier' ? 'supplier' : 'customer'
+                    )
+                  }
+                  aria-label={addBtnLabel}
+                  className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
+                  <span>Add</span>
+                </motion.button>
+              </div>
+            </div>
+          )}
+
+          {/* Sleek Notice Strip (Hidden in Personal Mode and Focus Search Mode) */}
+          {!searching && capabilities.focus !== 'personal' && (
+            <NoticeBoardBanner
+              partyCount={accounts.length}
+              overdueCount={overdueCount}
+              overdueTotal={overdueTotal}
+              todayInflow={gallaPulse.todayInflow}
+              todayOutflow={gallaPulse.todayOutflow}
+              isPersonalMode={false}
+              dismissedKey={dismissedNoticeKey}
+              backupNeeded={backupNeeded}
+              isOffline={isOffline}
+              pendingSyncCount={pendingSyncCount}
+              onDismiss={handleDismissNotice}
+              onReviewOverdue={onOpenCollection}
+              onListenSummary={onOpenDailySummary}
+              onOpenVoice={onOpenVoiceEntry}
+              onExportBackup={onExportBackup}
+            />
+          )}
 
           {/* Scroll-Velocity Jelly Party List / Inline Galla / Minimal Empty State */}
           <motion.div
             style={prefersReducedMotion ? undefined : { skewY: activeJellySkew }}
             className="space-y-2.5 origin-center"
           >
-            {segment === 'galla' && capabilities.showGalla ? (
+            {segment === 'galla' && capabilities.showGalla && !searching ? (
               <div className="space-y-2.5">
                 <div className="ios27-inset-group rounded-[22px] p-4 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -1233,7 +1289,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   }`}
                 >
                   <ArrowUp className="w-4 h-4 shrink-0" />
-                  <span>Credit (Given)</span>
+                  <span>{capabilities.focus === 'personal' ? 'You Gave ₹' : 'Credit (Given)'}</span>
                 </motion.button>
                 <motion.button
                   whileTap={{ scale: 0.94, y: 1 }}
@@ -1250,7 +1306,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   }`}
                 >
                   <ArrowDown className="w-4 h-4 shrink-0" />
-                  <span>Received</span>
+                  <span>{capabilities.focus === 'personal' ? 'You Got ₹' : 'Received'}</span>
                 </motion.button>
               </div>
 
@@ -1465,8 +1521,8 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   {quickSaving
                     ? 'Saving...'
                     : quickDirection === 'received'
-                      ? 'Save Received'
-                      : 'Save Credit'}
+                      ? (capabilities.focus === 'personal' ? 'Save You Got' : 'Save Received')
+                      : (capabilities.focus === 'personal' ? 'Save You Gave' : 'Save Credit')}
                 </span>
               </motion.button>
             </div>

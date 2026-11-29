@@ -2,7 +2,6 @@
 
 import React, { useMemo, useState } from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowLeft,
@@ -16,7 +15,6 @@ import {
   Receipt,
   Scale,
   ShieldCheck,
-  Smartphone,
   Store,
   User,
 } from 'lucide-react';
@@ -93,15 +91,45 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
   onOpenPhoneSignIn,
   onComplete,
 }) => {
+  void onOpenPhoneSignIn;
   const prefersReducedMotion = useReducedMotion();
   const [step, setStep] = useState<1 | 2 | 3>(initialStep);
   const [direction, setDirection] = useState<1 | -1>(1);
   const [showEmailForm, setShowEmailForm] = useState(false);
 
-  // Terms and Conditions agreement state on Step 2
-  const [agreedToTerms, setAgreedToTerms] = useState(false);
+  // Terms and Conditions agreement state (enforced across every entry/skip path)
+  const [agreedToTerms, setAgreedToTerms] = useState<boolean>(() => {
+    if (initialPrefs.onboarded || isSignedIn) return true;
+    if (typeof window !== 'undefined') {
+      try {
+        return Boolean(localStorage.getItem('ucred_legal_consent_v1'));
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
   const [openLegalModal, setOpenLegalModal] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<'terms' | 'privacy'>('terms');
+
+  const persistLegalConsent = () => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (!localStorage.getItem('ucred_legal_consent_v1')) {
+        localStorage.setItem(
+          'ucred_legal_consent_v1',
+          JSON.stringify({
+            acceptedAt: new Date().toISOString(),
+            version: '1.0',
+            locale: 'en_IN',
+          })
+        );
+        window.dispatchEvent(new Event('ucred:consent_changed'));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const goStep = (next: 1 | 2 | 3) => {
     setDirection(next >= step ? 1 : -1);
@@ -151,11 +179,13 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
   }, [allSelected, selectedCategories]);
 
   const finishOnboarding = () => {
-    if (step >= 2 && !agreedToTerms && !isSignedIn) {
+    if (!agreedToTerms && !isSignedIn) {
       setLocalError('Please agree to Terms of Service & Privacy Policy to continue.');
       haptics.tap();
+      if (step !== 2) goStep(2);
       return;
     }
+    persistLegalConsent();
     haptics.success();
     const safeCats: PersonaCategoryId[] =
       selectedCategories.length > 0 ? selectedCategories : ['kirana'];
@@ -193,7 +223,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
       aria-label="Welcome to Ucred"
       className="fixed inset-0 z-50 spatial-shell-bg overflow-y-auto no-scrollbar select-none"
     >
-      <div className="min-h-full max-w-[440px] mx-auto w-full flex flex-col justify-between px-6 py-6">
+      <div className="min-h-full max-w-[440px] mx-auto w-full flex flex-col justify-between px-6 pt-[max(16px,var(--safe-top))] pb-[max(20px,var(--safe-bottom))]">
         {/* Top Bar: Back + Step Indicator + Skip */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -227,16 +257,23 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
             transition={SPRING_TACTILE}
             type="button"
             onClick={() => {
-              if (step >= 2 && !agreedToTerms && !isSignedIn) {
+              haptics.tap();
+              if (!agreedToTerms && !isSignedIn) {
                 setLocalError('Please agree to Terms of Service & Privacy Policy to continue.');
-                haptics.tap();
+                if (step !== 2) {
+                  goStep(2);
+                }
                 return;
               }
               finishOnboarding();
             }}
-            className="min-h-[44px] px-4 rounded-full liquid-glass text-xs font-bold text-[var(--ink-muted)] hover:text-[var(--ink)] transition cursor-pointer"
+            className={`min-h-[44px] px-4 rounded-full liquid-glass text-xs font-bold transition cursor-pointer ${
+              step >= 2 && !agreedToTerms && !isSignedIn
+                ? 'text-[var(--ink-muted)]/60'
+                : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+            }`}
           >
-            Skip
+            {step === 1 && !agreedToTerms && !isSignedIn ? 'Skip to Terms' : 'Skip'}
           </motion.button>
         </div>
 
@@ -479,24 +516,6 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                       </div>
                     )}
 
-                    <button
-                      type="button"
-                      disabled={authBusy}
-                      onClick={() => {
-                        haptics.tap();
-                        if (!agreedToTerms) {
-                          setLocalError('Please agree to Terms of Service & Privacy Policy to continue.');
-                          return;
-                        }
-                        setLocalError('');
-                        onOpenPhoneSignIn?.();
-                      }}
-                      className="w-full min-h-[44px] px-3 rounded-xl text-xs font-bold text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center gap-1.5 transition"
-                    >
-                      <Smartphone className="w-3.5 h-3.5" />
-                      <span>Continue with Phone OTP</span>
-                    </button>
-
                     {combinedError && (
                       <p
                         role="alert"
@@ -697,7 +716,11 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
         open={openLegalModal}
         onClose={() => setOpenLegalModal(false)}
         initialTab={legalModalTab}
-        onAgreeAndContinue={() => setAgreedToTerms(true)}
+        onAgreeAndContinue={() => {
+          setAgreedToTerms(true);
+          setLocalError('');
+          persistLegalConsent();
+        }}
       />
     </div>
   );
