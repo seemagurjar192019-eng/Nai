@@ -40,29 +40,7 @@ jobs:
             mv app/api /tmp/ucred_app_api_backup
           fi
 
-          cat << 'EOF' > next.config.ts
-          import type { NextConfig } from 'next';
-
-          const nextConfig: NextConfig = {
-            output: 'export',
-            trailingSlash: true,
-            reactStrictMode: true,
-            poweredByHeader: false,
-            images: {
-              unoptimized: true,
-            },
-            transpilePackages: ['motion', 'framer-motion'],
-            typescript: {
-              ignoreBuildErrors: true,
-            },
-            eslint: {
-              ignoreDuringBuilds: true,
-            },
-          };
-
-          export default nextConfig;
-          EOF
-
+          node .github/scripts/configure-native.mjs static-config
           npm run build
 
           if [ ! -f "out/index.html" ]; then
@@ -70,120 +48,13 @@ jobs:
             exit 1
           fi
 
-      - name: Setup Capacitor Android, Permissions & Native Config
+      - name: Setup Capacitor Android & Native Config
         run: |
           set -e
           rm -f capacitor.config.json
           rm -rf android
           npx cap add android
-
-          # Patch AndroidManifest.xml (permissions + hardware features + Android 11+ queries + adjustPan)
-          node -e '
-            const fs = require("fs");
-            const manifestPath = "android/app/src/main/AndroidManifest.xml";
-            let xml = fs.readFileSync(manifestPath, "utf8");
-
-            const permissions = [
-              `<uses-permission android:name="android.permission.INTERNET" />`,
-              `<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />`,
-              `<uses-permission android:name="android.permission.RECORD_AUDIO" />`,
-              `<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />`,
-              `<uses-permission android:name="android.permission.CAMERA" />`,
-              `<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />`,
-              `<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />`,
-              `<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />`,
-            ];
-
-            const features = [
-              `<uses-feature android:name="android.hardware.camera" android:required="false" />`,
-              `<uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />`,
-              `<uses-feature android:name="android.hardware.microphone" android:required="false" />`,
-            ];
-
-            for (const tag of [...permissions, ...features]) {
-              const nameMatch = tag.match(/android:name="([^"]+)"/);
-              if (nameMatch && !xml.includes(nameMatch[1])) {
-                xml = xml.replace("</manifest>", `    ${tag}\n</manifest>`);
-              }
-            }
-
-            const queriesBlock = [
-              `    <queries>`,
-              `        <intent>`,
-              `            <action android:name="android.intent.action.VIEW" />`,
-              `            <data android:scheme="https" />`,
-              `        </intent>`,
-              `        <intent>`,
-              `            <action android:name="android.intent.action.VIEW" />`,
-              `            <data android:scheme="http" />`,
-              `        </intent>`,
-              `        <intent>`,
-              `            <action android:name="android.intent.action.VIEW" />`,
-              `            <data android:scheme="upi" />`,
-              `        </intent>`,
-              `        <intent>`,
-              `            <action android:name="android.intent.action.DIAL" />`,
-              `            <data android:scheme="tel" />`,
-              `        </intent>`,
-              `        <intent>`,
-              `            <action android:name="android.intent.action.SENDTO" />`,
-              `            <data android:scheme="mailto" />`,
-              `        </intent>`,
-              `        <intent>`,
-              `            <action android:name="android.media.action.IMAGE_CAPTURE" />`,
-              `        </intent>`,
-              `        <intent>`,
-              `            <action android:name="android.intent.action.GET_CONTENT" />`,
-              `        </intent>`,
-              `        <intent>`,
-              `            <action android:name="android.intent.action.PICK" />`,
-              `        </intent>`,
-              `        <package android:name="com.whatsapp" />`,
-              `        <package android:name="com.whatsapp.w4b" />`,
-              `    </queries>`,
-            ].join("\n");
-
-            if (!xml.includes("<queries>")) {
-              xml = xml.replace("</manifest>", `${queriesBlock}\n</manifest>`);
-            }
-
-            if (/android:windowSoftInputMode="[^"]*"/.test(xml)) {
-              xml = xml.replace(/android:windowSoftInputMode="[^"]*"/, `android:windowSoftInputMode="adjustPan"`);
-            } else {
-              xml = xml.replace(
-                `android:name=".MainActivity"`,
-                `android:name=".MainActivity"\n            android:windowSoftInputMode="adjustPan"`
-              );
-            }
-
-            fs.writeFileSync(manifestPath, xml, "utf8");
-          '
-
-          # MainActivity.java: Ensure background color & edge-to-edge
-          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" -o -name "MainActivity.kt" | head -n 1)
-          if [[ "$MAIN_ACT" == *.java ]]; then
-            cat << 'EOF' > "$MAIN_ACT"
-          package com.ucred.app;
-
-          import android.graphics.Color;
-          import android.os.Build;
-          import android.os.Bundle;
-          import androidx.core.view.WindowCompat;
-          import com.getcapacitor.BridgeActivity;
-
-          public class MainActivity extends BridgeActivity {
-              @Override
-              protected void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-                  if (Build.VERSION.SDK_INT < 35) {
-                      WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
-                  }
-                  getWindow().getDecorView().setBackgroundColor(Color.parseColor("#0A0A0A"));
-              }
-          }
-          EOF
-          fi
-
+          node .github/scripts/configure-native.mjs android
           npx cap sync android
 
       - name: Setup Java 21
@@ -239,29 +110,7 @@ jobs:
             mv app/api /tmp/ucred_app_api_backup
           fi
 
-          cat << 'EOF' > next.config.ts
-          import type { NextConfig } from 'next';
-
-          const nextConfig: NextConfig = {
-            output: 'export',
-            trailingSlash: true,
-            reactStrictMode: true,
-            poweredByHeader: false,
-            images: {
-              unoptimized: true,
-            },
-            transpilePackages: ['motion', 'framer-motion'],
-            typescript: {
-              ignoreBuildErrors: true,
-            },
-            eslint: {
-              ignoreDuringBuilds: true,
-            },
-          };
-
-          export default nextConfig;
-          EOF
-
+          node .github/scripts/configure-native.mjs static-config
           npm run build
 
           if [ ! -f "out/index.html" ]; then
@@ -269,66 +118,33 @@ jobs:
             exit 1
           fi
 
-      - name: Setup Xcode Environment
+      - name: Verify Xcode & CocoaPods
         run: |
-          sudo xcode-select -s /Applications/Xcode_16.0.app 2>/dev/null || sudo xcode-select -s /Applications/Xcode_15.4.app 2>/dev/null || true
           xcodebuild -version
+          pod --version
 
-      - name: Setup Capacitor iOS, Permissions & Native Config
+      - name: Setup Capacitor iOS & Native Config
         run: |
           set -e
+          export LANG=en_US.UTF-8
+          export LC_ALL=en_US.UTF-8
           rm -f capacitor.config.json
           rm -rf ios
           npx cap add ios
-
-          # Inject Camera & Mic Permissions into Info.plist
-          node -e '
-            const fs = require("fs");
-            const plistPath = "ios/App/App/Info.plist";
-            if (fs.existsSync(plistPath)) {
-              let plist = fs.readFileSync(plistPath, "utf8");
-              const entries = `
-	<key>NSCameraUsageDescription</key>
-	<string>Scan bills, mandi parchis, and receipts</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Record voice entries in Hindi, Hinglish, and English</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Select receipt and bill photos</string>
-	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Save hisaab slips and statements</string>
-`;
-              if (!plist.includes("NSCameraUsageDescription")) {
-                const idx = plist.lastIndexOf("</dict>");
-                if (idx !== -1) {
-                  plist = plist.slice(0, idx) + entries + plist.slice(idx);
-                  fs.writeFileSync(plistPath, plist, "utf8");
-                }
-              }
-            }
-          '
-
-          # Disable code signing in Xcode project so CI compiles without Apple Developer account requirement
-          node -e '
-            const fs = require("fs");
-            const pbxPath = "ios/App/App.xcodeproj/project.pbxproj";
-            if (fs.existsSync(pbxPath)) {
-              let pbx = fs.readFileSync(pbxPath, "utf8");
-              pbx = pbx.replaceAll(`CODE_SIGN_IDENTITY = "iPhone Developer"`, `CODE_SIGN_IDENTITY = ""`);
-              pbx = pbx.replaceAll(`CODE_SIGNING_REQUIRED = YES`, `CODE_SIGNING_REQUIRED = NO`);
-              pbx = pbx.replaceAll(`CODE_SIGN_STYLE = Automatic;`, `CODE_SIGN_STYLE = Manual;`);
-              pbx = pbx.replaceAll(`DEVELOPMENT_TEAM = "";`, `DEVELOPMENT_TEAM = "";`);
-              fs.writeFileSync(pbxPath, pbx, "utf8");
-            }
-          '
-
+          node .github/scripts/configure-native.mjs ios
           npx cap sync ios
+
+          if [ ! -d "ios/App/Pods" ]; then
+            echo "Pods directory not populated by cap sync, running pod install --repo-update..."
+            (cd ios/App && pod install --repo-update)
+          fi
 
       - name: Build iOS Application & Package IPA
         run: |
           set -e
           cd ios/App
 
-          # First attempt: Build ARM64 device binary without code signing requirement
+          echo "=== Building Release ARM64 iOS Device Bundle ==="
           xcodebuild clean build \
             -workspace App.xcworkspace \
             -scheme App \
@@ -340,13 +156,14 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGN_ENTITLEMENTS="" \
             CODE_SIGNING_INJECT_BASE_ENTITLEMENTS=NO \
-            DEVELOPMENT_TEAM="" || true
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" || true
 
-          APP_BUNDLE=$(find build/Build/Products -type d -name "App.app" | head -n 1)
+          APP_BUNDLE=$(find build/Build/Products -type d -name "App.app" | head -n 1 || true)
 
-          # Fallback attempt if device build requires signing on runner: Build for Simulator target
           if [ -z "$APP_BUNDLE" ]; then
-            echo "Device build produced no App.app, building simulator package as resilient fallback..."
+            echo "=== Device build yielded no App.app, building iOS Simulator fallback ==="
             xcodebuild build \
               -workspace App.xcworkspace \
               -scheme App \
@@ -358,13 +175,15 @@ jobs:
               CODE_SIGN_IDENTITY="" \
               CODE_SIGN_ENTITLEMENTS="" \
               CODE_SIGNING_INJECT_BASE_ENTITLEMENTS=NO \
-              DEVELOPMENT_TEAM=""
+              AD_HOC_CODE_SIGNING_ALLOWED=NO \
+              DEVELOPMENT_TEAM="" \
+              PROVISIONING_PROFILE_SPECIFIER=""
 
-            APP_BUNDLE=$(find build/Build/Products -type d -name "App.app" | head -n 1)
+            APP_BUNDLE=$(find build/Build/Products -type d -name "App.app" | head -n 1 || true)
           fi
 
           if [ -z "$APP_BUNDLE" ]; then
-            APP_BUNDLE=$(find . -type d -name "App.app" | head -n 1)
+            APP_BUNDLE=$(find . -type d -name "App.app" | head -n 1 || true)
           fi
 
           if [ -z "$APP_BUNDLE" ]; then
@@ -374,7 +193,6 @@ jobs:
 
           echo "Found compiled iOS App bundle at: $APP_BUNDLE"
 
-          # Package into standard iOS .ipa structure: Payload/App.app -> zip -> .ipa
           rm -rf ipa_staging UCRED-app.ipa
           mkdir -p ipa_staging/Payload
           cp -R "$APP_BUNDLE" ipa_staging/Payload/
