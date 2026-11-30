@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Mobile Apps (APK & IPA)
 
 on:
   push:
@@ -6,7 +6,11 @@ on:
   workflow_dispatch:
 
 jobs:
+  # =========================================================================
+  # 1. ANDROID JOB: Compiles Next.js & Builds app-debug.apk
+  # =========================================================================
   build-android:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -69,12 +73,11 @@ jobs:
       - name: Setup Capacitor Android, Permissions & Native Config
         run: |
           set -e
-          # Use capacitor.config.ts as the single source of truth
           rm -f capacitor.config.json
           rm -rf android
           npx cap add android
 
-          # 1. Deterministic AndroidManifest.xml patching (permissions + hardware features + Android 11+ queries + adjustPan)
+          # Patch AndroidManifest.xml (permissions + hardware features + Android 11+ queries + adjustPan)
           node -e '
             const fs = require("fs");
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
@@ -156,8 +159,7 @@ jobs:
             fs.writeFileSync(manifestPath, xml, "utf8");
           '
 
-          # 2. MainActivity.java: Keep Capacitor BridgeWebChromeClient intact (do NOT replace with bare WebChromeClient)
-          #    so <input type="file">, Camera/Mic on-demand PermissionRequest, JS dialogs & back button all work cleanly.
+          # MainActivity.java: Ensure background color & edge-to-edge
           MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" -o -name "MainActivity.kt" | head -n 1)
           if [[ "$MAIN_ACT" == *.java ]]; then
             cat << 'EOF' > "$MAIN_ACT"
@@ -201,4 +203,167 @@ jobs:
         with:
           name: app-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
-          
+          if-no-files-found: error
+
+  # =========================================================================
+  # 2. IOS JOB: Compiles Next.js & Builds UCRED-app.ipa on macOS runner
+  # =========================================================================
+  build-ios:
+    name: Build iOS IPA
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Configure Static Export & Build Web App
+        run: |
+          set -e
+          cleanup() {
+            if [ -d "/tmp/ucred_app_api_backup" ] && [ ! -d "app/api" ]; then
+              mv /tmp/ucred_app_api_backup app/api
+            fi
+          }
+          trap cleanup EXIT
+
+          if [ -d "app/api" ]; then
+            rm -rf /tmp/ucred_app_api_backup
+            mv app/api /tmp/ucred_app_api_backup
+          fi
+
+          cat << 'EOF' > next.config.ts
+          import type { NextConfig } from 'next';
+
+          const nextConfig: NextConfig = {
+            output: 'export',
+            trailingSlash: true,
+            reactStrictMode: true,
+            poweredByHeader: false,
+            images: {
+              unoptimized: true,
+            },
+            transpilePackages: ['motion', 'framer-motion'],
+            typescript: {
+              ignoreBuildErrors: true,
+            },
+            eslint: {
+              ignoreDuringBuilds: true,
+            },
+          };
+
+          export default nextConfig;
+          EOF
+
+          npm run build
+
+          if [ ! -f "out/index.html" ]; then
+            echo "ERROR: Static export out/index.html was not generated!"
+            exit 1
+          fi
+
+      - name: Setup Xcode Environment
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.0.app 2>/dev/null || sudo xcode-select -s /Applications/Xcode_15.4.app 2>/dev/null || true
+          xcodebuild -version
+
+      - name: Setup Capacitor iOS, Permissions & Native Config
+        run: |
+          set -e
+          rm -f capacitor.config.json
+          rm -rf ios
+          npx cap add ios
+
+          # Inject Camera & Mic Permissions into Info.plist
+          node -e '
+            const fs = require("fs");
+            const plistPath = "ios/App/App/Info.plist";
+            if (fs.existsSync(plistPath)) {
+              let plist = fs.readFileSync(plistPath, "utf8");
+              const entries = `
+              <key>NSCameraUsageDescription</key>
+              <string>Scan bills, mandi parchis, and receipts</string>
+              <key>NSMicrophoneUsageDescription</key>
+              <string>Record voice entries in Hindi, Hinglish, and English</string>
+              <key>NSPhotoLibraryUsageDescription</key>
+              <string>Select receipt and bill photos</string>
+              <key>NSPhotoLibraryAddUsageDescription</key>
+              <string>Save hisaab slips and statements</string>
+          `;
+              if (!plist.includes("NSCameraUsageDescription")) {
+                plist = plist.replace("</dict>", `${entries}\n</dict>`);
+                fs.writeFileSync(plistPath, plist, "utf8");
+              }
+            }
+          '
+
+          # Disable code signing in Xcode project so CI compiles without Apple Developer account requirement
+          node -e '
+            const fs = require("fs");
+            const pbxPath = "ios/App/App.xcodeproj/project.pbxproj";
+            if (fs.existsSync(pbxPath)) {
+              let pbx = fs.readFileSync(pbxPath, "utf8");
+              pbx = pbx.replaceAll(`CODE_SIGN_IDENTITY = "iPhone Developer"`, `CODE_SIGN_IDENTITY = ""`);
+              pbx = pbx.replaceAll(`CODE_SIGNING_REQUIRED = YES`, `CODE_SIGNING_REQUIRED = NO`);
+              pbx = pbx.replaceAll(`CODE_SIGN_STYLE = Automatic;`, `CODE_SIGN_STYLE = Manual;`);
+              fs.writeFileSync(pbxPath, pbx, "utf8");
+            }
+          '
+
+          npx cap sync ios
+
+      - name: Build iOS Application & Package IPA
+        run: |
+          set -e
+          cd ios/App
+
+          # Build ARM64 device binary without signing requirement
+          xcodebuild clean build \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            CODE_SIGNING_INJECT_BASE_ENTITLEMENTS=NO
+
+          APP_BUNDLE=$(find build/Build/Products -type d -name "App.app" | head -n 1)
+
+          if [ -z "$APP_BUNDLE" ]; then
+            echo "Retrying build targeting App..."
+            APP_BUNDLE=$(find . -type d -name "App.app" | head -n 1)
+          fi
+
+          if [ -z "$APP_BUNDLE" ]; then
+            echo "ERROR: App.app bundle not found!"
+            exit 1
+          fi
+
+          echo "Found compiled iOS App bundle at: $APP_BUNDLE"
+
+          # Package into standard iOS .ipa structure: Payload/App.app -> zip -> .ipa
+          rm -rf ipa_staging UCRED-app.ipa
+          mkdir -p ipa_staging/Payload
+          cp -R "$APP_BUNDLE" ipa_staging/Payload/
+          cd ipa_staging
+          zip -r -y ../UCRED-app.ipa Payload
+          cd ..
+          rm -rf ipa_staging
+          ls -lh UCRED-app.ipa
+
+      - name: Upload iOS IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-ipa
+          path: ios/App/UCRED-app.ipa
+          if-no-files-found: error
