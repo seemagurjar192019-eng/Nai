@@ -143,6 +143,55 @@
     0 10px 26px -4px rgba(0, 0, 0, 0.68);
 }
 
+/* High-Contrast Outdoor Sunlight Mode (Agriculture Field & Mandi Readability) */
+.sunlight,
+.dark.sunlight {
+  --app-bg: #FFFFFF;
+  --outer-frame: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-subtle: #F1F5F9;
+  --surface-border: #0A0A0A;
+  --glass-bg: #FFFFFF;
+  --glass-elevated: #FFFFFF;
+  --glass-row: #FFFFFF;
+  --glass-border: rgba(10, 10, 10, 0.35);
+  --glass-rim: #FFFFFF;
+  --ink: #000000;
+  --ink-muted: #1E293B;
+  --brand: #000000;
+  --brand-hover: #1E293B;
+  --brand-fg: #FFFFFF;
+  --brand-accent: #000000;
+  --brand-accent-fg: #FFFFFF;
+  --brand-tint: rgba(0, 0, 0, 0.08);
+  --brand-soft: rgba(0, 0, 0, 0.16);
+  --credit-red: #991B1B;
+  --credit-tint: rgba(153, 27, 27, 0.12);
+  --debit-green: #14532D;
+  --debit-tint: rgba(20, 83, 45, 0.12);
+  --alert-amber: #92400E;
+  --alert-tint: rgba(146, 64, 14, 0.16);
+  --spatial-shadow: 0 2px 0 rgba(0, 0, 0, 0.12);
+  --spatial-shadow-lg: 0 4px 0 rgba(0, 0, 0, 0.14);
+}
+
+.sunlight .ios27-ceramic-tile,
+.sunlight .spatial-card,
+.sunlight .spatial-hero,
+.sunlight .ios27-inset-group,
+.sunlight .liquid-glass,
+.sunlight .liquid-glass-elevated,
+.sunlight .spatial-sheet {
+  background-color: #FFFFFF !important;
+  border: 1.5px solid rgba(10, 10, 10, 0.28) !important;
+  color: #000000 !important;
+}
+
+.sunlight .spatial-dock {
+  background: #FFFFFF !important;
+  border: 1.5px solid #000000 !important;
+}
+
 html {
   overscroll-behavior-y: none;
   overscroll-behavior-x: none;

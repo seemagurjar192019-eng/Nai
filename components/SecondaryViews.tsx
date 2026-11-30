@@ -180,6 +180,8 @@ interface SettingsViewProps {
   onDeleteAccount: () => Promise<void>;
   onLogout: () => Promise<void>;
   onOpenLegal?: (tab?: 'terms' | 'privacy') => void;
+  sunlightMode?: boolean;
+  onToggleSunlightMode?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -217,6 +219,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onClearAll,
   onDeleteAccount,
   onLogout,
+  sunlightMode = false,
+  onToggleSunlightMode,
 }) => {
   const [activeSheet, setActiveSheet] = useState<
     | null
@@ -557,6 +561,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <ChevronRight className="w-4 h-4 shrink-0" />
             </span>
           </button>
+
+          {isAgriculture && onToggleSunlightMode && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={sunlightMode}
+              onClick={() => {
+                haptics.tap();
+                onToggleSunlightMode();
+                flash(sunlightMode ? 'Outdoor Sunlight Mode off' : 'Outdoor Sunlight Mode on');
+              }}
+              className="w-full min-h-[54px] px-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--surface-subtle)]/50 transition"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className="w-8 h-8 rounded-[9px] bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
+                  <Sun className="w-4 h-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-[var(--ink)] truncate">
+                    Outdoor Sunlight Mode
+                  </span>
+                  <span className="block text-[11px] text-[var(--ink-muted)] truncate">
+                    High-contrast field &amp; mandi readability
+                  </span>
+                </span>
+              </span>
+              <SpringSwitch checked={sunlightMode} />
+            </button>
+          )}
         </section>
       </div>
 

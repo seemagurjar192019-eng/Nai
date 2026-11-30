@@ -210,7 +210,7 @@ function normalizeGuestVault(
     stockItems: Array.isArray(parsed?.stockItems) ? parsed.stockItems : [],
     cashbookEntries: Array.isArray(parsed?.cashbookEntries) ? parsed.cashbookEntries : [],
     staffMembers: Array.isArray(parsed?.staffMembers) ? parsed.staffMembers : [],
-    activityLogs: Array.isArray(parsed?.activityLogs) ? parsed.activityLogs : [],
+    activityLogs: Array.isArray(parsed?.activityLogs) ? parsed.activityLogs.slice(0, 200) : [],
   };
 }
 

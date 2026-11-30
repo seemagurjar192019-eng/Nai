@@ -128,7 +128,7 @@ export interface CashKhataFeedProps {
     amount: number;
     kind: AccountKind;
     note?: string;
-  }) => Promise<void>;
+  }) => Promise<{ txId: string; accountId: string } | void>;
   onOpenCounterMode: () => void;
   onOpenParchiScanner: () => void;
   onOpenGalla: () => void;

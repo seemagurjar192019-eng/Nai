@@ -17,7 +17,12 @@ export interface ParsedInterestLoan {
   raw: string;
 }
 
-export type AgriVoiceCategory = 'fertilizer' | 'pesticide' | 'seeds' | 'tractor';
+export type AgriVoiceCategory =
+  | 'fertilizer'
+  | 'pesticide'
+  | 'seeds'
+  | 'tractor'
+  | 'other';
 
 export type ParsedAgriVoiceEntry =
   | {
@@ -26,16 +31,18 @@ export type ParsedAgriVoiceEntry =
       cropName: string;
       amount: number;
       quantityNote?: string;
-      paymentMode: 'cash' | 'dealer_credit';
+      paymentMode: 'cash' | 'upi_bank' | 'dealer_credit';
       dealerName?: string;
       raw: string;
     }
   | {
       kind: 'labour';
       workerName: string;
+      workerCount?: number;
       daysWorked: number;
       cropName: string;
       amount: number;
+      paymentStatus?: 'paid' | 'unpaid';
       raw: string;
     }
   | {
@@ -49,10 +56,10 @@ export type ParsedAgriVoiceEntry =
       kind: 'sale';
       cropName: string;
       qty: number;
-      unit: 'Quintal' | 'Bags';
+      unit: 'Quintal' | 'Bags' | 'Kg';
       ratePerUnit: number;
       netAmount: number;
-      paymentMode: 'cash' | 'vyapari_credit';
+      paymentMode: 'cash' | 'upi_bank' | 'vyapari_credit';
       buyerName?: string;
       raw: string;
     };
@@ -506,46 +513,74 @@ function cleanNumericToken(str: string): number {
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
 }
 
-const AGRI_KNOWN_CROPS = [
-  'wheat',
-  'soybean',
-  'chickpea',
-  'mustard',
-  'maize',
-  'rice',
-  'cotton',
-  'garlic',
-  'onion',
-  'sugarcane',
-  'gram',
-  'paddy',
-  'corn',
-  'barley',
-  'potato',
-  'tomato',
-  'groundnut',
-  'peanut',
-  'chana',
-  'gehu',
-  'dhan',
-  'makka',
-];
+const AGRI_CROP_CANONICAL: Record<string, string> = {
+  wheat: 'Wheat',
+  gehu: 'Wheat',
+  gehun: 'Wheat',
+  soybean: 'Soybean',
+  soyabean: 'Soybean',
+  soya: 'Soybean',
+  chickpea: 'Chickpea',
+  chana: 'Chickpea',
+  gram: 'Chickpea',
+  mustard: 'Mustard',
+  sarson: 'Mustard',
+  sarso: 'Mustard',
+  maize: 'Maize',
+  makka: 'Maize',
+  corn: 'Maize',
+  rice: 'Rice',
+  dhan: 'Rice',
+  paddy: 'Rice',
+  cotton: 'Cotton',
+  kapas: 'Cotton',
+  narma: 'Cotton',
+  garlic: 'Garlic',
+  lahsun: 'Garlic',
+  onion: 'Onion',
+  pyaj: 'Onion',
+  pyaz: 'Onion',
+  kanda: 'Onion',
+  sugarcane: 'Sugarcane',
+  ganna: 'Sugarcane',
+  barley: 'Barley',
+  jau: 'Barley',
+  potato: 'Potato',
+  aloo: 'Potato',
+  tomato: 'Tomato',
+  tamatar: 'Tomato',
+  groundnut: 'Groundnut',
+  peanut: 'Groundnut',
+  moongfali: 'Groundnut',
+};
+
+function normalizeAgriCropName(rawCrop: string): string {
+  const cleaned = rawCrop
+    .trim()
+    .replace(/\b(?:ki|ke|ka|mein|me|pe|par|crop|fasal|katai|buai|sinchai)\b/gi, ' ')
+    .trim();
+  const firstWord = cleaned.toLowerCase().split(/\s+/)[0]?.replace(/[^a-z]/g, '') || '';
+  if (firstWord && AGRI_CROP_CANONICAL[firstWord]) {
+    return AGRI_CROP_CANONICAL[firstWord];
+  }
+  return titleCaseWords(cleaned);
+}
 
 function extractCropNameFromText(text: string): string {
-  const forOnMatch = text.match(
-    /\b(?:for|on|of)\s+([a-zA-Z]+(?:\s+[a-zA-Z]+)?)(?=\s+(?:on\s+credit|from|to|at|@|\d|$)|\s*$)/i
-  );
-  if (forOnMatch && forOnMatch[1]) {
-    const candidate = forOnMatch[1].trim();
-    if (!/^(credit|cash|today|yesterday|days?|bags?|quintal|kg|work|labour)$/i.test(candidate)) {
-      return titleCaseWords(candidate);
-    }
-  }
   const lowerWords = text.toLowerCase().split(/\s+/);
   for (const w of lowerWords) {
     const clean = w.replace(/[^a-z]/g, '');
-    if (AGRI_KNOWN_CROPS.includes(clean)) {
-      return capitalize(clean);
+    if (AGRI_CROP_CANONICAL[clean]) {
+      return AGRI_CROP_CANONICAL[clean];
+    }
+  }
+  const forOnMatch = text.match(
+    /\b(?:for|on|of|mein|me)\s+([a-zA-Z]+(?:\s+[a-zA-Z]+)?)(?=\s+(?:on\s+credit|from|to|at|@|\d|$)|\s*$)/i
+  );
+  if (forOnMatch && forOnMatch[1]) {
+    const candidate = forOnMatch[1].trim();
+    if (!/^(credit|udhaar|udhar|cash|upi|today|yesterday|aaj|days?|bags?|quintal|kg|work|labour|mandi)$/i.test(candidate)) {
+      return normalizeAgriCropName(candidate);
     }
   }
   return '';
@@ -555,23 +590,32 @@ export function parseAgricultureVoicePhrase(input: string): ParsedAgriVoiceEntry
   const raw = String(input || '').trim();
   if (!raw) return null;
 
-  const cleanRaw = raw.replace(/₹/g, ' ').replace(/(\d),(?=\d)/g, '$1').trim();
+  const cleanRaw = raw
+    .replace(/₹/g, ' ')
+    .replace(/(\d),(?=\d)/g, '$1')
+    .replace(/\b(?:rupaye|rupees|rs\.?|ka|ki|ke)\b(?=\s+(?:udhaar|udhar|se|mandi))/gi, ' ')
+    .trim();
 
-  // 1. Harvest Sale: "Sold 20 quintal Wheat at 2400 [to Patel Traders on credit]"
+  // 1A. English Harvest Sale: "Sold 20 quintal Wheat at 2400 [to Patel Traders on credit]"
   const saleMatch = cleanRaw.match(
-    /\bsold\s+(\d+(?:\.\d+)?)\s*(quintals?|qtls?|bags?|bori)\s+(?:of\s+)?([a-zA-Z][a-zA-Z\s]{1,30}?)\s+(?:at|@|for)\s+(?:rs\.?\s*)?(\d+(?:\.\d+)?)(?:\s+to\s+([a-zA-Z][a-zA-Z\s]{1,40}?))?(?:\s+on\s+(credit|udhar|pending))?$/i
+    /\bsold\s+(\d+(?:\.\d+)?)\s*(quintals?|qtls?|bags?|bori|kgs?)\s+(?:of\s+)?([a-zA-Z][a-zA-Z\s]{1,30}?)\s+(?:at|@|for)\s+(?:rs\.?\s*)?(\d+(?:\.\d+)?)(?:\s+to\s+([a-zA-Z][a-zA-Z\s]{1,40}?))?(?:\s+on\s+(credit|udhar|udhaar|pending))?$/i
   );
   if (saleMatch) {
     const qty = cleanNumericToken(saleMatch[1]);
     const unitRaw = saleMatch[2].toLowerCase();
-    const unit: 'Quintal' | 'Bags' =
-      unitRaw.startsWith('bag') || unitRaw.startsWith('bori') ? 'Bags' : 'Quintal';
-    const cropName = titleCaseWords(saleMatch[3]);
+    const unit: 'Quintal' | 'Bags' | 'Kg' =
+      unitRaw.startsWith('bag') || unitRaw.startsWith('bori')
+        ? 'Bags'
+        : unitRaw.startsWith('kg')
+          ? 'Kg'
+          : 'Quintal';
+    const cropName = normalizeAgriCropName(saleMatch[3]);
     const ratePerUnit = cleanNumericToken(saleMatch[4]);
     const buyerName = saleMatch[5]
-      ? titleCaseWords(saleMatch[5].replace(/\s+on\s+(?:credit|udhar|pending)$/i, ''))
+      ? titleCaseWords(saleMatch[5].replace(/\s+on\s+(?:credit|udhar|udhaar|pending)$/i, ''))
       : undefined;
-    const isCredit = /\b(credit|udhar|pending)\b/i.test(cleanRaw) || Boolean(buyerName);
+    const isCredit = /\b(credit|udhar|udhaar|pending)\b/i.test(cleanRaw) || Boolean(buyerName);
+    const isUpi = /\b(upi|bank|online|gpay|phonepe)\b/i.test(cleanRaw);
     const netAmount = Math.round(qty * ratePerUnit * 100) / 100;
     if (qty > 0 && ratePerUnit > 0 && cropName) {
       return {
@@ -581,27 +625,74 @@ export function parseAgricultureVoicePhrase(input: string): ParsedAgriVoiceEntry
         unit,
         ratePerUnit,
         netAmount,
-        paymentMode: isCredit ? 'vyapari_credit' : 'cash',
+        paymentMode: isCredit ? 'vyapari_credit' : isUpi ? 'upi_bank' : 'cash',
         ...(buyerName ? { buyerName } : {}),
         raw,
       };
     }
   }
 
+  // 1B. Hinglish Harvest Sale: "20 quintal gehu becha 2400 ke bhav se mandi mein [Patel ko udhaar]"
+  if (/\b(?:becha|bechi|bikri|mandi|bhav|rate\s*se)\b/i.test(cleanRaw)) {
+    const qtyUnitMatch = cleanRaw.match(
+      /(\d+(?:\.\d+)?)\s*(quintals?|qtls?|bags?|bori|kgs?)/i
+    );
+    const rateMatch =
+      cleanRaw.match(/(\d+(?:\.\d+)?)\s*(?:ke\s+bhav|bhav\s*se|rate\s*se|per\s*(?:quintal|bag|kg)|@)/i) ||
+      cleanRaw.match(/\bbecha\s+(?:rs\.?\s*)?(\d+(?:\.\d+)?)/i);
+
+    if (qtyUnitMatch && rateMatch) {
+      const qty = cleanNumericToken(qtyUnitMatch[1]);
+      const unitRaw = qtyUnitMatch[2].toLowerCase();
+      const unit: 'Quintal' | 'Bags' | 'Kg' =
+        unitRaw.startsWith('bag') || unitRaw.startsWith('bori')
+          ? 'Bags'
+          : unitRaw.startsWith('kg')
+            ? 'Kg'
+            : 'Quintal';
+      const ratePerUnit = cleanNumericToken(rateMatch[1]);
+      const cropName = extractCropNameFromText(cleanRaw) || 'Wheat';
+      const buyerMatch = cleanRaw.match(/\b(?:ko|to)\s+([a-zA-Z][a-zA-Z\s]{1,35}?)(?=\s+(?:udhaar|udhar|credit|se|mein)|\s*$)/i);
+      const buyerName = buyerMatch && !/^(mandi|cash|bank)$/i.test(buyerMatch[1].trim())
+        ? titleCaseWords(buyerMatch[1])
+        : undefined;
+      const isCredit = /\b(credit|udhar|udhaar|baaki|pending)\b/i.test(cleanRaw) || Boolean(buyerName);
+      const isUpi = /\b(upi|bank|online|gpay|phonepe)\b/i.test(cleanRaw);
+      const netAmount = Math.round(qty * ratePerUnit * 100) / 100;
+      if (qty > 0 && ratePerUnit > 0) {
+        return {
+          kind: 'sale',
+          cropName,
+          qty,
+          unit,
+          ratePerUnit,
+          netAmount,
+          paymentMode: isCredit ? 'vyapari_credit' : isUpi ? 'upi_bank' : 'cash',
+          ...(buyerName ? { buyerName } : {}),
+          raw,
+        };
+      }
+    }
+  }
+
   // Fallback Harvest Sale without explicit "at" e.g. "Sold 20 quintal Wheat 48000"
   const saleTotalMatch = cleanRaw.match(
-    /\bsold\s+(\d+(?:\.\d+)?)\s*(quintals?|qtls?|bags?|bori)\s+(?:of\s+)?([a-zA-Z]+)\s+(?:for\s+)?(\d+(?:\.\d+)?)/i
+    /\bsold\s+(\d+(?:\.\d+)?)\s*(quintals?|qtls?|bags?|bori|kgs?)\s+(?:of\s+)?([a-zA-Z]+)\s+(?:for\s+)?(\d+(?:\.\d+)?)/i
   );
   if (saleTotalMatch) {
     const qty = cleanNumericToken(saleTotalMatch[1]);
     const unitRaw = saleTotalMatch[2].toLowerCase();
-    const unit: 'Quintal' | 'Bags' =
-      unitRaw.startsWith('bag') || unitRaw.startsWith('bori') ? 'Bags' : 'Quintal';
-    const cropName = titleCaseWords(saleTotalMatch[3]);
+    const unit: 'Quintal' | 'Bags' | 'Kg' =
+      unitRaw.startsWith('bag') || unitRaw.startsWith('bori')
+        ? 'Bags'
+        : unitRaw.startsWith('kg')
+          ? 'Kg'
+          : 'Quintal';
+    const cropName = normalizeAgriCropName(saleTotalMatch[3]);
     const num = cleanNumericToken(saleTotalMatch[4]);
-    const buyerMatch = cleanRaw.match(/\bto\s+([a-zA-Z][a-zA-Z\s]{1,40}?)(?:\s+on\s+(?:credit|udhar|pending)|\s*$)/i);
+    const buyerMatch = cleanRaw.match(/\bto\s+([a-zA-Z][a-zA-Z\s]{1,40}?)(?:\s+on\s+(?:credit|udhar|udhaar|pending)|\s*$)/i);
     const buyerName = buyerMatch ? titleCaseWords(buyerMatch[1]) : undefined;
-    const isCredit = /\b(credit|udhar|pending)\b/i.test(cleanRaw) || Boolean(buyerName);
+    const isCredit = /\b(credit|udhar|udhaar|pending)\b/i.test(cleanRaw) || Boolean(buyerName);
     if (qty > 0 && num > 0 && cropName) {
       const ratePerUnit = Math.round((num / qty) * 100) / 100;
       return {
@@ -618,16 +709,20 @@ export function parseAgricultureVoicePhrase(input: string): ParsedAgriVoiceEntry
     }
   }
 
-  // 2. Worker Advance: "Gave 500 advance to Ramesh" / "Advance 500 to Ramesh" / "Ramesh 500 advance"
+  // 2. Worker Advance:
+  //    "Gave 500 advance to Ramesh" / "Ramesh ko 500 advance diya" / "Ramesh ne 500 advance liya"
   if (/\badvance\b/i.test(cleanRaw)) {
     const gaveAdv = cleanRaw.match(
-      /\b(?:gave|give|paid)?\s*(\d+(?:\.\d+)?)\s*(?:rs\.?|rupees?)?\s*advance\s+(?:to|for)\s+([a-zA-Z][a-zA-Z\s]{1,40})/i
+      /\b(?:gave|give|paid)?\s*(\d+(?:\.\d+)?)\s*(?:rs\.?|rupees?|rupaye)?\s*advance\s+(?:to|for)\s+([a-zA-Z][a-zA-Z\s]{1,40})/i
     );
     const advAmtTo = cleanRaw.match(
-      /\badvance\s+(?:of\s+)?(\d+(?:\.\d+)?)\s*(?:rs\.?|rupees?)?\s+(?:to|for)\s+([a-zA-Z][a-zA-Z\s]{1,40})/i
+      /\badvance\s+(?:of\s+)?(\d+(?:\.\d+)?)\s*(?:rs\.?|rupees?|rupaye)?\s+(?:to|for)\s+([a-zA-Z][a-zA-Z\s]{1,40})/i
+    );
+    const hinglishAdv = cleanRaw.match(
+      /^([a-zA-Z][a-zA-Z\s]{1,30}?)\s+(?:ko|ne|to)\s+(\d+(?:\.\d+)?)\s*(?:rs\.?|rupees?|rupaye)?\s*advance\b/i
     );
     const nameFirstAdv = cleanRaw.match(
-      /^([a-zA-Z][a-zA-Z\s]{1,30}?)\s+(?:took\s+|got\s+)?(\d+(?:\.\d+)?)\s*(?:rs\.?|rupees?)?\s*advance\b/i
+      /^([a-zA-Z][a-zA-Z\s]{1,30}?)\s+(?:took\s+|got\s+)?(\d+(?:\.\d+)?)\s*(?:rs\.?|rupees?|rupaye)?\s*advance\b/i
     );
     let workerName = '';
     let amount = 0;
@@ -637,6 +732,9 @@ export function parseAgricultureVoicePhrase(input: string): ParsedAgriVoiceEntry
     } else if (advAmtTo) {
       amount = cleanNumericToken(advAmtTo[1]);
       workerName = titleCaseWords(advAmtTo[2]);
+    } else if (hinglishAdv) {
+      workerName = titleCaseWords(hinglishAdv[1]);
+      amount = cleanNumericToken(hinglishAdv[2]);
     } else if (nameFirstAdv) {
       workerName = titleCaseWords(nameFirstAdv[1]);
       amount = cleanNumericToken(nameFirstAdv[2]);
@@ -652,14 +750,39 @@ export function parseAgricultureVoicePhrase(input: string): ParsedAgriVoiceEntry
     }
   }
 
-  // 3. Labour / Farm Work: "Ramesh 1 day work on Wheat 400" / "Suresh 2 days labour Soybean 800"
+  // 3A. Hinglish Crew / Majdoor Labour:
+  //     "Aaj 3 majdoor soyabean katai mein lage 400 ke hisaab se"
+  const crewMatch = cleanRaw.match(
+    /(\d+)\s*(?:majdoor|mazdoor|workers?|labourers?|log)\b.*?(\d+(?:\.\d+)?)\s*(?:ke\s+hisaab|per\s*day|rate|wali|rupaye)?/i
+  );
+  if (crewMatch) {
+    const workerCount = Math.max(1, Math.round(cleanNumericToken(crewMatch[1])));
+    const perHead = cleanNumericToken(crewMatch[2]);
+    const isTotalExplicit = /\b(total|kul)\b/i.test(cleanRaw);
+    const amount = isTotalExplicit ? perHead : Math.round(workerCount * perHead * 100) / 100;
+    const cropName = extractCropNameFromText(cleanRaw) || 'Wheat';
+    if (amount > 0) {
+      return {
+        kind: 'labour',
+        workerName: '', // Misc Daily Cash Crew
+        workerCount,
+        daysWorked: 1,
+        cropName,
+        amount,
+        paymentStatus: /\b(baaki|unpaid|udhaar|udhar)\b/i.test(cleanRaw) ? 'unpaid' : 'paid',
+        raw,
+      };
+    }
+  }
+
+  // 3B. Named Labour / Farm Work: "Ramesh 1 day work on Wheat 400" / "Suresh 2 days labour Soybean 800"
   const labourMatch = cleanRaw.match(
-    /^([a-zA-Z][a-zA-Z\s]{1,30}?)\s+(\d+(?:\.\d+)?)\s*(?:days?|d)\s+(?:work|labour|labor)\s+(?:on|for)\s+([a-zA-Z]+)\s+(?:for\s+)?(?:rs\.?\s*)?(\d+(?:\.\d+)?)/i
+    /^([a-zA-Z][a-zA-Z\s]{1,30}?)\s+(\d+(?:\.\d+)?)\s*(?:days?|d|din)\s+(?:work|kaam|labour|labor|majdoori)\s+(?:on|for|mein|me)\s+([a-zA-Z]+)\s+(?:for\s+)?(?:rs\.?\s*)?(\d+(?:\.\d+)?)/i
   );
   if (labourMatch) {
     const workerName = titleCaseWords(labourMatch[1]);
     const daysWorked = cleanNumericToken(labourMatch[2]) || 1;
-    const cropName = titleCaseWords(labourMatch[3]);
+    const cropName = normalizeAgriCropName(labourMatch[3]);
     const amount = cleanNumericToken(labourMatch[4]);
     if (workerName && cropName && amount > 0) {
       return {
@@ -668,61 +791,78 @@ export function parseAgricultureVoicePhrase(input: string): ParsedAgriVoiceEntry
         daysWorked,
         cropName,
         amount,
+        paymentStatus: /\b(paid|de\s+diya|diya)\b/i.test(cleanRaw) && !/\bbaaki\b/i.test(cleanRaw) ? 'paid' : 'unpaid',
         raw,
       };
     }
   }
-  if (/\b(?:work|labour|labor)\b/i.test(cleanRaw) && /\b\d+\s*days?\b/i.test(cleanRaw)) {
-    const daysM = cleanRaw.match(/(\d+(?:\.\d+)?)\s*days?/i);
+
+  if (/\b(?:work|labour|labor|majdoori|mazdoori|majdoor|mazdoor|kaam)\b/i.test(cleanRaw) && /\b\d+(?:\.\d+)?\s*(?:days?|din)\b/i.test(cleanRaw)) {
+    const daysM = cleanRaw.match(/(\d+(?:\.\d+)?)\s*(?:days?|din)/i);
     const nums = cleanRaw.match(/\d+(?:\.\d+)?/g)?.map(Number) || [];
     const daysWorked = daysM ? cleanNumericToken(daysM[1]) : 1;
     const amount = nums.length >= 2 ? nums[nums.length - 1] : 0;
     const workerM = cleanRaw.match(/^([a-zA-Z]+)/);
     const cropName = extractCropNameFromText(cleanRaw) || 'Wheat';
-    const workerName = workerM ? titleCaseWords(workerM[1]) : '';
-    if (workerName && amount > 0) {
+    const rawW = workerM ? workerM[1] : '';
+    const workerName =
+      rawW && !/^(aaj|today|paid|unpaid)$/i.test(rawW) ? titleCaseWords(rawW) : '';
+    if (amount > 0) {
       return {
         kind: 'labour',
         workerName,
         daysWorked,
         cropName,
         amount,
+        paymentStatus: workerName ? 'unpaid' : 'paid',
         raw,
       };
     }
   }
 
-  // 4. Crop Expense (Fertilizer / Pesticide / Seeds / Tractor):
-  //    e.g. "4 bags urea 1100 for Wheat on credit from Sharma Krishi Kendra"
-  const hasFertilizer = /\b(urea|dap|potash|npk|fertilizer|fertiliser|khad|manure|zinc|sulphur)\b/i.test(cleanRaw);
-  const hasPesticide = /\b(pesticide|spray|insecticide|fungicide|herbicide|weedicide|medicine|roundup|coragen)\b/i.test(cleanRaw);
+  // 4. Crop Expense (Fertilizer / Pesticide / Seeds / Tractor / General Farm Repair):
+  const hasFertilizer = /\b(urea|dap|potash|npk|fertilizer|fertiliser|khad|khaad|manure|zinc|sulphur)\b/i.test(cleanRaw);
+  const hasPesticide = /\b(pesticide|spray|dawai|dawa|insecticide|fungicide|herbicide|weedicide|medicine|roundup|coragen)\b/i.test(cleanRaw);
   const hasSeeds = /\b(seeds?|beej|hybrid\s+seed)\b/i.test(cleanRaw);
-  const hasTractor = /\b(tractor|diesel|fuel|plough|tillage|rotavator|harvester|thresher|cultivator|irrigation|pump)\b/i.test(cleanRaw);
+  const hasTractor = /\b(tractor|diesel|fuel|plough|tillage|rotavator|harvester|thresher|cultivator|irrigation|sinchai|pump|jotai)\b/i.test(cleanRaw);
+  const hasOther = /\b(repair|borewell|motor|pipe|fencing|tool|service|servicing)\b/i.test(cleanRaw);
 
-  if (hasFertilizer || hasPesticide || hasSeeds || hasTractor) {
+  if (hasFertilizer || hasPesticide || hasSeeds || hasTractor || hasOther) {
     const category: AgriVoiceCategory = hasPesticide
       ? 'pesticide'
       : hasSeeds
         ? 'seeds'
         : hasTractor
           ? 'tractor'
-          : 'fertilizer';
+          : hasOther
+            ? 'other'
+            : 'fertilizer';
 
-    // Extract dealer name after "from ..."
-    const dealerMatch = cleanRaw.match(
-      /\bfrom\s+([a-zA-Z][a-zA-Z\s&]{1,45}?)(?:\s+on\s+(?:credit|udhar)|\s*$)/i
+    // Extract dealer name: "from Sharma Krishi Kendra" OR "Sharma ji se"
+    const fromMatch = cleanRaw.match(
+      /\bfrom\s+([a-zA-Z][a-zA-Z\s&]{1,45}?)(?:\s+on\s+(?:credit|udhar|udhaar)|\s*$)/i
     );
-    const dealerName = dealerMatch ? titleCaseWords(dealerMatch[1]) : undefined;
-    const isCredit = /\b(?:on\s+)?(?:credit|udhar)\b/i.test(cleanRaw) || Boolean(dealerName);
+    const seMatch = cleanRaw.match(
+      /\b(?:udhaar|udhar|credit)\s+([a-zA-Z][a-zA-Z\s&]{1,35}?)\s+se\b/i
+    ) || cleanRaw.match(/\b([A-Z][a-zA-Z]+(?:\s+(?:ji|traders|kendra|krishi|store|agro))*)\s+se\b/i);
 
-    // Extract quantity prefix like "4 bags urea" or "2 liters spray"
+    const candidateDealer = fromMatch?.[1] || seMatch?.[1];
+    const dealerName =
+      candidateDealer && !/^(cash|upi|bank|mandi|bhav)$/i.test(candidateDealer.trim())
+        ? titleCaseWords(candidateDealer)
+        : undefined;
+    const isCredit = /\b(?:on\s+)?(?:credit|udhar|udhaar|baaki)\b/i.test(cleanRaw) || Boolean(dealerName);
+    const isUpi = /\b(upi|bank|online|gpay|phonepe)\b/i.test(cleanRaw);
+
+    // Extract quantity prefix like "4 bags urea" or "2 bori Urea" or "2 liters spray"
     const qtyNoteMatch = cleanRaw.match(
-      /(\d+(?:\.\d+)?\s*(?:bags?|kg|liters?|litres?|ml|bottles?|packets?|hours?|hrs?|acres?)\s+(?:of\s+)?[a-zA-Z]+)/i
+      /(\d+(?:\.\d+)?\s*(?:bags?|bori|katta|kg|liters?|litres?|ml|bottles?|packets?|hours?|hrs?|acres?|bigha)\s+(?:of\s+)?[a-zA-Z]+)/i
     );
 
     // Strip dealer clause, crop clause, and quantity prefix to find amount reliably
     let amountSearch = cleanRaw
       .replace(/\bfrom\s+[a-zA-Z][a-zA-Z\s&]{1,45}/gi, ' ')
+      .replace(/\b[a-zA-Z][a-zA-Z\s&]{1,35}\s+se\b/gi, ' ')
       .replace(/\b(?:for|on)\s+[a-zA-Z]+/gi, ' ');
     if (qtyNoteMatch) {
       amountSearch = amountSearch.replace(qtyNoteMatch[1], ' ');
@@ -731,8 +871,22 @@ export function parseAgricultureVoicePhrase(input: string): ParsedAgriVoiceEntry
     const fallbackNums = cleanRaw.match(/\d+(?:\.\d+)?/g)?.map(Number).filter((n) => n > 0) || [];
     const amount = amtNums[amtNums.length - 1] || fallbackNums[fallbackNums.length - 1] || 0;
 
-    const cropName = extractCropNameFromText(cleanRaw) || 'Wheat';
-    const quantityNote = qtyNoteMatch ? qtyNoteMatch[1].trim() : undefined;
+    const cropName =
+      extractCropNameFromText(cleanRaw) ||
+      (hasOther ? 'General Farm & Maintenance' : 'Wheat');
+
+    let quantityNote = qtyNoteMatch ? titleCaseWords(qtyNoteMatch[1]) : undefined;
+    if (!quantityNote) {
+      const matchedItems: string[] = [];
+      if (hasFertilizer) matchedItems.push('Fertilizer/Urea');
+      if (hasPesticide) matchedItems.push('Pesticide/Dawa');
+      if (hasSeeds) matchedItems.push('Seeds');
+      if (hasTractor) matchedItems.push('Tractor/Diesel');
+      if (hasOther) matchedItems.push('Farm Repair');
+      if (matchedItems.length > 1) {
+        quantityNote = matchedItems.join(' + ');
+      }
+    }
 
     if (amount > 0) {
       return {
@@ -740,8 +894,8 @@ export function parseAgricultureVoicePhrase(input: string): ParsedAgriVoiceEntry
         category,
         cropName,
         amount,
-        ...(quantityNote ? { quantityNote: titleCaseWords(quantityNote) } : {}),
-        paymentMode: isCredit ? 'dealer_credit' : 'cash',
+        ...(quantityNote ? { quantityNote } : {}),
+        paymentMode: isCredit ? 'dealer_credit' : isUpi ? 'upi_bank' : 'cash',
         ...(dealerName ? { dealerName } : {}),
         raw,
       };

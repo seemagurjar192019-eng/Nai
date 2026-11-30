@@ -422,6 +422,59 @@ test('parseAgricultureVoicePhrase parses fertilizer credit, labour work, advance
     assert.equal(saleCredit.agri.paymentMode, 'vyapari_credit');
     assert.equal(saleCredit.agri.buyerName, 'Patel Traders');
   }
+
+  // Hinglish Agriculture voice commands
+  const hinglishUrea = parseAgricultureVoicePhrase(
+    'Gehu mein 2 bori Urea dala 600 rupaye ka udhaar Sharma ji se'
+  );
+  assert.ok(hinglishUrea && hinglishUrea.kind === 'expense');
+  if (hinglishUrea && hinglishUrea.kind === 'expense') {
+    assert.equal(hinglishUrea.cropName, 'Wheat');
+    assert.equal(hinglishUrea.category, 'fertilizer');
+    assert.equal(hinglishUrea.amount, 600);
+    assert.equal(hinglishUrea.paymentMode, 'dealer_credit');
+    assert.equal(hinglishUrea.dealerName, 'Sharma Ji');
+  }
+
+  const hinglishAdv = parseAgricultureVoicePhrase('Ramesh ko 500 advance diya');
+  assert.ok(hinglishAdv && hinglishAdv.kind === 'worker_advance');
+  if (hinglishAdv && hinglishAdv.kind === 'worker_advance') {
+    assert.equal(hinglishAdv.workerName, 'Ramesh');
+    assert.equal(hinglishAdv.amount, 500);
+  }
+
+  const hinglishCrew = parseAgricultureVoicePhrase(
+    'Aaj 3 majdoor soyabean katai mein lage 400 ke hisaab se'
+  );
+  assert.ok(hinglishCrew && hinglishCrew.kind === 'labour');
+  if (hinglishCrew && hinglishCrew.kind === 'labour') {
+    assert.equal(hinglishCrew.workerName, '');
+    assert.equal(hinglishCrew.workerCount, 3);
+    assert.equal(hinglishCrew.cropName, 'Soybean');
+    assert.equal(hinglishCrew.amount, 1200);
+  }
+
+  const hinglishSale = parseAgricultureVoicePhrase(
+    '20 quintal gehu becha 2400 ke bhav se mandi mein'
+  );
+  assert.ok(hinglishSale && hinglishSale.kind === 'sale');
+  if (hinglishSale && hinglishSale.kind === 'sale') {
+    assert.equal(hinglishSale.cropName, 'Wheat');
+    assert.equal(hinglishSale.qty, 20);
+    assert.equal(hinglishSale.unit, 'Quintal');
+    assert.equal(hinglishSale.ratePerUnit, 2400);
+    assert.equal(hinglishSale.netAmount, 48000);
+    assert.equal(hinglishSale.paymentMode, 'cash');
+  }
+
+  const compoundInputs = parseAgricultureVoicePhrase('Gehu mein Urea aur Dawa dala 800');
+  assert.ok(compoundInputs && compoundInputs.kind === 'expense');
+  if (compoundInputs && compoundInputs.kind === 'expense') {
+    assert.equal(compoundInputs.cropName, 'Wheat');
+    assert.equal(compoundInputs.amount, 800);
+    assert.equal(compoundInputs.quantityNote, 'Fertilizer/Urea + Pesticide/Dawa');
+  }
 });
+
 
 

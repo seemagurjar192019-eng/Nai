@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   deleteUser,
@@ -173,6 +173,7 @@ import {
   type PersonaCategoryId,
   type PersonaPrefs,
 } from '@/lib/persona';
+import { AGRI_SUNLIGHT_STORAGE_KEY } from '@/lib/agriculture-store';
 import { AgricultureDealersView } from './agriculture/AgricultureDealersView';
 import { AgricultureHomeView } from './agriculture/AgricultureHomeView';
 import { AgricultureLabourView } from './agriculture/AgricultureLabourView';
@@ -404,6 +405,27 @@ function BolBahiAppInner() {
     }
     return 'sapphire';
   });
+  const [sunlightMode, setSunlightMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return localStorage.getItem(AGRI_SUNLIGHT_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleSunlightMode = useCallback(() => {
+    setSunlightMode((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(AGRI_SUNLIGHT_STORAGE_KEY, next ? '1' : '0');
+        } catch {
+          // Ignore storage write errors
+        }
+      }
+      return next;
+    });
+  }, []);
   const [recentlyUpdatedAccountId, setRecentlyUpdatedAccountId] = useState<string | null>(null);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [voiceCounterMode, setVoiceCounterMode] = useState(false);
@@ -1068,8 +1090,8 @@ function BolBahiAppInner() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Apply resolved Light / Dark mode + Accent Theme + browser theme-color on documentElement
-  useEffect(() => {
+  // Apply resolved Light / Dark mode + Accent Theme + browser theme-color on documentElement before paint
+  useLayoutEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
     if (accentTheme === 'rose' || accentTheme === 'onyx') {
@@ -1077,13 +1099,15 @@ function BolBahiAppInner() {
     } else {
       root.removeAttribute('data-accent');
     }
-    const isDark = resolvedAppearance === 'dark';
+    const isSunlight = sunlightMode && capabilities.focus === 'mandi';
+    const isDark = !isSunlight && resolvedAppearance === 'dark';
     root.classList.toggle('dark', isDark);
+    root.classList.toggle('sunlight', isSunlight);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', isDark ? '#000000' : '#FFFFFF');
     }
-  }, [resolvedAppearance, accentTheme]);
+  }, [resolvedAppearance, accentTheme, sunlightMode, capabilities.focus]);
 
   // Background Firebase Auth listener (never blocks Guest Mode entry)
   useEffect(() => {
@@ -2130,14 +2154,29 @@ function BolBahiAppInner() {
     voiceRaw: string;
     kind: AccountKind;
   }) => {
+    const normalizeParty = (val: string) =>
+      val.trim().replace(/\s+/g, ' ').toLowerCase();
+    const stripHon = (val: string) =>
+      normalizeParty(val).replace(/\s+(?:ji|bhai|sahab)$/i, '').trim();
+    const targetNorm = normalizeParty(entry.customerName);
+    const targetCore = stripHon(entry.customerName);
+
+    const findMatchIn = (list: LedgerAccount[]) => {
+      const exact = list.find((a) => normalizeParty(a.name) === targetNorm);
+      if (exact) return exact;
+      if (targetCore.length >= 3) {
+        const coreMatches = list.filter((a) => stripHon(a.name) === targetCore);
+        if (coreMatches.length === 1) return coreMatches[0];
+      }
+      return undefined;
+    };
+
     const match =
-      scopedAccounts.find(
-        (a) => a.name.toLowerCase() === entry.customerName.trim().toLowerCase()
-      ) ||
-      activeAccounts.find(
-        (a) =>
-          (!a.personaContext || a.personaContext === personaAdaptation.activeFocus) &&
-          a.name.toLowerCase() === entry.customerName.trim().toLowerCase()
+      findMatchIn(scopedAccounts) ||
+      findMatchIn(
+        activeAccounts.filter(
+          (a) => !a.personaContext || a.personaContext === personaAdaptation.activeFocus
+        )
       );
     const resolvedKind: AccountKind = capabilities.showSuppliers
       ? match?.kind || entry.kind
@@ -2350,11 +2389,27 @@ function BolBahiAppInner() {
     amount: number;
     kind: AccountKind;
     note?: string;
-  }) => {
-    const cleanName = payload.customerName.trim();
+  }): Promise<{ txId: string; accountId: string } | void> => {
+    const cleanName = payload.customerName.trim().replace(/\s+/g, ' ');
     const resolvedKind: AccountKind = capabilities.showSuppliers ? payload.kind : 'customer';
-    const match =
-      scopedAccounts.find((a) => a.name.toLowerCase() === cleanName.toLowerCase()) || null;
+    const targetNorm = cleanName.toLowerCase();
+    const targetCore = targetNorm.replace(/\s+(?:ji|bhai|sahab)$/i, '').trim();
+    const exactMatch = scopedAccounts.find(
+      (a) => a.name.trim().replace(/\s+/g, ' ').toLowerCase() === targetNorm
+    );
+    const coreMatches =
+      !exactMatch && targetCore.length >= 3
+        ? scopedAccounts.filter(
+            (a) =>
+              a.name
+                .trim()
+                .replace(/\s+/g, ' ')
+                .toLowerCase()
+                .replace(/\s+(?:ji|bhai|sahab)$/i, '')
+                .trim() === targetCore
+          )
+        : [];
+    const match = exactMatch || (coreMatches.length === 1 ? coreMatches[0] : null);
 
     if (isGuestMode) {
       const res = applyAddTransactionAtomic(guestVaultRef.current, {
@@ -2388,7 +2443,7 @@ function BolBahiAppInner() {
         newBalance: res.newBalance,
         accountCreated: res.accountCreated,
       });
-      return;
+      return { txId: res.txId, accountId: res.accountId };
     }
 
     if (!user) return;
@@ -2436,6 +2491,72 @@ function BolBahiAppInner() {
       cleanName,
       payload.amount
     );
+    return { txId: res.txId, accountId: res.accountId };
+  };
+
+  const handleUnsyncLedgerTx = async (txId: string, accountId: string) => {
+    if (!txId || !accountId) return;
+    const liveAcc = activeAccounts.find((a) => a.id === accountId);
+    const liveTx = activeTransactions.find((t) => t.id === txId);
+    if (!liveAcc || !liveTx) return;
+    if (isGuestMode) {
+      updateGuestVault((prev) =>
+        applyDeleteTransactionAtomic(prev, { tx: liveTx, account: liveAcc })
+      );
+      logActivity(
+        'ledger',
+        `Reversed synced ₹${liveTx.amount} for ${liveAcc.name}`,
+        liveAcc.name,
+        liveTx.amount
+      );
+      return;
+    }
+    const remaining = activeTransactions.filter(
+      (t) => t.accountId === liveAcc.id && t.id !== liveTx.id
+    );
+    await deleteTransactionAtomic({
+      tx: liveTx,
+      account: liveAcc,
+      remainingForAccount: remaining,
+      dek: cloudDek,
+    });
+    logActivity(
+      'ledger',
+      `Reversed synced ₹${liveTx.amount} for ${liveAcc.name}`,
+      liveAcc.name,
+      liveTx.amount
+    );
+  };
+
+  const handleUpdateSyncedLedgerTx = async (
+    txId: string,
+    accountId: string,
+    newAmount: number,
+    note?: string
+  ) => {
+    if (!txId || !accountId || newAmount <= 0) return;
+    const liveAcc = activeAccounts.find((a) => a.id === accountId);
+    const liveTx = activeTransactions.find((t) => t.id === txId);
+    if (!liveAcc || !liveTx) return;
+    const patch = {
+      direction: liveTx.direction,
+      amount: newAmount,
+      note: note !== undefined ? note : liveTx.note,
+      billDate: liveTx.billDate,
+    };
+    if (isGuestMode) {
+      updateGuestVault((prev) =>
+        applyUpdateTransactionAtomic(prev, { tx: liveTx, account: liveAcc, patch })
+      );
+      return;
+    }
+    await updateTransactionAtomic({
+      tx: liveTx,
+      account: liveAcc,
+      allForAccount: activeTransactions.filter((t) => t.accountId === liveAcc.id),
+      patch,
+      dek: cloudDek,
+    });
   };
 
   const handleDeleteAccount = async () => {
@@ -2848,10 +2969,19 @@ function BolBahiAppInner() {
           capabilities.focus === 'mandi' && (
             <AgricultureHomeView
               businessId={currentBusiness.id}
+              farmName={
+                currentBusiness.name && currentBusiness.name !== 'My Store'
+                  ? currentBusiness.name
+                  : 'Agriculture & Farming'
+              }
               accounts={scopedAccounts}
               searchQuery={searchQuery}
               hideBalance={hideBalance}
+              sunlightMode={sunlightMode}
+              onToggleSunlightMode={toggleSunlightMode}
               onSyncLedgerParty={handleInlineQuickAdd}
+              onUnsyncLedgerTx={handleUnsyncLedgerTx}
+              onUpdateSyncedLedgerTx={handleUpdateSyncedLedgerTx}
             />
           )}
 
@@ -2984,6 +3114,12 @@ function BolBahiAppInner() {
               {capabilities.focus === 'mandi' ? (
                 <AgricultureDealersView
                   accounts={scopedAccounts}
+                  farmName={
+                    currentBusiness.name && currentBusiness.name !== 'My Store'
+                      ? currentBusiness.name
+                      : 'Agriculture & Farming'
+                  }
+                  upiId={currentBusiness.upiId || ''}
                   searchQuery={searchQuery}
                   hideBalance={hideBalance}
                   onSelectAccount={(acc) => setSelectedAccountId(acc.id)}
@@ -3373,6 +3509,8 @@ function BolBahiAppInner() {
             privacyCurtainEnabled={privacyCurtainEnabled}
             webAuthnSupported={webAuthnSupported}
             passkeyEnabled={passkeyEnabled}
+            sunlightMode={sunlightMode}
+            onToggleSunlightMode={toggleSunlightMode}
             onOpenCloudSync={openCloudSyncSheet}
             onOpenWorkspaces={() => {
               setPersonaOnboardingStep(3);

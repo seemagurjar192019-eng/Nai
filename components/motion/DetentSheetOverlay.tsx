@@ -198,7 +198,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 py-4 overscroll-contain">
+            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 pt-4 pb-10 scroll-pb-10 overscroll-contain">
               {children}
             </div>
           </motion.section>

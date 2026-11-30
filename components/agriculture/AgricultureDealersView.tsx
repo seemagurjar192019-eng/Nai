@@ -2,8 +2,20 @@
 
 import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { ChevronRight, Plus, Store } from 'lucide-react';
-import { formatINR, isValidIndianMobile } from '@/lib/i18n';
+import {
+  ChevronRight,
+  MessageCircle,
+  Phone,
+  Plus,
+  Store,
+} from 'lucide-react';
+import {
+  buildReminderMessage,
+  buildWhatsAppUrl,
+  formatINR,
+  formatINRCompact,
+  isValidIndianMobile,
+} from '@/lib/i18n';
 import type { AccountKind, LedgerAccount } from '@/types';
 import { haptics } from '@/utils/haptics';
 import { DetentSheetOverlay } from '../motion/DetentSheetOverlay';
@@ -12,6 +24,8 @@ import { SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
 
 export interface AgricultureDealersViewProps {
   accounts: LedgerAccount[];
+  farmName?: string;
+  upiId?: string;
   searchQuery?: string;
   hideBalance?: boolean;
   onSelectAccount: (account: LedgerAccount) => void;
@@ -24,14 +38,29 @@ export interface AgricultureDealersViewProps {
 
 type DealerFilter = 'all' | 'get' | 'give' | 'settled';
 
+const DEALER_FILTER_KEY = 'ucred_agri_dealer_filter_v1';
+
 export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
   accounts,
+  farmName = 'Farm Ledger',
+  upiId = '',
   searchQuery = '',
   hideBalance = false,
   onSelectAccount,
   onCreateParty,
 }) => {
-  const [filter, setFilter] = useState<DealerFilter>('all');
+  const [filter, setFilter] = useState<DealerFilter>(() => {
+    if (typeof window === 'undefined') return 'all';
+    try {
+      const saved = window.sessionStorage.getItem(DEALER_FILTER_KEY);
+      if (saved === 'all' || saved === 'get' || saved === 'give' || saved === 'settled') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'all';
+  });
   const [showAddSheet, setShowAddSheet] = useState(false);
   const [partyKind, setPartyKind] = useState<AccountKind>('supplier');
   const [partyName, setPartyName] = useState('');
@@ -70,7 +99,7 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
       .sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
   }, [accounts, filter, searchQuery]);
 
-  const masked = (amt: number) => (hideBalance ? '•••••' : formatINR(amt));
+  const masked = (amt: number) => (hideBalance ? '•••••' : formatINRCompact(amt));
 
   const openAdd = () => {
     setPartyKind('supplier');
@@ -83,7 +112,7 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
   const handleCreate = async () => {
     setFormError('');
     if (!partyName.trim()) {
-      setFormError('Enter dealer or buyer name.');
+      setFormError('Enter dealer or Arthiya name.');
       return;
     }
     if (partyPhone.trim() && !isValidIndianMobile(partyPhone.trim())) {
@@ -111,23 +140,24 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
       {/* SUMMARY CARD */}
       <div className="rounded-[26px] ios27-ceramic-tile p-5 space-y-4">
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-xs font-medium text-[var(--ink-muted)]">
-              Dealers &amp; Crop Buyers · {summary.count}{' '}
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-[var(--ink-muted)] truncate">
+              Mandi Arthiyas &amp; Input Dealers · {summary.count}{' '}
               {summary.count === 1 ? 'Party' : 'Parties'}
             </p>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="font-display text-2xl font-extrabold font-tabular text-[var(--ink)]">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-1 min-w-0">
+              <span className="font-display text-xl sm:text-2xl font-extrabold font-tabular text-[var(--ink)] min-w-0 truncate">
                 {hideBalance ? (
                   '•••••'
                 ) : (
                   <OdometerNumber
                     value={Math.abs(summary.youWillGet - summary.youWillGive)}
+                    compact={Math.abs(summary.youWillGet - summary.youWillGive) >= 100000}
                   />
                 )}
               </span>
-              <span className="text-xs font-semibold text-[var(--ink-muted)]">
-                {summary.youWillGet >= summary.youWillGive ? 'Net Receivable' : 'Net Payable'}
+              <span className="text-xs font-semibold text-[var(--ink-muted)] shrink-0">
+                {summary.youWillGet >= summary.youWillGive ? 'Net Lena Hai' : 'Net Dena Hai'}
               </span>
             </div>
           </div>
@@ -145,15 +175,19 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
         </div>
 
         <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--glass-border)] font-tabular">
-          <div>
-            <p className="text-[11px] font-medium text-[var(--ink-muted)]">You Will Get</p>
-            <p className="text-base font-extrabold text-[var(--debit-green)] mt-0.5">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-[var(--ink-muted)]">
+              You Will Get (Lena Hai)
+            </p>
+            <p className="text-base font-extrabold text-[var(--debit-green)] mt-0.5 truncate">
               {masked(summary.youWillGet)}
             </p>
           </div>
-          <div>
-            <p className="text-[11px] font-medium text-[var(--ink-muted)]">You Will Give</p>
-            <p className="text-base font-extrabold text-[var(--credit-red)] mt-0.5">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium text-[var(--ink-muted)]">
+              You Will Give (Dena Hai)
+            </p>
+            <p className="text-base font-extrabold text-[var(--credit-red)] mt-0.5 truncate">
               {masked(summary.youWillGive)}
             </p>
           </div>
@@ -165,8 +199,8 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
         {(
           [
             { id: 'all', label: 'All' },
-            { id: 'get', label: 'You Will Get' },
-            { id: 'give', label: 'You Will Give' },
+            { id: 'get', label: 'Lena Hai (Get)' },
+            { id: 'give', label: 'Dena Hai (Give)' },
             { id: 'settled', label: 'Settled' },
           ] as Array<{ id: DealerFilter; label: string }>
         ).map((tab) => (
@@ -175,6 +209,11 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
             type="button"
             onClick={() => {
               setFilter(tab.id);
+              try {
+                window.sessionStorage.setItem(DEALER_FILTER_KEY, tab.id);
+              } catch {
+                // ignore storage errors
+              }
               haptics.tap();
             }}
             className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition ${
@@ -199,7 +238,7 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
               {accounts.length === 0 ? 'No Dealers or Buyers Yet' : 'No Matching Parties'}
             </h2>
             <p className="text-xs text-[var(--ink-muted)] max-w-xs mx-auto leading-relaxed">
-              Credit purchases from Krishi Kendra / Tractor dealers and pending crop buyer sales
+              Udhaar purchases from Krishi Kendra / Tractor dealers and pending crop buyer sales
               sync here automatically.
             </p>
           </div>
@@ -219,46 +258,106 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
           {filtered.map((acc) => {
             const isGet = acc.balance > 0;
             const isGive = acc.balance < 0;
-            return (
-              <motion.button
-                key={acc.id}
-                type="button"
-                whileTap={{ scale: 0.985 }}
-                transition={SNAPPY_SPRING}
-                onClick={() => {
-                  haptics.tap();
-                  onSelectAccount(acc);
-                }}
-                className="w-full text-left rounded-[20px] ios27-ceramic-tile px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--surface-subtle)]/70 transition-colors"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <p className="text-sm font-extrabold text-[var(--ink)] truncate">{acc.name}</p>
-                  <p className="text-xs text-[var(--ink-muted)] truncate">
-                    {acc.kind === 'supplier' ? 'Dealer / Supplier' : 'Crop Buyer'}
-                    {acc.lastNote ? ` · ${acc.lastNote}` : ''}
-                  </p>
-                </div>
+            const reminderText = isGet
+              ? buildReminderMessage({
+                  customerName: acc.name,
+                  amount: acc.balance,
+                  shopName: farmName,
+                  upiId,
+                  language: 'hinglish',
+                })
+              : `Namaste ${acc.name} ji, ${farmName} ki taraf se ${formatINR(Math.abs(acc.balance))} hisaab baaki hai.`;
+            const whatsappUrl = buildWhatsAppUrl(acc.phone || '', reminderText);
 
-                <div className="flex items-center gap-1.5 shrink-0 font-tabular">
-                  <div className="text-right">
-                    <p
-                      className={`text-sm font-extrabold ${
-                        isGet
-                          ? 'text-[var(--debit-green)]'
-                          : isGive
-                            ? 'text-[var(--credit-red)]'
-                            : 'text-[var(--ink-muted)]'
-                      }`}
-                    >
-                      {masked(Math.abs(acc.balance))}
-                    </p>
-                    <p className="text-[11px] font-medium text-[var(--ink-muted)]">
-                      {isGet ? 'You Will Get' : isGive ? 'You Will Give' : 'Settled'}
+            return (
+              <div
+                key={acc.id}
+                className="rounded-[20px] ios27-ceramic-tile px-4 py-3.5 space-y-2.5"
+              >
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    haptics.tap();
+                    onSelectAccount(acc);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') onSelectAccount(acc);
+                  }}
+                  className="flex items-center justify-between gap-3 cursor-pointer"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className="text-sm font-extrabold text-[var(--ink)] truncate">
+                        {acc.name}
+                      </p>
+                      <span className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink-muted)]">
+                        {acc.kind === 'supplier' ? 'Input Dealer' : 'Mandi Arthiya'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--ink-muted)] truncate">
+                      {acc.lastNote || (acc.kind === 'supplier' ? 'Seed / Fertilizer / Diesel' : 'Harvest Crop Buyer')}
                     </p>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[var(--ink-muted)]" />
+
+                  <div className="flex items-center gap-1.5 shrink-0 font-tabular">
+                    <div className="text-right">
+                      <p
+                        className={`text-sm font-extrabold ${
+                          isGet
+                            ? 'text-[var(--debit-green)]'
+                            : isGive
+                              ? 'text-[var(--credit-red)]'
+                              : 'text-[var(--ink-muted)]'
+                        }`}
+                      >
+                        {masked(Math.abs(acc.balance))}
+                      </p>
+                      <p className="text-[11px] font-medium text-[var(--ink-muted)]">
+                        {isGet ? 'Lena Hai' : isGive ? 'Dena Hai' : 'Settled'}
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[var(--ink-muted)]" />
+                  </div>
                 </div>
-              </motion.button>
+
+                {/* Quick Actions Row: Record Diya/Liya, Call, WhatsApp */}
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--glass-border)]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      onSelectAccount(acc);
+                    }}
+                    className="min-h-[32px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-bold text-[var(--ink)]"
+                  >
+                    Record Diya / Liya · Parchi
+                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {acc.phone && (
+                      <a
+                        href={`tel:${acc.phone}`}
+                        aria-label={`Call ${acc.name}`}
+                        className="min-w-[32px] min-h-[32px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                    {acc.balance !== 0 && (
+                      <a
+                        href={whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`WhatsApp ${acc.name}`}
+                        className="min-h-[32px] px-2.5 rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)] text-[11px] font-bold inline-flex items-center gap-1"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>Remind</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
             );
           })}
         </div>
@@ -268,7 +367,7 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
       <DetentSheetOverlay
         open={showAddSheet}
         onClose={() => !saving && setShowAddSheet(false)}
-        title="Add Dealer or Crop Buyer"
+        title="Add Input Dealer or Crop Buyer"
         initialDetent="peek"
       >
         <div className="space-y-4">
@@ -282,7 +381,7 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
                   : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
               }`}
             >
-              Dealer / Input Shop
+              Input Dealer (Krishi Kendra)
             </button>
             <button
               type="button"
@@ -293,7 +392,7 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
                   : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
               }`}
             >
-              Crop Buyer / Trader
+              Mandi Arthiya / Buyer
             </button>
           </div>
 
