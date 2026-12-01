@@ -8,7 +8,6 @@ on:
 jobs:
   # =========================================================================
   # 1. WEB EXPORT JOB (Ubuntu Linux): Builds static Next.js bundle once
-  #    Avoids macOS Tailwind v4 / LightningCSS native binary lockfile issues!
   # =========================================================================
   build-web:
     name: Build Static Web Bundle
@@ -112,7 +111,7 @@ jobs:
           if-no-files-found: error
 
   # =========================================================================
-  # 3. IOS JOB (macOS Runner): Packages out/ into unsigned UCRED-app.ipa
+  # 3. IOS JOB (macOS Runner): Capacitor 8 SPM + Unsigned Xcode Archive -> IPA
   # =========================================================================
   build-ios:
     name: Build iOS IPA
@@ -128,7 +127,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install Dependencies (Clean macOS Optional Deps)
+      - name: Install Dependencies
         run: |
           set -e
           rm -f package-lock.json
@@ -140,12 +139,12 @@ jobs:
           name: web-static-export
           path: out
 
-      - name: Verify Xcode & CocoaPods
+      - name: Verify Xcode Environment
         run: |
           xcodebuild -version
-          pod --version
+          swift --version
 
-      - name: Setup Capacitor iOS & Native Config
+      - name: Setup Capacitor iOS (SPM) & Native Config
         run: |
           set -e
           export LANG=en_US.UTF-8
@@ -156,61 +155,58 @@ jobs:
           node .github/scripts/configure-native.mjs ios
           npx cap sync ios
 
-          if [ ! -d "ios/App/Pods" ]; then
-            echo "Pods directory not populated by cap sync, running pod install --repo-update..."
+          if [ -f "ios/App/Podfile" ] && [ ! -d "ios/App/Pods" ]; then
             (cd ios/App && pod install --repo-update)
           fi
 
-      - name: Build Xcode Archive & Package IPA
+      - name: Resolve Swift Package Dependencies
+        run: |
+          set -e
+          if [ -f "ios/App/App.xcworkspace/contents.xcworkspacedata" ] && [ -f "ios/App/Podfile" ]; then
+            xcodebuild -resolvePackageDependencies \
+              -workspace ios/App/App.xcworkspace \
+              -scheme App
+          else
+            xcodebuild -resolvePackageDependencies \
+              -project ios/App/App.xcodeproj \
+              -scheme App
+          fi
+
+      - name: Build Unsigned iOS Archive & Package IPA
         run: |
           set -e
           cd ios/App
 
-          echo "=== Archiving ARM64 Release iOS App ==="
-          xcodebuild -workspace App.xcworkspace \
+          if [ -f "App.xcworkspace/contents.xcworkspacedata" ] && [ -f "Podfile" ]; then
+            XCODE_TARGET="-workspace App.xcworkspace"
+          else
+            XCODE_TARGET="-project App.xcodeproj"
+          fi
+
+          echo "=== Building Release ARM64 Archive ($XCODE_TARGET) ==="
+          xcodebuild archive \
+            $XCODE_TARGET \
             -scheme App \
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            archive \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
             CODE_SIGN_ENTITLEMENTS="" \
             CODE_SIGNING_INJECT_BASE_ENTITLEMENTS=NO \
             AD_HOC_CODE_SIGNING_ALLOWED=NO \
             DEVELOPMENT_TEAM="" \
-            PROVISIONING_PROFILE_SPECIFIER="" || true
+            PROVISIONING_PROFILE_SPECIFIER=""
 
           APP_BUNDLE="$RUNNER_TEMP/App.xcarchive/Products/Applications/App.app"
 
           if [ ! -d "$APP_BUNDLE" ]; then
-            echo "=== Archive bundle missing, building Release-iphoneos directly ==="
-            xcodebuild clean build \
-              -workspace App.xcworkspace \
-              -scheme App \
-              -configuration Release \
-              -destination 'generic/platform=iOS' \
-              -derivedDataPath build \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGN_IDENTITY="" \
-              CODE_SIGN_ENTITLEMENTS="" \
-              CODE_SIGNING_INJECT_BASE_ENTITLEMENTS=NO \
-              AD_HOC_CODE_SIGNING_ALLOWED=NO \
-              DEVELOPMENT_TEAM="" \
-              PROVISIONING_PROFILE_SPECIFIER="" || true
-
-            APP_BUNDLE=$(find build/Build/Products -type d -name "App.app" | head -n 1 || true)
-          fi
-
-          if [ -z "$APP_BUNDLE" ] || [ ! -d "$APP_BUNDLE" ]; then
-            echo "ERROR: App.app bundle not found!"
+            echo "ERROR: Expected compiled App.app not found at $APP_BUNDLE"
             exit 1
           fi
 
           echo "Found compiled iOS App bundle at: $APP_BUNDLE"
-
           rm -rf ipa_staging UCRED-app.ipa
           mkdir -p ipa_staging/Payload
           cp -R "$APP_BUNDLE" ipa_staging/Payload/
