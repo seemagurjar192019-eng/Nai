@@ -175,6 +175,17 @@ function configureIos() {
       '    <string>Select receipt and bill photos</string>',
       '    <key>NSPhotoLibraryAddUsageDescription</key>',
       '    <string>Save hisaab slips and statements</string>',
+      '    <key>ITSAppUsesNonExemptEncryption</key>',
+      '    <false/>',
+      '    <key>LSApplicationQueriesSchemes</key>',
+      '    <array>',
+      '        <string>whatsapp</string>',
+      '        <string>upi</string>',
+      '        <string>tez</string>',
+      '        <string>phonepe</string>',
+      '        <string>paytmmp</string>',
+      '        <string>bhim</string>',
+      '    </array>',
     ].join('\n');
 
     if (!plist.includes('NSCameraUsageDescription')) {
@@ -182,7 +193,7 @@ function configureIos() {
       if (idx !== -1) {
         plist = `${plist.slice(0, idx)}${plistEntries}\n${plist.slice(idx)}`;
         fs.writeFileSync(plistPath, plist, 'utf8');
-        console.log('Patched iOS Info.plist permissions.');
+        console.log('Patched iOS Info.plist permissions and URL schemes.');
       }
     }
   }
