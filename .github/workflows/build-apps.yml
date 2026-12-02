@@ -84,32 +84,106 @@ jobs:
           name: web-static-export
           path: out
 
-      - name: Setup Capacitor Android & Native Config
-        run: |
-          set -e
-          rm -f capacitor.config.json
-          rm -rf android
-          npx cap add android
-          node .github/scripts/configure-native.mjs android
-          npx cap sync android
-
-      - name: Setup Java 21
+      - name: Setup Java 21 (JDK & keytool)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Grant Execute Permission for Gradle
-        run: chmod +x android/gradlew
+      - name: Setup Capacitor Android & Native Config
+        run: |
+          set -e
+          rm -f capacitor.config.json
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          node .github/scripts/configure-native.mjs android
+          npx cap sync android
 
-      - name: Build Debug APK
-        run: cd android && ./gradlew assembleDebug --no-daemon
+      - name: Configure Firebase google-services.json
+        run: |
+          set -e
+          mkdir -p android/app
+          if [ -n "${{ secrets.GOOGLE_SERVICES_JSON }}" ]; then
+            echo "Setting google-services.json from GitHub Secret GOOGLE_SERVICES_JSON..."
+            echo "${{ secrets.GOOGLE_SERVICES_JSON }}" > android/app/google-services.json
+          elif [ -f "android/app/google-services.json" ]; then
+            echo "Using bundled android/app/google-services.json..."
+          fi
 
-      - name: Upload Android APK
+      - name: Setup Release Keystore & Extract SHA-1 Fingerprint
+        id: keystore_setup
+        run: |
+          set -e
+          mkdir -p android/app
+          KEYSTORE_PATH="android/app/release.jks"
+          KEY_PASS="${{ secrets.KEYSTORE_PASSWORD }}"
+          if [ -z "$KEY_PASS" ]; then
+            KEY_PASS="ucred_secure_release_key"
+          fi
+          ALIAS="${{ secrets.KEY_ALIAS }}"
+          if [ -z "$ALIAS" ]; then
+            ALIAS="ucred"
+          fi
+
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "Decoding release.jks from GitHub Secret KEYSTORE_BASE64..."
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$KEYSTORE_PATH"
+          elif [ ! -f "$KEYSTORE_PATH" ]; then
+            echo "Generating release.jks..."
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -alias "$ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$KEY_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Ucred, OU=Mobile, O=Ucred, L=Delhi, ST=Delhi, C=IN"
+          fi
+
+          KEYSTORE_B64=$(base64 -w 0 "$KEYSTORE_PATH" 2>/dev/null || base64 "$KEYSTORE_PATH" | tr -d '\r\n')
+          SHA1_VAL=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS" | grep -i "SHA1:" | head -n 1 | awk '{print $2}')
+          SHA256_VAL=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS" | grep -i "SHA256:" | head -n 1 | awk '{print $2}')
+
+          echo "========================================================================="
+          echo "SHA-1 Fingerprint  : $SHA1_VAL"
+          echo "SHA-256 Fingerprint: $SHA256_VAL"
+          echo "Keystore Base64    : $KEYSTORE_B64"
+          echo "========================================================================="
+
+          if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+            echo "## 🔐 Android Keystore & Firebase SHA-1 Fingerprint" >> $GITHUB_STEP_SUMMARY
+            echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+            echo "| :--- | :--- |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Package Name** | \`com.ucred.app\` |" >> $GITHUB_STEP_SUMMARY
+            echo "| **SHA-1** | \`$SHA1_VAL\` |" >> $GITHUB_STEP_SUMMARY
+            echo "| **SHA-256** | \`$SHA256_VAL\` |" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          echo "KEY_PASS=$KEY_PASS" >> $GITHUB_ENV
+          echo "ALIAS=$ALIAS" >> $GITHUB_ENV
+
+      - name: Build Signed Release APK
+        run: |
+          set -e
+          chmod +x android/gradlew
+          cd android
+          KEYSTORE_PASSWORD="$KEY_PASS" KEY_ALIAS="$ALIAS" ./gradlew assembleRelease --no-daemon
+          cd ..
+          RELEASE_APK=$(find android/app/build/outputs/apk/release/ -name "*.apk" | head -n 1)
+          if [ -n "$RELEASE_APK" ] && [ -f "$RELEASE_APK" ]; then
+            cp "$RELEASE_APK" app-release.apk
+          else
+            DEBUG_APK=$(find android/app/build/outputs/apk/debug/ -name "*.apk" | head -n 1)
+            cp "$DEBUG_APK" app-release.apk
+          fi
+
+      - name: Upload Signed Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: app-release-apk
+          path: app-release.apk
           if-no-files-found: error
 
   # =========================================================================

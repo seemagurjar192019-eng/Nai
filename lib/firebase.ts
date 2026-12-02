@@ -23,9 +23,58 @@ export function createGoogleDriveProvider(): GoogleAuthProvider {
   return provider;
 }
 
-const typedFirebaseConfig = firebaseConfig as typeof firebaseConfig & {
+export interface FirebaseRuntimeConfig {
+  projectId: string;
+  appId: string;
+  apiKey: string;
+  authDomain: string;
+  storageBucket: string;
+  messagingSenderId: string;
+  measurementId?: string;
+  oAuthClientId?: string;
+  recaptchaSiteKey?: string;
   firestoreDatabaseId?: string;
-};
+}
+
+export function resolveFirebaseRuntimeConfig(): FirebaseRuntimeConfig {
+  const rawEnv = process.env.NEXT_PUBLIC_FIREBASE_CONFIG;
+  if (rawEnv && typeof rawEnv === 'string') {
+    try {
+      const parsed = JSON.parse(rawEnv.trim());
+      if (parsed && typeof parsed === 'object' && parsed.apiKey) {
+        return parsed as FirebaseRuntimeConfig;
+      }
+    } catch {
+      // Ignore JSON parse errors and continue to individual env vars / fallback
+    }
+  }
+
+  if (process.env.NEXT_PUBLIC_FIREBASE_API_KEY) {
+    return {
+      projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || firebaseConfig.projectId,
+      appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || firebaseConfig.appId,
+      apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+      authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || firebaseConfig.authDomain,
+      storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || firebaseConfig.storageBucket,
+      messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || firebaseConfig.messagingSenderId,
+      measurementId: process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID || '',
+      oAuthClientId: process.env.NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID || firebaseConfig.oAuthClientId,
+      recaptchaSiteKey: '',
+      firestoreDatabaseId: process.env.NEXT_PUBLIC_FIREBASE_DATABASE_ID,
+    };
+  }
+
+  return firebaseConfig as FirebaseRuntimeConfig;
+}
+
+export const activeFirebaseConfig: FirebaseRuntimeConfig = resolveFirebaseRuntimeConfig();
+
+export const GOOGLE_WEB_CLIENT_ID: string =
+  (process.env.NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID || '').trim() ||
+  activeFirebaseConfig.oAuthClientId ||
+  '27221864581-9n8n8l9r9k38h14ini0icipokj49m9cn.apps.googleusercontent.com';
+
+const typedFirebaseConfig = activeFirebaseConfig;
 
 export function resolveFirebaseContinueUrl(
   envUrl: string | undefined = process.env.NEXT_PUBLIC_APP_URL,

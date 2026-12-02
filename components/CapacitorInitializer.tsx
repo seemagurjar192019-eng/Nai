@@ -6,10 +6,13 @@ import { Browser } from '@capacitor/browser';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Capacitor } from '@capacitor/core';
 import { parseNativeOAuthCallbackUrl } from '@/lib/drive-backup';
+import { initSocialLogin } from '@/lib/auth-service';
 
 export function CapacitorInitializer() {
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
+
+    void initSocialLogin();
 
     const syncStatusBar = () => {
       const isDark = document.documentElement.classList.contains('dark');

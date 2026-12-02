@@ -254,6 +254,128 @@ function configureAndroid() {
     fs.writeFileSync(mainActivityPath, mainActivityCode, 'utf8');
     console.log(`Patched ${mainActivityPath} with WebView mic/camera permission bridge.`);
   }
+
+  // 1. Root build.gradle
+  const rootGradlePath = path.join('android', 'build.gradle');
+  if (fs.existsSync(rootGradlePath)) {
+    let rootGradle = fs.readFileSync(rootGradlePath, 'utf8');
+    if (!rootGradle.includes('com.google.gms:google-services')) {
+      rootGradle = rootGradle.replace(
+        /dependencies\s*\{/,
+        "dependencies {\n        classpath 'com.google.gms:google-services:4.4.4'"
+      );
+      fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
+      console.log('Patched android/build.gradle with google-services classpath.');
+    }
+  }
+
+  // 2. App build.gradle
+  const appGradlePath = path.join('android', 'app', 'build.gradle');
+  if (fs.existsSync(appGradlePath)) {
+    let appGradle = fs.readFileSync(appGradlePath, 'utf8');
+    if (!appGradle.includes('signingConfigs {')) {
+      const signingBlock = [
+        '    signingConfigs {',
+        '        release {',
+        '            def keystoreFile = file("release.jks")',
+        '            if (keystoreFile.exists()) {',
+        '                storeFile keystoreFile',
+        '                storePassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred_secure_release_key"',
+        '                keyAlias System.getenv("KEY_ALIAS") ?: "ucred"',
+        '                keyPassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred_secure_release_key"',
+        '            }',
+        '        }',
+        '    }',
+      ].join('\n');
+      appGradle = appGradle.replace('buildTypes {', `${signingBlock}\n    buildTypes {`);
+    }
+
+    if (!appGradle.includes('signingConfig signingConfigs.release')) {
+      appGradle = appGradle.replace(
+        /buildTypes\s*\{\s*release\s*\{([^}]+)\}/,
+        (match) => {
+          if (match.includes('signingConfig')) return match;
+          return match.replace(
+            'minifyEnabled false',
+            'minifyEnabled false\n            def keystoreFile = file("release.jks")\n            if (keystoreFile.exists()) {\n                signingConfig signingConfigs.release\n            }'
+          );
+        }
+      );
+    }
+
+    if (!appGradle.includes('com.google.android.libraries.identity.googleid')) {
+      const credDeps = [
+        '    implementation "androidx.credentials:credentials:1.3.0"',
+        '    implementation "androidx.credentials:credentials-play-services-auth:1.3.0"',
+        '    implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"',
+      ].join('\n');
+      appGradle = appGradle.replace('dependencies {', `dependencies {\n${credDeps}`);
+    }
+
+    if (!appGradle.includes("apply plugin: 'com.google.gms.google-services'")) {
+      appGradle += [
+        '\ntry {',
+        "    def servicesJSON = file('google-services.json')",
+        '    if (servicesJSON.text) {',
+        "        apply plugin: 'com.google.gms.google-services'",
+        '    }',
+        '} catch(Exception e) {',
+        '    logger.info("google-services.json not found")',
+        '}\n',
+      ].join('\n');
+    }
+
+    fs.writeFileSync(appGradlePath, appGradle, 'utf8');
+    console.log('Patched android/app/build.gradle with signingConfig and Google Services.');
+  }
+
+  // 3. Strings.xml
+  const stringsPath = path.join('android', 'app', 'src', 'main', 'res', 'values', 'strings.xml');
+  if (fs.existsSync(stringsPath)) {
+    let stringsXml = fs.readFileSync(stringsPath, 'utf8');
+    if (!stringsXml.includes('default_web_client_id')) {
+      stringsXml = stringsXml.replace(
+        '</resources>',
+        '    <string name="default_web_client_id">888412820160.apps.googleusercontent.com</string>\n    <string name="server_client_id">888412820160.apps.googleusercontent.com</string>\n</resources>'
+      );
+      fs.writeFileSync(stringsPath, stringsXml, 'utf8');
+      console.log('Patched strings.xml with Google Web Client ID.');
+    }
+  }
+
+  // 4. Default google-services.json fallback
+  const gsPath = path.join('android', 'app', 'google-services.json');
+  if (!fs.existsSync(gsPath)) {
+    const defaultGoogleServices = {
+      project_info: {
+        project_number: '888412820160',
+        project_id: 'ucred-43cd3',
+        storage_bucket: 'ucred-43cd3.firebasestorage.app',
+      },
+      client: [
+        {
+          client_info: {
+            mobilesdk_app_id: '1:888412820160:android:c8173832dc52d076f1d325',
+            android_client_info: { package_name: 'com.ucred.app' },
+          },
+          oauth_client: [
+            { client_id: '888412820160.apps.googleusercontent.com', client_type: 3 },
+          ],
+          api_key: [{ current_key: 'AIzaSyAuyYdiSedfkhNjtWVnmKF3-S0pVNDS8x0' }],
+          services: {
+            appinvite_service: {
+              other_platform_oauth_client: [
+                { client_id: '888412820160.apps.googleusercontent.com', client_type: 3 },
+              ],
+            },
+          },
+        },
+      ],
+      configuration_version: '1',
+    };
+    fs.writeFileSync(gsPath, JSON.stringify(defaultGoogleServices, null, 2), 'utf8');
+    console.log('Generated fallback android/app/google-services.json');
+  }
 }
 
 function configureIos() {

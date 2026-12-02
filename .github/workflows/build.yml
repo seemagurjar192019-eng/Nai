@@ -1,0 +1,261 @@
+name: Build & Sign Android Release APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  # =========================================================================
+  # 1. WEB EXPORT: Builds static Next.js bundle once
+  # =========================================================================
+  build-web:
+    name: Build Static Web Bundle
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Configure Static Export & Build Web App
+        env:
+          NEXT_PUBLIC_APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL || secrets.NEXT_PUBLIC_APP_URL || '' }}
+          NEXT_PUBLIC_FIREBASE_CONFIG: ${{ secrets.FIREBASE_CONFIG || vars.FIREBASE_CONFIG || '' }}
+          NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID || vars.GOOGLE_WEB_CLIENT_ID || '888412820160.apps.googleusercontent.com' }}
+        run: |
+          set -e
+          cleanup() {
+            if [ -d "/tmp/ucred_app_api_backup" ] && [ ! -d "app/api" ]; then
+              mv /tmp/ucred_app_api_backup app/api
+            fi
+          }
+          trap cleanup EXIT
+
+          if [ -d "app/api" ]; then
+            rm -rf /tmp/ucred_app_api_backup
+            mv app/api /tmp/ucred_app_api_backup
+          fi
+
+          node .github/scripts/configure-native.mjs static-config
+          npm run build
+
+          if [ ! -f "out/index.html" ]; then
+            echo "ERROR: Static export out/index.html was not generated!"
+            exit 1
+          fi
+
+      - name: Upload Static Web Export
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-static-export
+          path: out
+          retention-days: 1
+          if-no-files-found: error
+
+  # =========================================================================
+  # 2. ANDROID JOB: Setup Google Services, Keystore & Build Signed Release APK
+  # =========================================================================
+  build-android:
+    name: Build Signed Android Release APK
+    needs: build-web
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Download Static Web Export
+        uses: actions/download-artifact@v4
+        with:
+          name: web-static-export
+          path: out
+
+      - name: Setup Java 21 (JDK & keytool)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Capacitor Android & Native Configuration
+        run: |
+          set -e
+          rm -f capacitor.config.json
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          node .github/scripts/configure-native.mjs android
+          npx cap sync android
+
+      - name: Configure Firebase google-services.json
+        run: |
+          set -e
+          mkdir -p android/app
+          if [ -n "${{ secrets.GOOGLE_SERVICES_JSON }}" ]; then
+            echo "Setting google-services.json from GitHub Secret GOOGLE_SERVICES_JSON..."
+            echo "${{ secrets.GOOGLE_SERVICES_JSON }}" > android/app/google-services.json
+          elif [ -f "android/app/google-services.json" ]; then
+            echo "Using bundled android/app/google-services.json (Project ucred-43cd3)..."
+          else
+            echo "Generating fallback google-services.json..."
+            cat << 'EOF' > android/app/google-services.json
+          {
+            "project_info": {
+              "project_number": "888412820160",
+              "project_id": "ucred-43cd3",
+              "storage_bucket": "ucred-43cd3.firebasestorage.app"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:888412820160:android:c8173832dc52d076f1d325",
+                  "android_client_info": {
+                    "package_name": "com.ucred.app"
+                  }
+                },
+                "oauth_client": [
+                  {
+                    "client_id": "888412820160.apps.googleusercontent.com",
+                    "client_type": 3
+                  }
+                ],
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyAuyYdiSedfkhNjtWVnmKF3-S0pVNDS8x0"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": [
+                      {
+                        "client_id": "888412820160.apps.googleusercontent.com",
+                        "client_type": 3
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
+          fi
+
+      - name: Setup Permanent Release Keystore & Extract SHA-1 Fingerprint
+        id: keystore_setup
+        run: |
+          set -e
+          mkdir -p android/app
+          KEYSTORE_PATH="android/app/release.jks"
+          KEY_PASS="${{ secrets.KEYSTORE_PASSWORD }}"
+          if [ -z "$KEY_PASS" ]; then
+            KEY_PASS="ucred_secure_release_key"
+          fi
+          ALIAS="${{ secrets.KEY_ALIAS }}"
+          if [ -z "$ALIAS" ]; then
+            ALIAS="ucred"
+          fi
+
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "Restoring release.jks from GitHub Secret KEYSTORE_BASE64..."
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$KEYSTORE_PATH"
+          elif [ ! -f "$KEYSTORE_PATH" ]; then
+            echo "Generating permanent release.jks with RSA 2048..."
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -alias "$ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$KEY_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Ucred, OU=Mobile, O=Ucred, L=Delhi, ST=Delhi, C=IN"
+          else
+            echo "Using existing $KEYSTORE_PATH..."
+          fi
+
+          KEYSTORE_B64=$(base64 -w 0 "$KEYSTORE_PATH" 2>/dev/null || base64 "$KEYSTORE_PATH" | tr -d '\r\n')
+          SHA1_VAL=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS" | grep -i "SHA1:" | head -n 1 | awk '{print $2}')
+          SHA256_VAL=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS" | grep -i "SHA256:" | head -n 1 | awk '{print $2}')
+
+          echo "========================================================================="
+          echo "            🔐 UCRED ANDROID SIGNING & FIREBASE SETUP"
+          echo "========================================================================="
+          echo "Package Name       : com.ucred.app"
+          echo "Key Alias          : $ALIAS"
+          echo "Keystore Password  : $KEY_PASS"
+          echo "SHA-1 Fingerprint  : $SHA1_VAL"
+          echo "SHA-256 Fingerprint: $SHA256_VAL"
+          echo "-------------------------------------------------------------------------"
+          echo "KEYSTORE_BASE64 (Save as GitHub Secret if you want to reuse across repos):"
+          echo "$KEYSTORE_B64"
+          echo "========================================================================="
+
+          if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+            echo "## 🔐 Android Keystore & Firebase SHA-1 Fingerprint" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "> **Action Required for Native Google Sign-In:** Copy the SHA-1 below and add it to **Firebase Console -> Project Settings -> Your Android App (com.ucred.app) -> Add Fingerprint**." >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
+            echo "| :--- | :--- |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Package Name** | \`com.ucred.app\` |" >> $GITHUB_STEP_SUMMARY
+            echo "| **SHA-1 Fingerprint** | \`$SHA1_VAL\` |" >> $GITHUB_STEP_SUMMARY
+            echo "| **SHA-256 Fingerprint** | \`$SHA256_VAL\` |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Key Alias** | \`$ALIAS\` |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Keystore Password** | \`$KEY_PASS\` |" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "### 📋 GitHub Secrets (Optional)" >> $GITHUB_STEP_SUMMARY
+            echo "To fix these exact credentials forever, you can add them to **Repo Settings -> Secrets and variables -> Actions**:" >> $GITHUB_STEP_SUMMARY
+            echo "- \`KEYSTORE_BASE64\`: *(Check build action logs)*" >> $GITHUB_STEP_SUMMARY
+            echo "- \`KEYSTORE_PASSWORD\`: \`$KEY_PASS\`" >> $GITHUB_STEP_SUMMARY
+            echo "- \`KEY_ALIAS\`: \`$ALIAS\`" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          echo "KEY_PASS=$KEY_PASS" >> $GITHUB_ENV
+          echo "ALIAS=$ALIAS" >> $GITHUB_ENV
+
+      - name: Build Signed Android Release APK
+        run: |
+          set -e
+          chmod +x android/gradlew
+          cd android
+          KEYSTORE_PASSWORD="$KEY_PASS" KEY_ALIAS="$ALIAS" ./gradlew assembleRelease --no-daemon
+          cd ..
+
+          RELEASE_APK=$(find android/app/build/outputs/apk/release/ -name "*.apk" | head -n 1)
+          if [ -n "$RELEASE_APK" ] && [ -f "$RELEASE_APK" ]; then
+            echo "Found Release APK at: $RELEASE_APK"
+            cp "$RELEASE_APK" app-release.apk
+          else
+            echo "Checking debug APK fallback..."
+            DEBUG_APK=$(find android/app/build/outputs/apk/debug/ -name "*.apk" | head -n 1)
+            if [ -n "$DEBUG_APK" ] && [ -f "$DEBUG_APK" ]; then
+              cp "$DEBUG_APK" app-release.apk
+            else
+              echo "ERROR: No APK found after assembleRelease!"
+              exit 1
+            fi
+          fi
+          ls -lh app-release.apk
+
+      - name: Upload Signed Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-apk
+          path: app-release.apk
+          if-no-files-found: error

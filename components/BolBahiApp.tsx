@@ -34,8 +34,11 @@ import {
   auth,
   createGoogleDriveProvider,
   resolveFirebaseContinueUrl,
-  resolvePublicOAuthBridgeOrigins,
 } from '@/lib/firebase';
+import {
+  performHybridGoogleSignIn,
+  isUserCancelledError,
+} from '@/lib/auth-service';
 import {
   DriveAuthError,
   buildUnifiedDeviceBackup,
@@ -1194,79 +1197,9 @@ function BolBahiAppInner() {
     setSyncSuccessMsg('');
     setAuthBusy(true);
     authFlowBusyRef.current = true;
-    let openedNativeBrowser = false;
     try {
-      if (Capacitor.isNativePlatform()) {
-        const envBase = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
-        let bridgeBase = isPublicHttpsOrigin(envBase) ? envBase : '';
-
-        if (!bridgeBase) {
-          const candidates = resolvePublicOAuthBridgeOrigins();
-          const probes = await Promise.allSettled(
-            candidates.map(async (candidate) => {
-              const controller = new AbortController();
-              const timer = window.setTimeout(() => controller.abort(), 2200);
-              try {
-                const res = await fetch(`${candidate}/oauth-bridge/`, {
-                  method: 'GET',
-                  cache: 'no-store',
-                  signal: controller.signal,
-                });
-                if (res.ok && !res.url.includes('404')) {
-                  return candidate;
-                }
-                throw new Error('Bridge not deployed');
-              } finally {
-                window.clearTimeout(timer);
-              }
-            })
-          );
-          const firstValid = probes.find(
-            (p): p is PromiseFulfilledResult<string> => p.status === 'fulfilled'
-          );
-          if (firstValid) {
-            bridgeBase = firstValid.value;
-          }
-        }
-
-        if (!bridgeBase) {
-          throw new Error(
-            language === 'hi'
-              ? 'Google साइन-इन सर्वर अभी तैयार नहीं है। नीचे Email लिंक से जुड़ें या फोन पर ऑफलाइन उपयोग जारी रखें।'
-              : 'Google Sign-In bridge is not deployed yet. Use Email Link below or continue offline on your phone.'
-          );
-        }
-
-        const state = createNativeOAuthState();
-        const bridgeUrl = `${bridgeBase}/oauth-bridge/?state=${encodeURIComponent(state)}&auto=1`;
-        openedNativeBrowser = true;
-        await Browser.open({ url: bridgeUrl });
-        return;
-      }
-
-      const provider = createGoogleDriveProvider();
-      const isIframe = typeof window !== 'undefined' && window.self !== window.top;
-      let cred;
-      try {
-        cred = await signInWithPopup(auth, provider);
-      } catch (popupErr: unknown) {
-        const msg = String(
-          popupErr instanceof Error ? popupErr.message : popupErr || ''
-        );
-        const shouldRedirect =
-          !isIframe &&
-          (msg.includes('popup-blocked') ||
-            msg.includes('operation-not-supported-in-this-environment') ||
-            msg.includes('cancelled-popup-request'));
-        if (shouldRedirect) {
-          await signInWithRedirect(auth, provider);
-          return;
-        }
-        throw popupErr;
-      }
-      const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
-      const accessToken = oauthCred?.accessToken || null;
-      await handlePostSignInBackup(cred.user, accessToken);
+      const { user: authedUser, accessToken } = await performHybridGoogleSignIn();
+      await handlePostSignInBackup(authedUser, accessToken);
       setSyncSuccessMsg(
         language === 'hi' ? 'Gmail बैकअप जुड़ गया!' : 'Gmail Backup connected!'
       );
@@ -1276,7 +1209,13 @@ function BolBahiAppInner() {
         setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
       }, 1100);
     } catch (err) {
-      openedNativeBrowser = false;
+      if (err instanceof Error && err.message === 'REDIRECTING') {
+        return;
+      }
+      if (isUserCancelledError(err)) {
+        setAuthError(language === 'hi' ? 'लॉगिन रद्द किया गया।' : 'Sign-in cancelled.');
+        return;
+      }
       const code = err instanceof Error ? err.message : String(err || '');
       if (code.includes('popup-closed-by-user')) {
         setAuthError(language === 'hi' ? 'लॉगिन रद्द किया गया।' : 'Sign-in cancelled.');
@@ -1299,10 +1238,8 @@ function BolBahiAppInner() {
         );
       }
     } finally {
-      if (!openedNativeBrowser) {
-        authFlowBusyRef.current = false;
-        setAuthBusy(false);
-      }
+      authFlowBusyRef.current = false;
+      setAuthBusy(false);
     }
   };
 
