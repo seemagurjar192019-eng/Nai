@@ -79,8 +79,10 @@ import {
   compressImageToDataUrl,
   formatINR,
   formatINRCompact,
+  getAppCopy,
 } from '@/lib/i18n';
-import type { AccountKind, LedgerAccount, TxDirection } from '@/types';
+import { openExternalNativeUrl } from '@/lib/native-permissions';
+import type { AccountKind, LanguageCode, LedgerAccount, TxDirection } from '@/types';
 import { haptics } from '@/utils/haptics';
 import { DetentSheetOverlay } from '../motion/DetentSheetOverlay';
 import { OdometerNumber } from '../motion/OdometerNumber';
@@ -89,6 +91,7 @@ import { SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
 export interface AgricultureHomeViewProps {
   businessId: string;
   farmName?: string;
+  language?: LanguageCode;
   accounts: LedgerAccount[];
   searchQuery?: string;
   hideBalance?: boolean;
@@ -130,6 +133,7 @@ type HomeFilterPill = 'active' | 'due' | 'profitable' | 'archived';
 export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
   businessId,
   farmName = 'Agriculture & Farming',
+  language = 'en',
   accounts,
   searchQuery = '',
   hideBalance = false,
@@ -139,6 +143,8 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
   onUnsyncLedgerTx,
   onUpdateSyncedLedgerTx,
 }) => {
+  const copy = getAppCopy(language);
+  const hi = copy.isHindi;
   const [agriState, setAgriState] = useState<AgriStoreState>(() => loadAgriState());
   const [selectedCropId, setSelectedCropId] = useState<string | null>(null);
   const [homeFilter, setHomeFilter] = useState<HomeFilterPill>('active');
@@ -847,7 +853,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
             className="min-h-[44px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 active:scale-95 transition"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>All Crops</span>
+            <span>{hi ? 'फसल' : 'All Crops'}</span>
           </button>
 
           <div className="flex items-center gap-1.5">
@@ -859,18 +865,22 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
             >
               <Edit3 className="w-4 h-4" />
             </button>
-            <a
-              href={buildWhatsAppUrl(
-                '',
-                buildCropProfitWhatsAppSlip(selectedCrop, selectedCropSummary, farmName)
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Share Crop Parchi on WhatsApp"
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                void openExternalNativeUrl(
+                  buildWhatsAppUrl(
+                    '',
+                    buildCropProfitWhatsAppSlip(selectedCrop, selectedCropSummary, farmName)
+                  )
+                );
+              }}
+              aria-label="Share Crop Slip"
               className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)] flex items-center justify-center active:scale-95 transition"
             >
               <Share2 className="w-4 h-4" />
-            </a>
+            </button>
             {!selectedCrop.isSystemGeneral && (
               <>
                 <button
@@ -969,19 +979,25 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
           {/* Spent / Sold / Net Hero */}
           <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--glass-border)] font-tabular">
             <div className="min-w-0">
-              <p className="text-[11px] font-medium text-[var(--ink-muted)]">Spent (Diya)</p>
+              <p className="text-[11px] font-medium text-[var(--ink-muted)]">
+                {hi ? 'खर्च' : 'Spent'}
+              </p>
               <p className="text-base font-extrabold text-[var(--credit-red)] mt-0.5 truncate">
                 {masked(selectedCropSummary.totalSpent)}
               </p>
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-medium text-[var(--ink-muted)]">Sold (Liya)</p>
+              <p className="text-[11px] font-medium text-[var(--ink-muted)]">
+                {hi ? 'बिक्री' : 'Sold'}
+              </p>
               <p className="text-base font-extrabold text-[var(--debit-green)] mt-0.5 truncate">
                 {masked(selectedCropSummary.totalSold)}
               </p>
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-medium text-[var(--ink-muted)]">Net Profit</p>
+              <p className="text-[11px] font-medium text-[var(--ink-muted)]">
+                {hi ? 'मुनाफा' : 'Net Profit'}
+              </p>
               <p
                 className={`text-base font-extrabold mt-0.5 truncate ${
                   isProfit ? 'text-[var(--debit-green)]' : 'text-[var(--credit-red)]'
@@ -1031,18 +1047,22 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                     Bataidari ({selectedCrop.partnerSplit.partnerName || 'Partner'})
                   </span>
                 </div>
-                <a
-                  href={buildWhatsAppUrl(
-                    '',
-                    buildBataidarHisaabSlip(selectedCrop, selectedCropSummary, farmName)
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap();
+                    void openExternalNativeUrl(
+                      buildWhatsAppUrl(
+                        '',
+                        buildBataidarHisaabSlip(selectedCrop, selectedCropSummary, farmName)
+                      )
+                    );
+                  }}
                   className="px-2.5 py-1 rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)] text-[10px] font-extrabold inline-flex items-center gap-1 shrink-0"
                 >
                   <Share2 className="w-3 h-3" />
-                  <span>Share Hisaab</span>
-                </a>
+                  <span>{hi ? 'शेयर' : 'Share Hisaab'}</span>
+                </button>
               </div>
               <p className="text-[11px] text-[var(--ink-muted)]">
                 {selectedCrop.partnerSplit.model === 'harvest_only'
@@ -1193,7 +1213,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               className="min-h-[48px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-xs flex items-center justify-center gap-1.5 tactile-key-primary"
             >
               <Plus className="w-4 h-4" />
-              <span>Add Expense (Kharch)</span>
+              <span>{hi ? 'खर्च' : 'Add Expense'}</span>
             </motion.button>
             {!selectedCrop.isSystemGeneral && (
               <motion.button
@@ -1204,7 +1224,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 className="min-h-[48px] rounded-2xl bg-[var(--debit-green)] text-white font-bold text-xs flex items-center justify-center gap-1.5"
               >
                 <Wheat className="w-4 h-4" />
-                <span>Harvest Sale / Home</span>
+                <span>{hi ? 'बिक्री' : 'Harvest Sale'}</span>
               </motion.button>
             )}
           </div>
@@ -2566,9 +2586,9 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
           <div className="min-w-0">
             <p className="text-xs font-medium text-[var(--ink-muted)] truncate">
               {farmSummary.activeCropCount}{' '}
-              {farmSummary.activeCropCount === 1 ? 'Active Crop' : 'Active Crops'}
+              {hi ? 'फसल' : farmSummary.activeCropCount === 1 ? 'Active Crop' : 'Active Crops'}
               {farmSummary.totalAreaBighaEquiv > 0
-                ? ` · ${farmSummary.totalAreaBighaEquiv} Area`
+                ? ` · ${farmSummary.totalAreaBighaEquiv}`
                 : ''}
             </p>
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-1 min-w-0">
@@ -2590,7 +2610,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 )}
               </span>
               <span className="text-xs font-semibold text-[var(--ink-muted)] shrink-0">
-                My Net Profit
+                {hi ? 'मुनाफा' : 'Net Profit'}
               </span>
             </div>
           </div>
@@ -2603,8 +2623,8 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                   haptics.tap();
                   onToggleSunlightMode();
                 }}
-                aria-label="Toggle Outdoor Sunlight Mode"
-                title="High-Contrast Outdoor Sunlight Mode"
+                aria-label={copy.sunlightMode}
+                title={copy.sunlightMode}
                 className={`min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center border transition ${
                   sunlightMode
                     ? 'bg-amber-400 text-black border-amber-500'
@@ -2622,20 +2642,24 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               className="min-h-[42px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap shrink-0 tactile-key-primary"
             >
               <Plus className="w-4 h-4 shrink-0" />
-              <span>Add Crop</span>
+              <span>{hi ? 'फसल जोड़ें' : 'Add Crop'}</span>
             </motion.button>
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--glass-border)] font-tabular">
           <div className="min-w-0">
-            <p className="text-[11px] font-medium text-[var(--ink-muted)]">Total Spent (Diya)</p>
+            <p className="text-[11px] font-medium text-[var(--ink-muted)]">
+              {hi ? 'कुल खर्च' : 'Total Spent'}
+            </p>
             <p className="text-base font-extrabold text-[var(--credit-red)] mt-0.5 truncate">
               {masked(farmSummary.totalSpent)}
             </p>
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-medium text-[var(--ink-muted)]">Total Sold (Liya)</p>
+            <p className="text-[11px] font-medium text-[var(--ink-muted)]">
+              {hi ? 'कुल बिक्री' : 'Total Sold'}
+            </p>
             <p className="text-base font-extrabold text-[var(--debit-green)] mt-0.5 truncate">
               {masked(farmSummary.totalSold)}
             </p>
@@ -2646,12 +2670,12 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-[var(--ink-muted)]">
             {farmSummary.generalFarmSpent > 0 && (
               <span>
-                Includes {masked(farmSummary.generalFarmSpent)} in General Farm &amp; Maintenance
+                {hi ? 'अन्य खर्च:' : 'General upkeep:'} {masked(farmSummary.generalFarmSpent)}
               </span>
             )}
             {farmSummary.totalRetainedQty > 0 && (
               <span className="font-semibold text-[var(--alert-amber)]">
-                Home/Seed Kept: {farmSummary.totalRetainedQty}
+                {hi ? 'घर / बीज:' : 'Home/Seed:'} {farmSummary.totalRetainedQty}
                 {farmSummary.totalRetainedValue > 0
                   ? ` (~${masked(farmSummary.totalRetainedValue)})`
                   : ''}
@@ -2711,21 +2735,29 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
         {(
           [
-            { id: 'active', label: 'Active Crops' },
+            { id: 'active', label: hi ? 'सभी' : 'Active Crops' },
             {
               id: 'due',
               label:
                 farmSummary.dueReminderCount > 0
-                  ? `Due Alerts (${farmSummary.dueReminderCount})`
-                  : 'Due Alerts',
+                  ? hi
+                    ? `बाकी (${farmSummary.dueReminderCount})`
+                    : `Alerts (${farmSummary.dueReminderCount})`
+                  : hi
+                    ? 'अलर्ट'
+                    : 'Alerts',
             },
-            { id: 'profitable', label: 'Profitable' },
+            { id: 'profitable', label: hi ? 'मुनाफा' : 'Profitable' },
             {
               id: 'archived',
               label:
                 farmSummary.archivedCropCount > 0
-                  ? `Past Seasons (${farmSummary.archivedCropCount})`
-                  : 'Past Seasons',
+                  ? hi
+                    ? `पुराना (${farmSummary.archivedCropCount})`
+                    : `Past (${farmSummary.archivedCropCount})`
+                  : hi
+                    ? 'पुराना'
+                    : 'Past Seasons',
             },
           ] as Array<{ id: HomeFilterPill; label: string }>
         ).map((pill) => (
@@ -2756,15 +2788,25 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
           <div className="space-y-1">
             <h2 className="font-display text-base font-extrabold text-[var(--ink)]">
               {homeFilter === 'archived'
-                ? 'No Past Season Crops Yet'
+                ? hi
+                  ? 'पुरानी फसल नहीं'
+                  : 'No Past Seasons Yet'
                 : homeFilter === 'due'
-                  ? 'No Overdue Farm Alerts'
-                  : 'Track Your First Crop'}
+                  ? hi
+                    ? 'कोई अलर्ट नहीं'
+                    : 'No Farm Alerts'
+                  : hi
+                    ? 'फसल जोड़ें'
+                    : 'Track Your First Crop'}
             </h2>
             <p className="text-xs text-[var(--ink-muted)] max-w-xs mx-auto leading-relaxed">
               {homeFilter === 'archived'
-                ? 'When a crop harvest completes, archive it to keep past seasons neatly saved.'
-                : 'Add Wheat, Soybean, or Cotton to track fertilizer, tractor, labour & harvest profit.'}
+                ? hi
+                  ? 'कटाई पूरी होने पर पुरानी फसलें यहाँ सेव रहती हैं।'
+                  : 'Completed harvests stay neatly saved here.'
+                : hi
+                  ? 'खाद, ट्रैक्टर, मजदूरी और बिक्री का हिसाब रखने के लिए फसल जोड़ें।'
+                  : 'Add crops to track fertilizer, tractor, labour and harvest profit.'}
             </p>
           </div>
           {homeFilter === 'active' && (
@@ -2774,7 +2816,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               className="min-h-[44px] px-5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1.5 active:scale-95 transition"
             >
               <Plus className="w-4 h-4" />
-              <span>Add Crop</span>
+              <span>{hi ? 'फसल जोड़ें' : 'Add Crop'}</span>
             </button>
           )}
         </div>
@@ -2838,14 +2880,22 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
 
                 <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--glass-border)] font-tabular">
                   <div className="min-w-0">
-                    <p className="text-[10px] font-medium text-[var(--ink-muted)]">Spent</p>
+                    <p className="text-[10px] font-medium text-[var(--ink-muted)]">
+                      {hi ? 'खर्च' : 'Spent'}
+                    </p>
                     <p className="text-xs font-extrabold text-[var(--credit-red)] mt-0.5 truncate">
                       {masked(sum.totalSpent)}
                     </p>
                   </div>
                   <div className="min-w-0">
                     <p className="text-[10px] font-medium text-[var(--ink-muted)]">
-                      {crop.isSystemGeneral ? 'Entries' : 'Sold'}
+                      {crop.isSystemGeneral
+                        ? hi
+                          ? 'एंट्री'
+                          : 'Entries'
+                        : hi
+                          ? 'बिक्री'
+                          : 'Sold'}
                     </p>
                     <p className="text-xs font-extrabold text-[var(--debit-green)] mt-0.5 truncate">
                       {crop.isSystemGeneral ? `${sum.expenseCount}` : masked(sum.totalSold)}
@@ -2853,7 +2903,13 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                   </div>
                   <div className="min-w-0 text-right">
                     <p className="text-[10px] font-medium text-[var(--ink-muted)]">
-                      {crop.partnerSplit?.enabled ? 'My Share' : 'Net Profit'}
+                      {crop.partnerSplit?.enabled
+                        ? hi
+                          ? 'हिस्सा'
+                          : 'My Share'
+                        : hi
+                          ? 'मुनाफा'
+                          : 'Net Profit'}
                     </p>
                     <p
                       className={`text-xs font-extrabold mt-0.5 truncate ${

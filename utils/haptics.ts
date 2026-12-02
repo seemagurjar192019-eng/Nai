@@ -1,5 +1,8 @@
 'use client';
 
+import { Capacitor } from '@capacitor/core';
+import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+
 const SOUND_PREF_KEY = 'ucred_sound_enabled_v1';
 const HAPTIC_PREF_KEY = 'ucred_haptics_enabled_v1';
 
@@ -62,10 +65,6 @@ export function setHapticsEnabled(enabled: boolean): void {
   }
 }
 
-/**
- * Flagship Apple iOS 27 Tactile Acoustic Click & Tone Synthesizer (Web Audio API).
- * Ultra-fast micro-pulses simulating physical mechanical switches and Taptic feedback.
- */
 function playTactileTone(kind: 'tap' | 'keypad' | 'orb' | 'swipe' | 'select' | 'success'): void {
   if (!getSoundEnabled()) return;
   const ctx = getAudioContext();
@@ -75,7 +74,6 @@ function playTactileTone(kind: 'tap' | 'keypad' | 'orb' | 'swipe' | 'select' | '
     const now = ctx.currentTime;
 
     if (kind === 'tap' || kind === 'keypad') {
-      // Crisp 8ms mechanical switch click
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       const filter = ctx.createBiquadFilter();
@@ -99,7 +97,6 @@ function playTactileTone(kind: 'tap' | 'keypad' | 'orb' | 'swipe' | 'select' | '
       osc.start(now);
       osc.stop(now + 0.01);
     } else if (kind === 'select') {
-      // Soft iOS picker wheel tick
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -115,7 +112,6 @@ function playTactileTone(kind: 'tap' | 'keypad' | 'orb' | 'swipe' | 'select' | '
       osc.start(now);
       osc.stop(now + 0.009);
     } else if (kind === 'orb') {
-      // Siri / Voice Munim warm acoustic pulse
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -131,7 +127,6 @@ function playTactileTone(kind: 'tap' | 'keypad' | 'orb' | 'swipe' | 'select' | '
       osc.start(now);
       osc.stop(now + 0.05);
     } else if (kind === 'swipe') {
-      // Gesture threshold snap
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -147,7 +142,6 @@ function playTactileTone(kind: 'tap' | 'keypad' | 'orb' | 'swipe' | 'select' | '
       osc.start(now);
       osc.stop(now + 0.025);
     } else if (kind === 'success') {
-      // Apple Pay / Cash two-note bell confirmation
       const playChime = (freq: number, startOffset: number, dur: number) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -164,59 +158,71 @@ function playTactileTone(kind: 'tap' | 'keypad' | 'orb' | 'swipe' | 'select' | '
         osc.start(now + startOffset);
         osc.stop(now + startOffset + dur + 0.01);
       };
-      playChime(698.46, 0, 0.08); // F5
-      playChime(1046.5, 0.065, 0.14); // C6
+      playChime(698.46, 0, 0.08);
+      playChime(1046.5, 0.065, 0.14);
     }
   } catch {
     // Ignore Web Audio autoplay restrictions
   }
 }
 
-function triggerVibrate(pattern: number | number[]): void {
+function triggerNativeHaptic(kind: 'light' | 'medium' | 'selection' | 'success'): void {
   if (!getHapticsEnabled()) return;
+  if (Capacitor.isNativePlatform()) {
+    try {
+      if (kind === 'success') {
+        void Haptics.notification({ type: NotificationType.Success });
+      } else if (kind === 'selection') {
+        void Haptics.selectionChanged();
+      } else if (kind === 'medium') {
+        void Haptics.impact({ style: ImpactStyle.Medium });
+      } else {
+        void Haptics.impact({ style: ImpactStyle.Light });
+      }
+      return;
+    } catch {
+      // Fall back to navigator.vibrate below
+    }
+  }
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     try {
+      const pattern =
+        kind === 'success' ? [12, 28, 16] : kind === 'medium' ? 18 : kind === 'selection' ? 6 : 8;
       navigator.vibrate(pattern);
     } catch {
-      // Ignore vibrate restrictions on iOS Safari or locked frames
+      // Ignore vibrate restrictions
     }
   }
 }
 
 export const haptics = {
-  /** Subtle 8ms mechanical tactile click + vibration for buttons, pills, and cards */
   tap: (): void => {
-    triggerVibrate(8);
+    triggerNativeHaptic('light');
     playTactileTone('tap');
   },
 
-  /** Ultra-snappy numeric keypad keypress */
   keypad: (): void => {
-    triggerVibrate(6);
+    triggerNativeHaptic('selection');
     playTactileTone('keypad');
   },
 
-  /** Segmented control and filter tab selection click */
   select: (): void => {
-    triggerVibrate(6);
+    triggerNativeHaptic('selection');
     playTactileTone('select');
   },
 
-  /** Warm acoustic pulse for the raised Voice Munim orb */
   orbTap: (): void => {
-    triggerVibrate(12);
+    triggerNativeHaptic('medium');
     playTactileTone('orb');
   },
 
-  /** Medium 18ms bump when crossing horizontal swipe thresholds */
   swipe: (): void => {
-    triggerVibrate(18);
+    triggerNativeHaptic('medium');
     playTactileTone('swipe');
   },
 
-  /** Apple Pay two-note melodic chime + double-pulse confirmation on save */
   success: (): void => {
-    triggerVibrate([12, 28, 16]);
+    triggerNativeHaptic('success');
     playTactileTone('success');
   },
 };

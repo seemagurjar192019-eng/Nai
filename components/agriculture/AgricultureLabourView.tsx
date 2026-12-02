@@ -44,7 +44,9 @@ import {
   type AgriWorker,
   type AgriWorkerEntry,
 } from '@/lib/agriculture-store';
-import { buildWhatsAppUrl, formatINR, formatINRCompact } from '@/lib/i18n';
+import { buildWhatsAppUrl, formatINR, formatINRCompact, getAppCopy } from '@/lib/i18n';
+import { openExternalNativeUrl } from '@/lib/native-permissions';
+import type { LanguageCode } from '@/types';
 import { haptics } from '@/utils/haptics';
 import { DetentSheetOverlay } from '../motion/DetentSheetOverlay';
 import { SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
@@ -52,6 +54,7 @@ import { SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
 export interface AgricultureLabourViewProps {
   businessId: string;
   farmName?: string;
+  language?: LanguageCode;
   searchQuery?: string;
   hideBalance?: boolean;
 }
@@ -59,9 +62,12 @@ export interface AgricultureLabourViewProps {
 export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
   businessId,
   farmName = 'Agriculture & Farming',
+  language = 'en',
   searchQuery = '',
   hideBalance = false,
 }) => {
+  const copy = getAppCopy(language);
+  const hi = copy.isHindi;
   const [agriState, setAgriState] = useState<AgriStoreState>(() => loadAgriState());
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -552,29 +558,35 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
             className="min-h-[44px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 active:scale-95 transition shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Workers</span>
+            <span>{copy.labour}</span>
           </button>
 
           <div className="flex items-center justify-end flex-wrap gap-1.5">
             {selectedWorker.phone && (
-              <a
-                href={`tel:${selectedWorker.phone}`}
-                aria-label="Call worker"
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  void openExternalNativeUrl(`tel:${selectedWorker.phone}`);
+                }}
+                aria-label={copy.call}
                 className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
               >
                 <Phone className="w-4 h-4" />
-              </a>
+              </button>
             )}
-            <a
-              href={whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Share Hisaab on WhatsApp"
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                void openExternalNativeUrl(whatsappUrl);
+              }}
+              aria-label="Share Slip"
               className="min-h-[40px] px-3 rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)] text-xs font-bold inline-flex items-center gap-1 active:scale-95 transition"
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span>Share Hisaab</span>
-            </a>
+              <span>{hi ? 'शेयर' : 'Share'}</span>
+            </button>
             <button
               type="button"
               onClick={() => openEditWorkerModal(selectedWorker)}
@@ -611,19 +623,25 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
 
           <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--glass-border)] font-tabular">
             <div className="min-w-0">
-              <p className="text-[10px] font-medium text-[var(--ink-muted)]">Earned</p>
+              <p className="text-[10px] font-medium text-[var(--ink-muted)]">
+                {hi ? 'कमाई' : 'Earned'}
+              </p>
               <p className="text-sm font-extrabold text-[var(--ink)] mt-0.5 truncate">
                 {masked(selectedSummary.totalWorkEarned)}
               </p>
             </div>
             <div className="min-w-0">
-              <p className="text-[10px] font-medium text-[var(--ink-muted)]">Paid / Settled</p>
+              <p className="text-[10px] font-medium text-[var(--ink-muted)]">
+                {hi ? 'भुगतान' : 'Paid'}
+              </p>
               <p className="text-sm font-extrabold text-[var(--debit-green)] mt-0.5 truncate">
                 {masked(selectedSummary.totalWagesSettled)}
               </p>
             </div>
             <div className="min-w-0">
-              <p className="text-[10px] font-medium text-[var(--ink-muted)]">Unpaid (Baaki)</p>
+              <p className="text-[10px] font-medium text-[var(--ink-muted)]">
+                {copy.due}
+              </p>
               <p
                 className={`text-sm font-extrabold mt-0.5 truncate ${
                   selectedSummary.unpaidWages > 0
@@ -643,14 +661,16 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
                   <span className="font-bold truncate">
-                    Active Advance (Udhaar): {maskedFull(selectedSummary.activeAdvance)}
+                    {hi ? 'पेशगी:' : 'Advance:'} {maskedFull(selectedSummary.activeAdvance)}
                   </span>
                 </div>
-                <span className="text-[10px] font-semibold shrink-0">Can net-off in Settle</span>
+                <span className="text-[10px] font-semibold shrink-0">
+                  {hi ? 'हिसाब में कटेगा' : 'Net-off in Settle'}
+                </span>
               </div>
               {selectedSummary.latestAdvanceNote && (
                 <p className="text-[11px] font-medium opacity-90 pl-6 truncate">
-                  Last: {formatAgriShortDate(selectedSummary.latestAdvanceNote.date)} ·{' '}
+                  {formatAgriShortDate(selectedSummary.latestAdvanceNote.date)} ·{' '}
                   {maskedFull(selectedSummary.latestAdvanceNote.amount)}
                   {selectedSummary.latestAdvanceNote.note
                     ? ` (${selectedSummary.latestAdvanceNote.note})`
@@ -685,7 +705,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
             className="min-h-[46px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-xs flex items-center justify-center gap-1 tactile-key-primary"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Log Work</span>
+            <span>{hi ? 'काम' : 'Work'}</span>
           </motion.button>
           <motion.button
             whileTap={{ scale: 0.96 }}
@@ -695,7 +715,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
             className="min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-bold text-xs flex items-center justify-center gap-1"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Advance</span>
+            <span>{hi ? 'पेशगी' : 'Advance'}</span>
           </motion.button>
           <motion.button
             whileTap={{ scale: 0.96 }}
@@ -705,22 +725,24 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
             className="min-h-[46px] rounded-2xl bg-[var(--debit-green)] text-white font-bold text-xs flex items-center justify-center gap-1"
           >
             <Check className="w-3.5 h-3.5" />
-            <span>Settle Hisaab</span>
+            <span>{hi ? 'हिसाब' : 'Settle'}</span>
           </motion.button>
         </div>
 
         {/* Worker Entries Timeline */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2 px-1">
-            <p className="text-xs font-bold text-[var(--ink-muted)]">Work &amp; Advance Khata</p>
+            <p className="text-xs font-bold text-[var(--ink-muted)]">
+              {hi ? 'मजदूरी खाता' : 'Work Ledger'}
+            </p>
             {selectedTimeline.length > 0 && (
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
                 {(
                   [
-                    { id: 'all', label: 'All' },
-                    { id: 'work', label: 'Work' },
-                    { id: 'advance', label: 'Advances' },
-                    { id: 'settlement', label: 'Settled' },
+                    { id: 'all', label: copy.all },
+                    { id: 'work', label: hi ? 'काम' : 'Work' },
+                    { id: 'advance', label: hi ? 'पेशगी' : 'Advances' },
+                    { id: 'settlement', label: copy.settled },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -1377,11 +1399,11 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
         <div className="flex items-start justify-between gap-2.5">
           <div>
             <p className="text-xs font-medium text-[var(--ink-muted)]">
-              Farm Labour · {directoryTotals.workerCount}{' '}
-              {directoryTotals.workerCount === 1 ? 'Worker' : 'Workers'}
+              {copy.labour} · {directoryTotals.workerCount}{' '}
+              {hi ? copy.labour : directoryTotals.workerCount === 1 ? 'Worker' : 'Workers'}
             </p>
             <p className="font-display text-xl font-extrabold text-[var(--ink)] mt-1">
-              Wages &amp; Advance Khata
+              {hi ? 'मजदूरी व पेशगी' : 'Wages & Advances'}
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1394,7 +1416,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                 className="min-h-[42px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap"
               >
                 <Users className="w-3.5 h-3.5" />
-                <span>Aaj Ki Hazri</span>
+                <span>{hi ? 'हाज़िरी' : 'Attendance'}</span>
               </motion.button>
             )}
             <motion.button
@@ -1405,20 +1427,24 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
               className="min-h-[42px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap tactile-key-primary"
             >
               <Plus className="w-4 h-4" />
-              <span>Add</span>
+              <span>{copy.add}</span>
             </motion.button>
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--glass-border)] font-tabular">
           <div className="min-w-0">
-            <p className="text-[11px] font-medium text-[var(--ink-muted)]">Unpaid Wages (Baaki)</p>
+            <p className="text-[11px] font-medium text-[var(--ink-muted)]">
+              {hi ? 'बाकी मजदूरी' : 'Unpaid Wages'}
+            </p>
             <p className="text-sm sm:text-base font-extrabold text-[var(--credit-red)] mt-0.5 truncate">
               {masked(directoryTotals.unpaidWages)}
             </p>
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-medium text-[var(--ink-muted)]">Active Advances</p>
+            <p className="text-[11px] font-medium text-[var(--ink-muted)]">
+              {hi ? 'पेशगी' : 'Active Advances'}
+            </p>
             <p className="text-sm sm:text-base font-extrabold text-[var(--alert-amber)] mt-0.5 truncate">
               {masked(directoryTotals.activeAdvances)}
             </p>
@@ -1533,11 +1559,12 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
           </div>
           <div className="space-y-1">
             <h2 className="font-display text-base font-extrabold text-[var(--ink)]">
-              No Farm Workers Yet
+              {hi ? 'अभी कोई मजदूर नहीं' : 'No Farm Workers Yet'}
             </h2>
             <p className="text-xs text-[var(--ink-muted)] max-w-xs mx-auto leading-relaxed">
-              Add workers here or log named labour from a crop — their attendance, wages &amp;
-              advances stay two-way synced automatically.
+              {hi
+                ? 'हाज़िरी, मजदूरी और पेशगी का हिसाब रखने के लिए मजदूर जोड़ें।'
+                : 'Add workers here to track attendance, wages, and advances automatically.'}
             </p>
           </div>
           <button
@@ -1546,7 +1573,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
             className="min-h-[44px] px-5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1.5 active:scale-95 transition"
           >
             <Plus className="w-4 h-4" />
-            <span>Add Worker</span>
+            <span>{hi ? 'मजदूर जोड़ें' : 'Add Worker'}</span>
           </button>
         </div>
       ) : (

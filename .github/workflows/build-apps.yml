@@ -157,6 +157,8 @@ jobs:
 
           if [ -f "ios/App/Podfile" ] && [ ! -d "ios/App/Pods" ]; then
             (cd ios/App && pod install --repo-update)
+          else
+            echo "Using Capacitor 8 Swift Package Manager (Package.swift)"
           fi
 
       - name: Resolve Swift Package Dependencies

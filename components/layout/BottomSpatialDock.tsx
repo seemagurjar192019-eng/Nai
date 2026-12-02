@@ -20,7 +20,9 @@ import {
   SPATIAL_SPRING,
   getChromeGlideTransition,
 } from '../motion/SpatialMotionEngine';
+import { getAppCopy } from '@/lib/i18n';
 import type { PersonaCapabilities } from '@/lib/persona';
+import type { LanguageCode } from '@/lib/types';
 
 export type DockDestination = 'home' | 'interest' | 'labour' | 'bills' | 'overdue' | 'settings';
 
@@ -29,6 +31,7 @@ export interface BottomSpatialDockProps {
   voiceModalOpen: boolean;
   isDockVisible?: boolean;
   capabilities: PersonaCapabilities;
+  language?: LanguageCode;
   onSelectHome: () => void;
   onSelectBills: () => void;
   onOpenVoice: () => void;
@@ -46,6 +49,7 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
   voiceModalOpen,
   isDockVisible = true,
   capabilities,
+  language = 'en',
   onSelectHome,
   onSelectBills,
   onOpenVoice,
@@ -53,6 +57,7 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
   onSelectSettings,
 }) => {
   const prefersReducedMotion = useReducedMotion();
+  const copy = getAppCopy(language);
   const BillsIcon = capabilities.showGstBills ? Receipt : Activity;
   const OverdueIcon = capabilities.showGstBills ? Users : NotebookPen;
   const effectiveDockVisible = isDockVisible || voiceModalOpen;
@@ -122,27 +127,27 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
       >
         {renderDockButton({
           id: 'home',
-          label: 'Home',
+          label: copy.home,
           icon: Home,
           onClick: onSelectHome,
         })}
         {capabilities.focus === 'personal'
           ? renderDockButton({
               id: 'interest',
-              label: 'Interest',
+              label: copy.interest,
               icon: Percent,
               onClick: onSelectBills,
             })
           : capabilities.focus === 'mandi'
             ? renderDockButton({
                 id: 'labour',
-                label: 'Labour',
+                label: copy.labour,
                 icon: Briefcase,
                 onClick: onSelectBills,
               })
             : renderDockButton({
                 id: 'bills',
-                label: 'Ledger',
+                label: copy.bills,
                 icon: BillsIcon,
                 onClick: onSelectBills,
               })}
@@ -153,19 +158,19 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
             size="dock"
             listening={voiceModalOpen}
             onClick={onOpenVoice}
-            ariaLabel="Open Voice Entry"
+            ariaLabel={copy.speak}
           />
         </div>
 
         {renderDockButton({
           id: 'overdue',
-          label: capabilities.focus === 'mandi' ? 'Dealers' : 'Contacts',
+          label: capabilities.focus === 'mandi' ? copy.dealers : copy.contacts,
           icon: capabilities.focus === 'mandi' ? Store : OverdueIcon,
           onClick: onSelectOverdue,
         })}
         {renderDockButton({
           id: 'settings',
-          label: 'More',
+          label: copy.settings,
           icon: Settings,
           onClick: onSelectSettings,
         })}

@@ -1,9 +1,10 @@
+import type { PersonaCategoryId } from './persona';
 import type { LanguageCode } from './types';
 
 export const UCRED_LOGO_PATH = '/brand/ucred-mark.webp';
 
 export interface LanguageOption {
-  code: LanguageCode;
+  code: 'en' | 'hi';
   nativeName: string;
   englishName: string;
   tintLight: string;
@@ -13,16 +14,11 @@ export interface LanguageOption {
 export const LANGUAGE_OPTIONS: LanguageOption[] = [
   { code: 'en', nativeName: 'English', englishName: 'English', tintLight: '#FDE8EA', tintDark: 'rgba(220, 38, 38, 0.16)' },
   { code: 'hi', nativeName: 'हिंदी', englishName: 'Hindi', tintLight: '#E7F2FD', tintDark: 'rgba(37, 99, 235, 0.16)' },
-  { code: 'mr', nativeName: 'मराठी', englishName: 'Marathi', tintLight: '#EAF7EC', tintDark: 'rgba(22, 163, 74, 0.16)' },
-  { code: 'hinglish', nativeName: 'Hinglish', englishName: 'Hindi in English', tintLight: '#E6F7F7', tintDark: 'rgba(13, 148, 136, 0.16)' },
-  { code: 'gu', nativeName: 'ગુજરાતી', englishName: 'Gujarati', tintLight: '#FEF8E3', tintDark: 'rgba(202, 138, 4, 0.16)' },
-  { code: 'ta', nativeName: 'தமிழ்', englishName: 'Tamil', tintLight: '#FDF1E5', tintDark: 'rgba(234, 88, 12, 0.16)' },
-  { code: 'te', nativeName: 'తెలుగు', englishName: 'Telugu', tintLight: '#F4ECFB', tintDark: 'rgba(147, 51, 234, 0.16)' },
-  { code: 'pa', nativeName: 'ਪੰਜਾਬੀ', englishName: 'Punjabi', tintLight: '#FCEBF3', tintDark: 'rgba(219, 39, 119, 0.16)' },
-  { code: 'ml', nativeName: 'മലയാളം', englishName: 'Malayalam', tintLight: '#E8F7FB', tintDark: 'rgba(8, 145, 178, 0.16)' },
-  { code: 'kn', nativeName: 'ಕನ್ನಡ', englishName: 'Kannada', tintLight: '#F0F1F4', tintDark: 'rgba(100, 116, 139, 0.18)' },
-  { code: 'bn', nativeName: 'বাংলা', englishName: 'Bangla', tintLight: '#FDF0EE', tintDark: 'rgba(225, 29, 72, 0.16)' },
 ];
+
+export function normalizeLanguageCode(lang?: string | null): 'en' | 'hi' {
+  return lang === 'hi' ? 'hi' : 'en';
+}
 
 export interface UIStrings {
   appName: string;
@@ -69,19 +65,19 @@ export interface UIStrings {
 
 const EN_STRINGS: UIStrings = {
   appName: 'Ucred',
-  selectLanguage: 'Select Language',
-  enterMobileTitle: 'Verify Your Mobile Number',
-  mobileLabel: 'Indian Mobile Number',
-  agreePrefix: 'I agree to verify my mobile number via SMS OTP. See our',
-  sendOtp: 'Send 6-Digit OTP',
-  verificationSuccess: 'Mobile Verified',
+  selectLanguage: 'Language',
+  enterMobileTitle: 'Verify Mobile',
+  mobileLabel: 'Mobile Number',
+  agreePrefix: 'I agree to our',
+  sendOtp: 'Send OTP',
+  verificationSuccess: 'Verified',
   welcomeFamily: 'Welcome to Ucred',
-  welcomeSub: 'Your smart voice ledger, receipt scanner & cashbook',
-  startBtn: 'Create Business Profile',
-  setupBusiness: 'Setup Your Business',
-  businessPrompt: 'Enter your shop or business name',
-  businessSub: 'Displayed on your GST bills, visiting card, and WhatsApp reminders.',
-  skip: 'Use Default Name',
+  welcomeSub: 'Fast ledger, interest book & farm account',
+  startBtn: 'Create Profile',
+  setupBusiness: 'Setup Profile',
+  businessPrompt: 'Enter name',
+  businessSub: 'Shown on slips and reminders.',
+  skip: 'Skip',
   tabLedger: 'Home',
   tabCollection: 'Overdue',
   tabBills: 'Bills',
@@ -89,29 +85,351 @@ const EN_STRINGS: UIStrings = {
   customer: 'Customer',
   supplier: 'Supplier',
   dueToday: 'Due Today',
-  pendingDue: 'Pending Due',
-  upcomingDue: 'Upcoming Due',
-  defaulters: 'High Overdue',
+  pendingDue: 'Pending',
+  upcomingDue: 'Upcoming',
+  defaulters: 'Overdue',
   netBalance: 'Net Balance',
   youGet: 'Receivable',
   youPay: 'Payable',
-  accounts: 'Accounts',
-  addCustomer: 'Add Customer',
-  addSupplier: 'Add Supplier',
-  oneClickVasooli: 'Collections Hub',
-  voiceEntry: 'Speak to Save',
+  accounts: 'Parties',
+  addCustomer: 'Add Party',
+  addSupplier: 'Add Dealer',
+  oneClickVasooli: 'Overdue',
+  voiceEntry: 'Speak',
   received: 'Received',
   given: 'Credit',
   due: 'Due',
   advance: 'Advance',
   settled: 'Settled',
   settings: 'Settings',
-  sendWhatsapp: 'WhatsApp Remind',
+  sendWhatsapp: 'Remind',
   callNow: 'Call',
 };
 
-export function getUIStrings(_lang: LanguageCode): UIStrings {
-  return EN_STRINGS;
+const HI_STRINGS: UIStrings = {
+  appName: 'Ucred',
+  selectLanguage: 'भाषा',
+  enterMobileTitle: 'मोबाइल नंबर',
+  mobileLabel: 'मोबाइल नंबर',
+  agreePrefix: 'शर्तें मान्य',
+  sendOtp: 'OTP भेजें',
+  verificationSuccess: 'सत्यापित',
+  welcomeFamily: 'Ucred में स्वागत है',
+  welcomeSub: 'आसान खाता, ब्याज और खेती हिसाब',
+  startBtn: 'शुरू करें',
+  setupBusiness: 'प्रोफाइल',
+  businessPrompt: 'नाम लिखें',
+  businessSub: 'पर्ची और रिमाइंडर पर दिखेगा।',
+  skip: 'छोड़ें',
+  tabLedger: 'होम',
+  tabCollection: 'तकादा',
+  tabBills: 'बिल',
+  tabMore: 'सेटिंग',
+  customer: 'पार्टी',
+  supplier: 'डीलर',
+  dueToday: 'आज देय',
+  pendingDue: 'बाकी',
+  upcomingDue: 'आने वाला',
+  defaulters: 'बकाया',
+  netBalance: 'कुल हिसाब',
+  youGet: 'लेने हैं',
+  youPay: 'देने हैं',
+  accounts: 'पार्टियां',
+  addCustomer: 'पार्टी जोड़ें',
+  addSupplier: 'डीलर जोड़ें',
+  oneClickVasooli: 'तकादा',
+  voiceEntry: 'बोलें',
+  received: 'जमा',
+  given: 'उधार',
+  due: 'बाकी',
+  advance: 'जमा',
+  settled: 'बराबर',
+  settings: 'सेटिंग',
+  sendWhatsapp: 'रिमाइंडर',
+  callNow: 'कॉल',
+};
+
+export function getUIStrings(lang: LanguageCode): UIStrings {
+  return normalizeLanguageCode(lang) === 'hi' ? HI_STRINGS : EN_STRINGS;
+}
+
+export interface AppCopy {
+  isHindi: boolean;
+  // Navigation & Dock
+  home: string;
+  interest: string;
+  labour: string;
+  bills: string;
+  dealers: string;
+  overdue: string;
+  notes: string;
+  activity: string;
+  settings: string;
+  speak: string;
+  summary: string;
+  contacts: string;
+  buyers: string;
+  // Core Ledger Terms
+  credit: string;
+  received: string;
+  youGave: string;
+  youGot: string;
+  receivable: string;
+  payable: string;
+  netBalance: string;
+  due: string;
+  advance: string;
+  settled: string;
+  listen: string;
+  call: string;
+  remind: string;
+  save: string;
+  cancel: string;
+  deleteLabel: string;
+  confirm: string;
+  edit: string;
+  add: string;
+  search: string;
+  all: string;
+  today: string;
+  yesterday: string;
+  on: string;
+  off: string;
+  // Workspaces
+  workspaces: string;
+  personal: string;
+  agriculture: string;
+  store: string;
+  wholesale: string;
+  comingSoon: string;
+  defaultTag: string;
+  optionalTag: string;
+  // Settings & Backup (Zero Jargon)
+  languageLabel: string;
+  themeLabel: string;
+  light: string;
+  dark: string;
+  soundsHaptics: string;
+  security: string;
+  appLock: string;
+  privacyCurtain: string;
+  dataSection: string;
+  backupSection: string;
+  backupNow: string;
+  restoreNow: string;
+  continueWithGoogle: string;
+  backupActive: string;
+  savedOnPhoneHint: string;
+  automaticBackupActive: string;
+  helpSection: string;
+  dangerZone: string;
+  upiMobile: string;
+  profile: string;
+  farmProfile: string;
+  shopProfile: string;
+  sunlightMode: string;
+  exportCsv: string;
+  exportJson: string;
+  importJson: string;
+  signOut: string;
+  close: string;
+  galla: string;
+  given: string;
+  backup: string;
+}
+
+const EN_COPY: AppCopy = {
+  isHindi: false,
+  home: 'Home',
+  interest: 'Interest',
+  labour: 'Labour',
+  bills: 'Bills',
+  dealers: 'Dealers',
+  overdue: 'Overdue',
+  notes: 'Notes',
+  activity: 'Activity',
+  settings: 'Settings',
+  speak: 'Speak',
+  summary: 'Summary',
+  contacts: 'Contacts',
+  buyers: 'Buyers',
+  credit: 'Credit',
+  received: 'Received',
+  youGave: 'You Gave ₹',
+  youGot: 'You Got ₹',
+  receivable: 'Receivable',
+  payable: 'Payable',
+  netBalance: 'Net Balance',
+  due: 'Due',
+  advance: 'Advance',
+  settled: 'Settled',
+  listen: 'Listen',
+  call: 'Call',
+  remind: 'Remind',
+  save: 'Save',
+  cancel: 'Cancel',
+  deleteLabel: 'Delete',
+  confirm: 'Confirm',
+  edit: 'Edit',
+  add: 'Add',
+  search: 'Search',
+  all: 'All',
+  today: 'Today',
+  yesterday: 'Yesterday',
+  on: 'On',
+  off: 'Off',
+  workspaces: 'Workspaces',
+  personal: 'Personal',
+  agriculture: 'Agriculture',
+  store: 'Store',
+  wholesale: 'Wholesale',
+  comingSoon: 'Coming Soon',
+  defaultTag: 'Default',
+  optionalTag: 'Optional',
+  languageLabel: 'Language',
+  themeLabel: 'Theme',
+  light: 'Light',
+  dark: 'Dark',
+  soundsHaptics: 'Sounds & Haptics',
+  security: 'Security',
+  appLock: 'App Lock',
+  privacyCurtain: 'Privacy Curtain',
+  dataSection: 'Data',
+  backupSection: 'Backup',
+  backupNow: 'Back Up Now',
+  restoreNow: 'Restore Backup',
+  continueWithGoogle: 'Continue with Google',
+  backupActive: 'Backup Active',
+  savedOnPhoneHint: 'Saved on phone · Tap to turn on Backup',
+  automaticBackupActive: 'Automatic backup active',
+  helpSection: 'Help',
+  dangerZone: 'Danger Zone',
+  upiMobile: 'UPI QR & Mobile',
+  profile: 'Profile',
+  farmProfile: 'Farm Profile',
+  shopProfile: 'Shop Profile',
+  sunlightMode: 'Sunlight Mode',
+  exportCsv: 'Export CSV',
+  exportJson: 'Export Backup File',
+  importJson: 'Import Backup File',
+  signOut: 'Sign Out',
+  close: 'Close',
+  galla: 'Cash Drawer',
+  given: 'Credit',
+  backup: 'Backup',
+};
+
+const HI_COPY: AppCopy = {
+  isHindi: true,
+  home: 'होम',
+  interest: 'ब्याज',
+  labour: 'मजदूर',
+  bills: 'बिल',
+  dealers: 'डीलर',
+  overdue: 'तकादा',
+  notes: 'नोट्स',
+  activity: 'एक्टिविटी',
+  settings: 'सेटिंग',
+  speak: 'बोलें',
+  summary: 'रिपोर्ट',
+  contacts: 'पार्टियां',
+  buyers: 'खरीदार',
+  credit: 'उधार',
+  received: 'जमा',
+  youGave: 'उधार ₹',
+  youGot: 'जमा ₹',
+  receivable: 'लेने हैं',
+  payable: 'देने हैं',
+  netBalance: 'कुल हिसाब',
+  due: 'बाकी',
+  advance: 'एडवांस',
+  settled: 'बराबर',
+  listen: 'सुनें',
+  call: 'कॉल',
+  remind: 'तकादा',
+  save: 'सेव करें',
+  cancel: 'रद्द करें',
+  deleteLabel: 'हटाएं',
+  confirm: 'पक्का करें',
+  edit: 'बदलें',
+  add: 'जोड़ें',
+  search: 'खोजें',
+  all: 'सभी',
+  today: 'आज',
+  yesterday: 'कल',
+  on: 'चालू',
+  off: 'बंद',
+  workspaces: 'मोड',
+  personal: 'पर्सनल',
+  agriculture: 'खेती',
+  store: 'दुकान',
+  wholesale: 'थोक',
+  comingSoon: 'जल्द आ रहा है',
+  defaultTag: 'डिफ़ॉल्ट',
+  optionalTag: 'वैकल्पिक',
+  languageLabel: 'भाषा',
+  themeLabel: 'थीम',
+  light: 'लाइट',
+  dark: 'डार्क',
+  soundsHaptics: 'साउंड',
+  security: 'सुरक्षा',
+  appLock: 'ऐप लॉक',
+  privacyCurtain: 'प्राइवेसी',
+  dataSection: 'डेटा',
+  backupSection: 'बैकअप',
+  backupNow: 'अभी बैकअप लें',
+  restoreNow: 'बैकअप वापस लाएं',
+  continueWithGoogle: 'Gmail से जुड़ें',
+  backupActive: 'बैकअप चालू',
+  savedOnPhoneHint: 'फोन में सेव · बैकअप चालू करें',
+  automaticBackupActive: 'सुरक्षित बैकअप चालू',
+  helpSection: 'मदद',
+  dangerZone: 'रिसेट',
+  upiMobile: 'UPI व मोबाइल',
+  profile: 'प्रोफाइल',
+  farmProfile: 'खेत प्रोफाइल',
+  shopProfile: 'दुकान प्रोफाइल',
+  sunlightMode: 'धूप मोड',
+  exportCsv: 'CSV रिपोर्ट',
+  exportJson: 'बैकअप फ़ाइल सेव',
+  importJson: 'बैकअप फ़ाइल खोलें',
+  signOut: 'लॉग आउट',
+  close: 'बंद करें',
+  galla: 'गल्ला',
+  given: 'उधार',
+  backup: 'बैकअप',
+};
+
+export function getAppCopy(lang?: LanguageCode | null): AppCopy {
+  return normalizeLanguageCode(lang) === 'hi' ? HI_COPY : EN_COPY;
+}
+
+export function localizeWorkspaceLabel(id: PersonaCategoryId, lang?: LanguageCode | null): string {
+  const hi = normalizeLanguageCode(lang) === 'hi';
+  switch (id) {
+    case 'personal':
+      return hi ? 'पर्सनल' : 'Personal';
+    case 'mandi':
+      return hi ? 'खेती' : 'Agriculture';
+    case 'kirana':
+      return hi ? 'दुकान' : 'Store';
+    case 'wholesale':
+      return hi ? 'थोक' : 'Wholesale';
+  }
+}
+
+export function localizeWorkspaceSubtitle(id: PersonaCategoryId, lang?: LanguageCode | null): string {
+  const hi = normalizeLanguageCode(lang) === 'hi';
+  switch (id) {
+    case 'personal':
+      return hi ? 'दोस्त, किराया और खर्च' : 'Friends, rent, and daily expenses';
+    case 'mandi':
+      return hi ? 'फसल, मजदूर और मुनाफा' : 'Crops, labour, inputs & harvest profit';
+    case 'kirana':
+      return hi ? 'उधार, बिल और गल्ला' : 'Customer credit, bills, and cashbook';
+    case 'wholesale':
+      return hi ? 'थोक बिल और स्टॉक' : 'Bulk invoices, stock, and collections';
+  }
 }
 
 const AVATAR_COLORS = [
@@ -191,10 +509,11 @@ export function formatTimeOnly(iso: string): string {
   }
 }
 
-export function formatDateHeading(iso: string): string {
+export function formatDateHeading(iso: string, language: LanguageCode = 'en'): string {
+  const isHi = normalizeLanguageCode(language) === 'hi';
   try {
     const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return 'Recent';
+    if (Number.isNaN(d.getTime())) return isHi ? 'हालिया' : 'Recent';
     const today = new Date();
     const yest = new Date();
     yest.setDate(today.getDate() - 1);
@@ -202,11 +521,11 @@ export function formatDateHeading(iso: string): string {
       a.getFullYear() === b.getFullYear() &&
       a.getMonth() === b.getMonth() &&
       a.getDate() === b.getDate();
-    if (sameDay(d, today)) return 'Today';
-    if (sameDay(d, yest)) return 'Yesterday';
+    if (sameDay(d, today)) return isHi ? 'आज' : 'Today';
+    if (sameDay(d, yest)) return isHi ? 'कल' : 'Yesterday';
     return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
   } catch {
-    return 'Recent';
+    return isHi ? 'हालिया' : 'Recent';
   }
 }
 
@@ -215,7 +534,7 @@ export function buildUpiUri(upiId: string, shopName: string, amount?: number): s
   if (!cleanPa) return '';
   const params = new URLSearchParams({
     pa: cleanPa,
-    pn: (shopName || 'Ucred Shop').slice(0, 40),
+    pn: (shopName || 'Ucred').slice(0, 40),
     cu: 'INR',
   });
   if (amount && amount > 0) {
@@ -233,13 +552,10 @@ export function buildReminderMessage(params: {
 }): string {
   const amtText = formatINR(Math.abs(params.amount));
   const upiLink = params.upiId
-    ? `\nPay via UPI (${params.upiId}): ${buildUpiUri(params.upiId, params.shopName, Math.abs(params.amount))}`
+    ? `\nUPI (${params.upiId}): ${buildUpiUri(params.upiId, params.shopName, Math.abs(params.amount))}`
     : '';
-  if (params.language === 'hi' || params.language === 'mr') {
-    return `नमस्ते ${params.customerName} जी, ${params.shopName} पर आपका ${amtText} उधार बाकी है। कृपया समय पर भुगतान करें। धन्यवाद!${upiLink}`;
-  }
-  if (params.language === 'hinglish') {
-    return `Namaste ${params.customerName} ji, aapka ${amtText} udhaar ${params.shopName} par baaki hai. Kripya jaldi payment kar dein. Dhanyavaad!${upiLink}`;
+  if (normalizeLanguageCode(params.language) === 'hi') {
+    return `नमस्ते ${params.customerName} जी, ${params.shopName} पर आपका ${amtText} बाकी है। कृपया समय पर भुगतान करें। धन्यवाद!${upiLink}`;
   }
   return `Hello ${params.customerName}, a payment of ${amtText} is pending at ${params.shopName}. Kindly settle at your convenience. Thank you!${upiLink}`;
 }
@@ -274,16 +590,12 @@ export function buildTransactionSlipMessage(params: {
     params.newBalance > 0 ? 'Due' : params.newBalance < 0 ? 'Advance' : 'Settled';
   const upiLine =
     params.upiId && params.newBalance > 0
-      ? `\nPay via UPI (${params.upiId}): ${buildUpiUri(params.upiId, params.shopName, params.newBalance)}`
+      ? `\nUPI (${params.upiId}): ${buildUpiUri(params.upiId, params.shopName, params.newBalance)}`
       : '';
 
-  if (params.language === 'hi' || params.language === 'mr') {
-    const action = params.direction === 'given' ? `${txAmt} उधार जोड़ा गया` : `${txAmt} जमा मिला`;
-    return `${params.shopName} रसीद:\n${params.customerName} जी, आज ${action}।\nनया बैलेंस: ${absBal} (${params.newBalance > 0 ? 'बाकी' : params.newBalance < 0 ? 'जमा' : 'बराबर'})${upiLine}`;
-  }
-  if (params.language === 'hinglish') {
-    const action = params.direction === 'given' ? `${txAmt} Udhaar likha gaya` : `${txAmt} Jama mila`;
-    return `${params.shopName} Receipt:\n${params.customerName} ji, aaj ${action}.\nNaya Balance: ${absBal} (${params.newBalance > 0 ? 'Baaki' : params.newBalance < 0 ? 'Advance' : 'Clear'})${upiLine}`;
+  if (normalizeLanguageCode(params.language) === 'hi') {
+    const action = params.direction === 'given' ? `${txAmt} उधार` : `${txAmt} जमा`;
+    return `${params.shopName} पर्ची:\n${params.customerName} जी · ${action}\nकुल बाकी: ${absBal} (${params.newBalance > 0 ? 'बाकी' : params.newBalance < 0 ? 'एडवांस' : 'बराबर'})${upiLine}`;
   }
   const action = params.direction === 'given' ? `${txAmt} Credit added` : `${txAmt} Payment received`;
   return `${params.shopName} Receipt:\n${params.customerName}, ${action}.\nUpdated Balance: ${absBal} ${balStatus}${upiLine}`;
@@ -302,25 +614,27 @@ export function buildDailyMunimScript(params: {
   const given = Math.round(params.givenToday);
   const rec = Math.round(params.receivedToday);
   const netAbs = Math.round(Math.abs(net));
+  const isHi = normalizeLanguageCode(params.language) === 'hi';
+
   const gallaNote =
     params.gallaCash !== undefined
-      ? params.language === 'en'
-        ? ` Galla cash drawer balance is ${Math.round(params.gallaCash)} rupees.`
-        : ` Aaj galla mein ${Math.round(params.gallaCash)} rupaye cash hai.`
+      ? isHi
+        ? ` गल्ले में ${Math.round(params.gallaCash)} रुपये हैं।`
+        : ` Cash drawer balance is ${Math.round(params.gallaCash)} rupees.`
       : '';
 
-  if (params.language === 'en') {
-    return `${params.shopName} daily closing summary. Today credit given is ${given} rupees, payment received is ${rec} rupees, net cashflow is ${net >= 0 ? 'plus' : 'minus'} ${netAbs} rupees.${gallaNote} ${params.overdueCount} customers have overdue balances and ${params.lowStockCount} stock items are low.`;
+  if (isHi) {
+    return `${params.shopName} आज का हिसाब। उधार ${given} रुपये, जमा ${rec} रुपये, कुल ${net >= 0 ? 'प्लस' : 'माइनस'} ${netAbs} रुपये।${gallaNote} ${params.overdueCount} पार्टियों पर तकादा बाकी है।`;
   }
-  return `${params.shopName} ka aaj ka hisaab. Aaj kul ${given} rupaye ka udhaar diya gaya, aur ${rec} rupaye vasooli aayi. Aaj ka net cashflow ${net >= 0 ? 'plus' : 'minus'} ${netAbs} rupaye hai.${gallaNote} ${params.overdueCount} grahako ka payment overdue hai, aur ${params.lowStockCount} stock items kam hain.`;
+  return `${params.shopName} daily summary. Credit given ${given} rupees, received ${rec} rupees, net ${net >= 0 ? 'plus' : 'minus'} ${netAbs} rupees.${gallaNote} ${params.overdueCount} overdue.`;
 }
 
-export function speakHinglish(text: string, lang: LanguageCode = 'hinglish'): void {
+export function speakHinglish(text: string, lang: LanguageCode = 'hi'): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = lang === 'en' ? 'en-IN' : 'hi-IN';
+    utter.lang = normalizeLanguageCode(lang) === 'en' ? 'en-IN' : 'hi-IN';
     utter.rate = 0.96;
     window.speechSynthesis.speak(utter);
   } catch {
@@ -431,7 +745,7 @@ async function pbkdf2PinHash(pin: string, uid: string, saltHex: string, iteratio
   return `pbkdf2:${iterations}:${saltHex}:${bytesToHex(new Uint8Array(bits))}`;
 }
 
-/** Salted PBKDF2-SHA256 hash for App Lock PIN scoped to Firebase UID (fits 128-char Firestore limit). */
+/** Salted PBKDF2-SHA256 hash for App Lock PIN scoped to UID. */
 export async function hashPinForUid(pin: string, uid: string): Promise<string> {
   const cleanPin = pin.trim();
   if (!cleanPin) return '';
@@ -575,7 +889,7 @@ export function buildBillShareMessage(params: {
       : '';
   const upiLine =
     params.upiId && params.paymentStatus !== 'paid' && params.totalAmount > 0
-      ? `\nPay via UPI (${params.upiId}): ${buildUpiUri(params.upiId, params.shopName, params.totalAmount)}`
+      ? `\nUPI (${params.upiId}): ${buildUpiUri(params.upiId, params.shopName, params.totalAmount)}`
       : '';
   return `${params.shopName} — ${heading} #${params.billNumber}\nDate: ${params.billDate}\nCustomer: ${params.customerName}\n\n${lines}\n\nTotal: ${formatINR(params.totalAmount)}${statusLine}${upiLine}\nThank you!`;
 }
@@ -597,12 +911,18 @@ export function maskContactIdentifier(raw: string): string {
   return clean;
 }
 
-/** Format last backup ISO timestamp cleanly (e.g. "Today 4:10 PM"). */
-export function formatLastBackupLabel(iso: string | null | undefined, nowMs = Date.now()): string {
-  if (!iso) return 'Last backup: Not backed up yet';
+/** Format last backup ISO timestamp cleanly (e.g. "Today 4:10 PM" / "आज 4:10 PM"). */
+export function formatLastBackupLabel(
+  iso: string | null | undefined,
+  nowMs = Date.now(),
+  language: LanguageCode = 'en'
+): string {
+  const isHi = normalizeLanguageCode(language) === 'hi';
+  const emptyText = isHi ? 'बैकअप: अभी नहीं' : 'Backup: Not yet';
+  if (!iso) return emptyText;
   try {
     const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return 'Last backup: Not backed up yet';
+    if (Number.isNaN(d.getTime())) return emptyText;
     const now = new Date(nowMs);
     const yest = new Date(nowMs);
     yest.setDate(now.getDate() - 1);
@@ -615,12 +935,11 @@ export function formatLastBackupLabel(iso: string | null | undefined, nowMs = Da
       minute: '2-digit',
       hour12: true,
     });
-    if (sameDay(d, now)) return `Last backup: Today ${timeStr}`;
-    if (sameDay(d, yest)) return `Last backup: Yesterday ${timeStr}`;
+    if (sameDay(d, now)) return isHi ? `बैकअप: आज ${timeStr}` : `Backup: Today ${timeStr}`;
+    if (sameDay(d, yest)) return isHi ? `बैकअप: कल ${timeStr}` : `Backup: Yesterday ${timeStr}`;
     const dateStr = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-    return `Last backup: ${dateStr}, ${timeStr}`;
+    return isHi ? `बैकअप: ${dateStr}, ${timeStr}` : `Backup: ${dateStr}, ${timeStr}`;
   } catch {
-    return 'Last backup: Not backed up yet';
+    return emptyText;
   }
 }
-

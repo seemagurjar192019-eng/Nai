@@ -570,7 +570,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
                 type="date"
                 value={entryDate}
                 onChange={(e) => setEntryDate(e.target.value)}
-                className="w-full min-h-[48px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs font-tabular font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
+                className="w-full min-h-[48px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-base font-tabular font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
               />
             </div>
           </div>
@@ -588,7 +588,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
                   ? 'Morning opening cash / counter sale'
                   : 'Tea, transport, utilities...'
               }
-              className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
+              className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-base text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
             />
           </div>
 

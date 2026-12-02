@@ -46,6 +46,7 @@ function configureAndroid() {
     '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
     '<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
     '<uses-permission android:name="android.permission.CAMERA" />',
+    '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
     '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
     '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
     '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />',
@@ -113,8 +114,20 @@ function configureAndroid() {
     );
   }
 
+  if (!xml.includes('android:scheme="com.ucred.app"')) {
+    const oauthIntentFilter = [
+      '            <intent-filter>',
+      '                <action android:name="android.intent.action.VIEW" />',
+      '                <category android:name="android.intent.category.DEFAULT" />',
+      '                <category android:name="android.intent.category.BROWSABLE" />',
+      '                <data android:scheme="com.ucred.app" android:host="oauth-callback" />',
+      '            </intent-filter>',
+    ].join('\n');
+    xml = xml.replace('</activity>', `${oauthIntentFilter}\n        </activity>`);
+  }
+
   fs.writeFileSync(manifestPath, xml, 'utf8');
-  console.log('Patched AndroidManifest.xml.');
+  console.log('Patched AndroidManifest.xml with permissions, queries, and OAuth deep link.');
 
   const javaRoot = path.join('android', 'app', 'src', 'main', 'java');
   const findMainActivity = (dir) => {
@@ -136,13 +149,26 @@ function configureAndroid() {
     const mainActivityCode = [
       'package com.ucred.app;',
       '',
+      'import android.Manifest;',
+      'import android.content.pm.PackageManager;',
       'import android.graphics.Color;',
       'import android.os.Build;',
       'import android.os.Bundle;',
+      'import android.webkit.PermissionRequest;',
+      'import android.webkit.WebSettings;',
+      'import androidx.annotation.NonNull;',
+      'import androidx.core.app.ActivityCompat;',
+      'import androidx.core.content.ContextCompat;',
       'import androidx.core.view.WindowCompat;',
       'import com.getcapacitor.BridgeActivity;',
+      'import com.getcapacitor.BridgeWebChromeClient;',
+      'import java.util.ArrayList;',
+      'import java.util.List;',
       '',
       'public class MainActivity extends BridgeActivity {',
+      '    private static final int WEB_MEDIA_PERMISSION_CODE = 4201;',
+      '    private PermissionRequest pendingWebPermissionRequest;',
+      '',
       '    @Override',
       '    protected void onCreate(Bundle savedInstanceState) {',
       '        super.onCreate(savedInstanceState);',
@@ -150,13 +176,74 @@ function configureAndroid() {
       '            WindowCompat.setDecorFitsSystemWindows(getWindow(), true);',
       '        }',
       '        getWindow().getDecorView().setBackgroundColor(Color.parseColor("#0A0A0A"));',
+      '        configureWebViewPermissions();',
+      '    }',
+      '',
+      '    private void configureWebViewPermissions() {',
+      '        if (getBridge() == null || getBridge().getWebView() == null) return;',
+      '        WebSettings settings = getBridge().getWebView().getSettings();',
+      '        settings.setDomStorageEnabled(true);',
+      '        settings.setJavaScriptEnabled(true);',
+      '        settings.setMediaPlaybackRequiresUserGesture(false);',
+      '        getBridge().getWebView().setWebChromeClient(new BridgeWebChromeClient(getBridge()) {',
+      '            @Override',
+      '            public void onPermissionRequest(final PermissionRequest request) {',
+      '                runOnUiThread(() -> handleWebPermissionRequest(request));',
+      '            }',
+      '        });',
+      '    }',
+      '',
+      '    private void handleWebPermissionRequest(PermissionRequest request) {',
+      '        List<String> needed = new ArrayList<>();',
+      '        for (String res : request.getResources()) {',
+      '            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {',
+      '                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {',
+      '                    needed.add(Manifest.permission.RECORD_AUDIO);',
+      '                }',
+      '            } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {',
+      '                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {',
+      '                    needed.add(Manifest.permission.CAMERA);',
+      '                }',
+      '            }',
+      '        }',
+      '        if (needed.isEmpty()) {',
+      '            request.grant(request.getResources());',
+      '        } else {',
+      '            if (pendingWebPermissionRequest != null) {',
+      '                try { pendingWebPermissionRequest.deny(); } catch (Exception ignored) {}',
+      '            }',
+      '            pendingWebPermissionRequest = request;',
+      '            ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), WEB_MEDIA_PERMISSION_CODE);',
+      '        }',
+      '    }',
+      '',
+      '    @Override',
+      '    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {',
+      '        super.onRequestPermissionsResult(requestCode, permissions, grantResults);',
+      '        if (requestCode == WEB_MEDIA_PERMISSION_CODE && pendingWebPermissionRequest != null) {',
+      '            boolean allGranted = grantResults.length > 0;',
+      '            for (int r : grantResults) {',
+      '                if (r != PackageManager.PERMISSION_GRANTED) {',
+      '                    allGranted = false;',
+      '                    break;',
+      '                }',
+      '            }',
+      '            try {',
+      '                if (allGranted) {',
+      '                    pendingWebPermissionRequest.grant(pendingWebPermissionRequest.getResources());',
+      '                } else {',
+      '                    pendingWebPermissionRequest.deny();',
+      '                }',
+      '            } catch (Exception ignored) {}',
+      '            pendingWebPermissionRequest = null;',
+      '        }',
       '    }',
       '}',
       '',
     ].join('\n');
 
     fs.writeFileSync(mainActivityPath, mainActivityCode, 'utf8');
-    console.log(`Patched ${mainActivityPath}.`);
+    console.log(`Patched ${mainActivityPath} with WebView mic/camera permission bridge.`);
   }
 }
 
@@ -192,10 +279,31 @@ function configureIos() {
       const idx = plist.lastIndexOf('</dict>');
       if (idx !== -1) {
         plist = `${plist.slice(0, idx)}${plistEntries}\n${plist.slice(idx)}`;
-        fs.writeFileSync(plistPath, plist, 'utf8');
-        console.log('Patched iOS Info.plist permissions and URL schemes.');
       }
     }
+
+    if (!plist.includes('<string>com.ucred.app</string>')) {
+      const urlTypesEntry = [
+        '    <key>CFBundleURLTypes</key>',
+        '    <array>',
+        '        <dict>',
+        '            <key>CFBundleURLName</key>',
+        '            <string>com.ucred.app</string>',
+        '            <key>CFBundleURLSchemes</key>',
+        '            <array>',
+        '                <string>com.ucred.app</string>',
+        '            </array>',
+        '        </dict>',
+        '    </array>',
+      ].join('\n');
+      const idx = plist.lastIndexOf('</dict>');
+      if (idx !== -1) {
+        plist = `${plist.slice(0, idx)}${urlTypesEntry}\n${plist.slice(idx)}`;
+      }
+    }
+
+    fs.writeFileSync(plistPath, plist, 'utf8');
+    console.log('Patched iOS Info.plist permissions, URL schemes, and OAuth callback URI.');
   }
 
   const pbxPath = path.join('ios', 'App', 'App.xcodeproj', 'project.pbxproj');
@@ -216,27 +324,6 @@ function configureIos() {
 
     fs.writeFileSync(pbxPath, pbx, 'utf8');
     console.log('Patched iOS project.pbxproj for unsigned CI build.');
-  }
-
-  const podfilePath = path.join('ios', 'App', 'Podfile');
-  if (fs.existsSync(podfilePath)) {
-    let podfile = fs.readFileSync(podfilePath, 'utf8');
-    const hook = [
-      '  assertDeploymentTarget(installer)',
-      '  installer.pods_project.targets.each do |target|',
-      '    target.build_configurations.each do |config|',
-      "      config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'",
-      "      config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'",
-      "      config.build_settings['EXPANDED_CODE_SIGN_IDENTITY'] = ''",
-      '    end',
-      '  end',
-    ].join('\n');
-
-    if (!podfile.includes("config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'")) {
-      podfile = podfile.replace('  assertDeploymentTarget(installer)', hook);
-      fs.writeFileSync(podfilePath, podfile, 'utf8');
-      console.log('Patched iOS Podfile to disable code signing on CocoaPods targets.');
-    }
   }
 }
 

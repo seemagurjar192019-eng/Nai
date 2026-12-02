@@ -637,72 +637,8 @@ export function generatePersonCombinedWhatsAppText(
   );
 }
 
-// Starter loans to give instant feedback if user starts with empty personal mode
 export function getStarterLoans(): InterestLoan[] {
-  const now = new Date();
-  const d1 = new Date(now.getTime() - 45 * 86_400_000).toISOString().slice(0, 10);
-  const d2 = new Date(now.getTime() - 22 * 86_400_000).toISOString().slice(0, 10);
-  const d3 = new Date(now.getTime() - 60 * 86_400_000).toISOString().slice(0, 10);
-
-  return [
-    {
-      id: 'loan-starter-1',
-      businessId: 'starter-personal',
-      personName: 'Rohit Sharma',
-      personPhone: '9876543210',
-      direction: 'given',
-      principal: 50000,
-      currentPrincipal: 50000,
-      ratePct: 2,
-      ratePeriod: 'month',
-      interestType: 'simple',
-      startDate: d1,
-      isPaused: false,
-      note: 'Emergency personal loan',
-      payments: [],
-      principalAdditions: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-    {
-      id: 'loan-starter-2',
-      businessId: 'starter-personal',
-      personName: 'Amit Verma',
-      personPhone: '9123456780',
-      direction: 'given',
-      principal: 25000,
-      currentPrincipal: 25000,
-      ratePct: 1.5,
-      ratePeriod: 'month',
-      interestType: 'simple',
-      startDate: d2,
-      isPaused: false,
-      note: 'Advance for renovation',
-      payments: [],
-      principalAdditions: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-    {
-      id: 'loan-starter-3',
-      businessId: 'starter-personal',
-      personName: 'Uncle Suresh',
-      personPhone: '9811223344',
-      direction: 'taken',
-      principal: 30000,
-      currentPrincipal: 30000,
-      ratePct: 1,
-      ratePeriod: 'month',
-      interestType: 'simple',
-      startDate: d3,
-      isPaused: false,
-      note: 'Friendly loan taken for travel',
-      payments: [],
-      principalAdditions: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    },
-  ];
+  return [];
 }
 
 export function loadInterestLoans(): InterestLoan[] {
@@ -710,13 +646,26 @@ export function loadInterestLoans(): InterestLoan[] {
   try {
     const raw = localStorage.getItem(INTEREST_LOANS_STORAGE_KEY);
     if (!raw) {
-      const starters = getStarterLoans();
-      saveInterestLoans(starters);
-      return starters;
+      return [];
     }
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return parsed;
+      // Strip unmodified auto-seeded starter loans from earlier builds
+      const cleaned = parsed.filter(
+        (l: InterestLoan) =>
+          !(
+            l &&
+            l.businessId === 'starter-personal' &&
+            typeof l.id === 'string' &&
+            l.id.startsWith('loan-starter-') &&
+            (!Array.isArray(l.payments) || l.payments.length === 0) &&
+            (!Array.isArray(l.principalAdditions) || l.principalAdditions.length === 0)
+          )
+      );
+      if (cleaned.length !== parsed.length) {
+        saveInterestLoans(cleaned);
+      }
+      return cleaned;
     }
     return [];
   } catch {

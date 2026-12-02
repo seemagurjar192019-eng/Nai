@@ -7,6 +7,7 @@ import {
   applyRestoreBusinessBackup,
   type GuestVaultState,
 } from '@/lib/guest-store';
+import { saveAndShareDocument } from '@/lib/native-permissions';
 import {
   recordLastBackupAt,
   sanitizeCsvCell,
@@ -81,13 +82,14 @@ export function useLedgerBackup({
       );
     }
     const csvContent = `\uFEFF${rows.join('\n')}`;
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${currentBusiness.name.replace(/\s+/g, '_')}_ucred_ledger.csv`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const fileName = `${currentBusiness.name.replace(/\s+/g, '_')}_ucred_ledger.csv`;
+    void saveAndShareDocument({
+      fileName,
+      content: csvContent,
+      mimeType: 'text/csv;charset=utf-8;',
+      title: `${currentBusiness.name} Ledger CSV`,
+      text: 'Ucred Ledger Statement',
+    });
     recordLastBackupAt();
   }, [currentBusiness, activeAccounts, activeTransactions]);
 
@@ -104,15 +106,15 @@ export function useLedgerBackup({
       cashbookEntries: activeCashbookEntries,
       staffMembers: activeStaffMembers,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
+    const jsonText = JSON.stringify(payload, null, 2);
+    const fileName = `${currentBusiness.name.replace(/\s+/g, '_')}_ucred_backup.json`;
+    void saveAndShareDocument({
+      fileName,
+      content: jsonText,
+      mimeType: 'application/json',
+      title: `${currentBusiness.name} Backup`,
+      text: 'Ucred Encrypted Backup File',
     });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${currentBusiness.name.replace(/\s+/g, '_')}_ucred_backup.json`;
-    a.click();
-    URL.revokeObjectURL(url);
     recordLastBackupAt();
   }, [
     currentBusiness,

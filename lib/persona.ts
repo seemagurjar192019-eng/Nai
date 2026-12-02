@@ -1,3 +1,5 @@
+import type { LanguageCode } from './types';
+
 export type PersonaCategoryId = 'personal' | 'kirana' | 'mandi' | 'wholesale';
 
 export interface PersonaOptionMeta {
@@ -66,13 +68,21 @@ export const PERSONA_OPTIONS: PersonaOptionMeta[] = [
 ];
 
 const VALID_IDS = new Set<PersonaCategoryId>(['personal', 'kirana', 'mandi', 'wholesale']);
+export const COMING_SOON_PERSONAS = new Set<PersonaCategoryId>(['kirana', 'wholesale']);
+export const ACTIVE_PERSONA_IDS: PersonaCategoryId[] = ['personal', 'mandi'];
+
+export function isPersonaComingSoon(id: PersonaCategoryId): boolean {
+  return COMING_SOON_PERSONAS.has(id);
+}
 
 export function normalizePersonaPrefs(raw: Partial<PersonaPrefs> | null | undefined): PersonaPrefs {
   const cleaned = Array.isArray(raw?.categories)
-    ? raw.categories.filter((c): c is PersonaCategoryId => VALID_IDS.has(c))
+    ? raw.categories.filter(
+        (c): c is PersonaCategoryId => VALID_IDS.has(c) && !COMING_SOON_PERSONAS.has(c)
+      )
     : [];
   const unique = Array.from(new Set(cleaned));
-  const categories: PersonaCategoryId[] = unique.length > 0 ? unique : ['kirana'];
+  const categories: PersonaCategoryId[] = unique.length > 0 ? unique : ['personal'];
   const activeFocus: PersonaCategoryId =
     raw?.activeFocus && categories.includes(raw.activeFocus) ? raw.activeFocus : categories[0];
 
@@ -85,17 +95,17 @@ export function normalizePersonaPrefs(raw: Partial<PersonaPrefs> | null | undefi
 
 export function loadPersonaPrefs(): PersonaPrefs {
   if (typeof window === 'undefined') {
-    return { onboarded: false, categories: ['kirana'], activeFocus: 'kirana' };
+    return { onboarded: false, categories: ['personal'], activeFocus: 'personal' };
   }
   try {
     const raw = window.localStorage.getItem(PERSONA_STORAGE_KEY);
     if (!raw) {
-      return { onboarded: false, categories: ['kirana'], activeFocus: 'kirana' };
+      return { onboarded: false, categories: ['personal'], activeFocus: 'personal' };
     }
     const parsed = JSON.parse(raw) as Partial<PersonaPrefs>;
     return normalizePersonaPrefs(parsed);
   } catch {
-    return { onboarded: false, categories: ['kirana'], activeFocus: 'kirana' };
+    return { onboarded: false, categories: ['personal'], activeFocus: 'personal' };
   }
 }
 
@@ -120,87 +130,88 @@ export function getTimeGreeting(hour?: number): string {
 
 export function getPersonaAdaptation(
   categories: PersonaCategoryId[],
-  activeFocus?: PersonaCategoryId
+  activeFocus?: PersonaCategoryId,
+  language: LanguageCode = 'en'
 ): PersonaAdaptation {
-  const safeCats = categories.length > 0 ? categories : (['kirana'] as PersonaCategoryId[]);
+  const safeCats = categories.length > 0 ? categories : (['personal'] as PersonaCategoryId[]);
   const focus = activeFocus && safeCats.includes(activeFocus) ? activeFocus : safeCats[0];
+  const isHi = language === 'hi';
 
   switch (focus) {
     case 'personal':
       return {
         activeFocus: 'personal',
-        focusBadge: 'Personal',
-        heroCaption: 'Personal Ledger · On-Device Privacy',
-        quickNotePlaceholder: 'Note (e.g. Cab split, Rent, Coffee, Dinner)',
-        quickNotePresets: ['Lunch Split', 'Rent', 'UPI Return', 'Travel'],
-        voicePlaceholder: 'Say "Gave 500 to Naitik" or "Gave 10000 to Naitik at 2% interest"',
-        voiceSamples: [
-          'Gave 500 to Naitik',
-          'Got 1200 from Rahul',
-          'Gave 10000 to Naitik at 2 percent interest',
-          'Rahul balance',
-        ],
-        emptyStateHint: 'Add a person or tap the Mic button below to log an entry.',
-        addPartyPlaceholder: 'Rahul Sharma',
-        featuredToolsLabel: 'Interest Book & Summary',
+        focusBadge: isHi ? 'पर्सनल' : 'Personal',
+        heroCaption: isHi ? 'पर्सनल · सुरक्षित खाता' : 'Personal · On-Device Privacy',
+        quickNotePlaceholder: isHi ? 'नोट (किराया, खाना, सफर)' : 'Note (e.g. Cab split, Rent, Coffee)',
+        quickNotePresets: isHi ? ['किराया', 'खाना', 'UPI', 'सफर'] : ['Lunch Split', 'Rent', 'UPI Return', 'Travel'],
+        voicePlaceholder: isHi
+          ? 'बोलें "राहुल को 500 दिए" या "नैतिक से 1000 लिए"'
+          : 'Say "Gave 500 to Naitik" or "Gave 10000 at 2% interest"',
+        voiceSamples: isHi
+          ? ['राहुल को 500 उधार', 'अमित से 1200 जमा', 'राहुल का हिसाब', 'आज का हिसाब']
+          : [
+              'Gave 500 to Naitik',
+              'Got 1200 from Rahul',
+              'Gave 10000 to Naitik at 2 percent interest',
+              'Rahul balance',
+            ],
+        emptyStateHint: isHi
+          ? 'पार्टी जोड़ें या नीचे माइक दबाकर बोलें।'
+          : 'Add a person or tap the Mic button below to log an entry.',
+        addPartyPlaceholder: isHi ? 'राहुल शर्मा' : 'Rahul Sharma',
+        featuredToolsLabel: isHi ? 'ब्याज और रिपोर्ट' : 'Interest Book & Summary',
       };
     case 'mandi':
       return {
         activeFocus: 'mandi',
-        focusBadge: 'Agriculture',
-        heroCaption: 'Crops · Labour · Harvest Profit',
-        quickNotePlaceholder: 'Note (e.g. 4 bags Urea, Tractor diesel, Harvest sale)',
-        quickNotePresets: ['Fertilizer', 'Pesticide', 'Tractor Diesel', 'Harvest Sale'],
-        voicePlaceholder: 'Say "4 bags urea 1100 for Wheat" or "Ramesh 1 day work on Wheat 400"',
-        voiceSamples: [
-          '4 bags urea 1100 for Wheat on credit from Sharma Krishi Kendra',
-          'Ramesh 1 day work on Wheat 400',
-          'Gave 500 advance to Ramesh',
-          'Sold 20 quintal Wheat at 2400',
-        ],
-        emptyStateHint:
-          'Add your first crop or tap the Mic button below to record farm expenses, labour, or sales.',
-        addPartyPlaceholder: 'Sharma Krishi Kendra',
-        featuredToolsLabel: 'Crops, Labour & Dealers',
+        focusBadge: isHi ? 'खेती' : 'Agriculture',
+        heroCaption: isHi ? 'खेती · फसल और मजदूर' : 'Crops · Labour · Harvest Profit',
+        quickNotePlaceholder: isHi ? 'नोट (यूरिया, डीजल, मजदूरी)' : 'Note (e.g. 4 bags Urea, Tractor diesel)',
+        quickNotePresets: isHi ? ['खाद', 'दवाई', 'डीजल', 'फसल'] : ['Fertilizer', 'Pesticide', 'Tractor Diesel', 'Harvest Sale'],
+        voicePlaceholder: isHi
+          ? 'बोलें "गेहूं में 1100 का यूरिया" या "रमेश 1 दिन मजदूरी 400"'
+          : 'Say "4 bags urea 1100 for Wheat" or "Ramesh 1 day work 400"',
+        voiceSamples: isHi
+          ? ['गेहूं में 1100 यूरिया', 'रमेश 1 दिन काम 400', 'रमेश को 500 पेशगी', '20 क्विंटल गेहूं 2400 में बेचा']
+          : [
+              '4 bags urea 1100 for Wheat on credit from Sharma Krishi Kendra',
+              'Ramesh 1 day work on Wheat 400',
+              'Gave 500 advance to Ramesh',
+              'Sold 20 quintal Wheat at 2400',
+            ],
+        emptyStateHint: isHi
+          ? 'फसल जोड़ें या नीचे माइक दबाकर खर्च लिखें।'
+          : 'Add your first crop or tap the Mic button below to record farm expenses, labour, or sales.',
+        addPartyPlaceholder: isHi ? 'शर्मा कृषि केंद्र' : 'Sharma Krishi Kendra',
+        featuredToolsLabel: isHi ? 'फसल, मजदूर और डीलर' : 'Crops, Labour & Dealers',
       };
     case 'wholesale':
       return {
         activeFocus: 'wholesale',
-        focusBadge: 'Wholesale',
-        heroCaption: 'Distributors · GST & Credit Control',
-        quickNotePlaceholder: 'Note (e.g. 5 Cartons Oil, Invoice #42, NEFT)',
-        quickNotePresets: ['GST Bill', 'NEFT Received', 'Carton Lot', 'Route Due'],
-        voicePlaceholder: 'Say "Gupta Traders 15000 credit" or "8000 received"',
-        voiceSamples: [
-          'Gupta Traders 15000 credit',
-          'Verma ka 10 carton oil 12000 bill banao',
-          'Gupta Traders balance',
-          'Today summary',
-        ],
-        emptyStateHint:
-          'Track distributor credit limits, GST invoices, stock deduction, and route collections.',
-        addPartyPlaceholder: 'Gupta Distributors',
-        featuredToolsLabel: 'GST Bills & Stock Dispatch',
+        focusBadge: isHi ? 'थोक' : 'Wholesale',
+        heroCaption: isHi ? 'थोक · जल्द आ रहा है' : 'Distributors · GST & Credit Control',
+        quickNotePlaceholder: isHi ? 'नोट (बिल, पेटी, NEFT)' : 'Note (e.g. 5 Cartons Oil, Invoice #42)',
+        quickNotePresets: isHi ? ['बिल', 'NEFT', 'पेटी', 'तकादा'] : ['GST Bill', 'NEFT Received', 'Carton Lot', 'Route Due'],
+        voicePlaceholder: isHi ? 'बोलें "गुप्ता ट्रेडर्स 15000 उधार"' : 'Say "Gupta Traders 15000 credit" or "8000 received"',
+        voiceSamples: ['Gupta Traders 15000 credit', '8000 received', 'Today summary'],
+        emptyStateHint: isHi ? 'थोक खाता जल्द आ रहा है।' : 'Track distributor credit limits and collections.',
+        addPartyPlaceholder: isHi ? 'गुप्ता ट्रेडर्स' : 'Gupta Distributors',
+        featuredToolsLabel: isHi ? 'बिल और स्टॉक' : 'GST Bills & Stock Dispatch',
       };
     case 'kirana':
     default:
       return {
         activeFocus: 'kirana',
-        focusBadge: 'Retail Store',
-        heroCaption: 'Daily Store Ledger & Live Cashbook',
-        quickNotePlaceholder: 'Optional note (e.g. Sugar, Flour, Oil, UPI)',
-        quickNotePresets: ['Groceries', 'UPI Received', 'Credit Slip', 'Milk & Bread'],
-        voicePlaceholder: 'Say "Ramesh 500 credit" or "Suresh 300 mila"',
-        voiceSamples: [
-          'Ramesh 500 credit',
-          'Suresh 300 received',
-          'Ramesh ka hisaab batao',
-          'Aaj ka hisaab',
-        ],
-        emptyStateHint:
-          'Add your first customer, tap Speak to Save below, or scan a handwritten receipt.',
-        addPartyPlaceholder: 'Ramesh Store',
-        featuredToolsLabel: 'Cashbook, Stock & Scanner',
+        focusBadge: isHi ? 'दुकान' : 'Store',
+        heroCaption: isHi ? 'दुकान · जल्द आ रहा है' : 'Daily Store Ledger & Live Cashbook',
+        quickNotePlaceholder: isHi ? 'नोट (सामान, UPI, उधार)' : 'Optional note (e.g. Sugar, Flour, Oil, UPI)',
+        quickNotePresets: isHi ? ['राशन', 'UPI', 'उधार', 'गल्ला'] : ['Groceries', 'UPI Received', 'Credit Slip', 'Milk & Bread'],
+        voicePlaceholder: isHi ? 'बोलें "रमेश 500 उधार"' : 'Say "Ramesh 500 credit" or "Suresh 300 mila"',
+        voiceSamples: ['Ramesh 500 credit', 'Suresh 300 received', 'Today summary'],
+        emptyStateHint: isHi ? 'दुकान खाता जल्द आ रहा है।' : 'Add your first customer or tap Speak below.',
+        addPartyPlaceholder: isHi ? 'रमेश स्टोर' : 'Ramesh Store',
+        featuredToolsLabel: isHi ? 'गल्ला और बिल' : 'Cashbook, Stock & Scanner',
       };
   }
 }
@@ -222,7 +233,11 @@ export interface PersonaCapabilities {
   denaLabel: string;
 }
 
-export function getPersonaCapabilities(focus: PersonaCategoryId): PersonaCapabilities {
+export function getPersonaCapabilities(
+  focus: PersonaCategoryId,
+  language: LanguageCode = 'en'
+): PersonaCapabilities {
+  const isHi = language === 'hi';
   switch (focus) {
     case 'personal':
       return {
@@ -232,14 +247,14 @@ export function getPersonaCapabilities(focus: PersonaCategoryId): PersonaCapabil
         showGstBills: false,
         showStock: false,
         showMandiCalculator: false,
-        feedTitle: 'Contacts',
-        primarySegmentLabel: 'Contacts',
+        feedTitle: isHi ? 'पार्टियां' : 'Contacts',
+        primarySegmentLabel: isHi ? 'पार्टियां' : 'Contacts',
         secondarySegmentLabel: null,
         gallaSegmentLabel: null,
-        leftDockLabel: 'Notes',
-        rightDockLabel: 'Activity',
-        lenaLabel: 'Receivable',
-        denaLabel: 'Payable',
+        leftDockLabel: isHi ? 'नोट्स' : 'Notes',
+        rightDockLabel: isHi ? 'एक्टिविटी' : 'Activity',
+        lenaLabel: isHi ? 'लेने हैं' : 'Receivable',
+        denaLabel: isHi ? 'देने हैं' : 'Payable',
       };
     case 'mandi':
       return {
@@ -249,14 +264,14 @@ export function getPersonaCapabilities(focus: PersonaCategoryId): PersonaCapabil
         showGstBills: false,
         showStock: false,
         showMandiCalculator: false,
-        feedTitle: 'Agriculture & Farming',
-        primarySegmentLabel: 'Buyers',
-        secondarySegmentLabel: 'Dealers',
+        feedTitle: isHi ? 'खेती' : 'Agriculture',
+        primarySegmentLabel: isHi ? 'खरीदार' : 'Buyers',
+        secondarySegmentLabel: isHi ? 'डीलर' : 'Dealers',
         gallaSegmentLabel: null,
-        leftDockLabel: 'Labour',
-        rightDockLabel: 'Dealers',
-        lenaLabel: 'You Will Get',
-        denaLabel: 'You Will Give',
+        leftDockLabel: isHi ? 'मजदूर' : 'Labour',
+        rightDockLabel: isHi ? 'डीलर' : 'Dealers',
+        lenaLabel: isHi ? 'लेने हैं' : 'You Will Get',
+        denaLabel: isHi ? 'देने हैं' : 'You Will Give',
       };
     case 'wholesale':
       return {
@@ -266,14 +281,14 @@ export function getPersonaCapabilities(focus: PersonaCategoryId): PersonaCapabil
         showGstBills: true,
         showStock: true,
         showMandiCalculator: false,
-        feedTitle: 'Trade Ledger',
-        primarySegmentLabel: 'Parties',
-        secondarySegmentLabel: 'Suppliers',
-        gallaSegmentLabel: 'Cashbook',
-        leftDockLabel: 'Overdue',
-        rightDockLabel: 'Bills',
-        lenaLabel: 'Receivable',
-        denaLabel: 'Payable',
+        feedTitle: isHi ? 'थोक' : 'Trade Ledger',
+        primarySegmentLabel: isHi ? 'पार्टियां' : 'Parties',
+        secondarySegmentLabel: isHi ? 'डीलर' : 'Suppliers',
+        gallaSegmentLabel: isHi ? 'गल्ला' : 'Cashbook',
+        leftDockLabel: isHi ? 'तकादा' : 'Overdue',
+        rightDockLabel: isHi ? 'बिल' : 'Bills',
+        lenaLabel: isHi ? 'लेने हैं' : 'Receivable',
+        denaLabel: isHi ? 'देने हैं' : 'Payable',
       };
     case 'kirana':
     default:
@@ -284,14 +299,14 @@ export function getPersonaCapabilities(focus: PersonaCategoryId): PersonaCapabil
         showGstBills: true,
         showStock: true,
         showMandiCalculator: false,
-        feedTitle: 'Credit & Cashbook',
-        primarySegmentLabel: 'Customers',
-        secondarySegmentLabel: 'Suppliers',
-        gallaSegmentLabel: 'Cashbook',
-        leftDockLabel: 'Overdue',
-        rightDockLabel: 'Bills',
-        lenaLabel: 'Receivable',
-        denaLabel: 'Payable',
+        feedTitle: isHi ? 'दुकान' : 'Credit & Cashbook',
+        primarySegmentLabel: isHi ? 'ग्राहक' : 'Customers',
+        secondarySegmentLabel: isHi ? 'डीलर' : 'Suppliers',
+        gallaSegmentLabel: isHi ? 'गल्ला' : 'Cashbook',
+        leftDockLabel: isHi ? 'तकादा' : 'Overdue',
+        rightDockLabel: isHi ? 'बिल' : 'Bills',
+        lenaLabel: isHi ? 'लेने हैं' : 'Receivable',
+        denaLabel: isHi ? 'देने हैं' : 'Payable',
       };
   }
 }

@@ -21,10 +21,12 @@ import {
   buildUpiUri,
   buildWhatsAppUrl,
   formatINR,
+  getAppCopy,
   getLocalDateKey,
   getUIStrings,
   isValidUpiId,
 } from '@/lib/i18n';
+import { openExternalNativeUrl } from '@/lib/native-permissions';
 import type {
   AccountKind,
   Business,
@@ -62,6 +64,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const t = getUIStrings(language);
+  const copy = getAppCopy(language);
   const [rawPartyKind, setRawPartyKind] = useState<AccountKind>('customer');
   const allowSuppliers = capabilities ? capabilities.showSuppliers : true;
   const partyKind: AccountKind = allowSuppliers ? rawPartyKind : 'customer';
@@ -103,10 +106,10 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
   const current = safeSelectedIndex !== null ? dueAccounts[safeSelectedIndex] || null : null;
 
   const chips: Array<{ id: CollectionFilterChip; label: string }> = [
-    { id: 'all', label: 'All' },
+    { id: 'all', label: copy.all },
     { id: 'due-today', label: t.dueToday },
     { id: 'pending-due', label: t.pendingDue },
-    { id: 'upcoming', label: 'Upcoming' },
+    { id: 'upcoming', label: t.upcomingDue },
     { id: 'defaulters', label: t.defaulters },
   ];
 
@@ -149,10 +152,12 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
       <div className="flex items-center justify-between gap-2">
         <div>
           <h2 className="font-display text-2xl font-extrabold tracking-tight text-[var(--ink)]">
-            Collections
+            {copy.isHindi ? copy.overdue : 'Collections'}
           </h2>
           <p className="text-xs font-medium text-[var(--ink-muted)] mt-0.5">
-            Pending dues, UPI QR &amp; payment reminders
+            {copy.isHindi
+              ? 'बाकी रकम, UPI QR व रिमाइंडर'
+              : 'Pending dues, UPI QR & payment reminders'}
           </p>
         </div>
 
@@ -316,16 +321,18 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                       {formatINR(Math.abs(acc.balance))}
                     </p>
                     {partyKind === 'customer' ? (
-                      <a
-                        href={buildWhatsAppUrl(acc.phone, msg)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => e.stopPropagation()}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          haptics.tap();
+                          void openExternalNativeUrl(buildWhatsAppUrl(acc.phone, msg));
+                        }}
                         className="min-h-[38px] px-3.5 rounded-full bg-[var(--debit-green)] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition"
                       >
                         <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                        <span>Remind</span>
-                      </a>
+                        <span>{copy.remind}</span>
+                      </button>
                     ) : (
                       <button
                         type="button"
@@ -335,7 +342,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                         }}
                         className="min-h-[38px] px-3.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap active:scale-95 transition"
                       >
-                        <span>Open Ledger</span>
+                        <span>{copy.isHindi ? 'खाता' : 'Open Ledger'}</span>
                       </button>
                     )}
                   </div>
@@ -353,7 +360,11 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
           className="w-full min-h-[50px] rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-sm flex items-center justify-center gap-2 tactile-key-primary active:scale-95 transition"
         >
           <Users className="w-4 h-4" />
-          <span>Bulk Reminder Queue ({dueAccounts.length})</span>
+          <span>
+            {copy.isHindi
+              ? `तकादा लिस्ट (${dueAccounts.length})`
+              : `Bulk Reminder Queue (${dueAccounts.length})`}
+          </span>
         </button>
       )}
 
@@ -477,41 +488,47 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                 <span className="font-tabular">{current.dueDate || 'Due Date'}</span>
               </button>
 
-              <a
-                href={current.phone ? `tel:${current.phone}` : '#'}
-                onClick={(e) => {
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
                   if (!current.phone) {
-                    e.preventDefault();
                     setSelectedIndex(null);
                     onOpenAccount(current);
+                    return;
                   }
+                  void openExternalNativeUrl(`tel:${current.phone}`);
                 }}
                 className="min-h-[46px] rounded-2xl bg-[var(--app-bg)] text-sm font-bold text-[var(--ink)] flex items-center justify-center gap-2 hover:bg-[var(--surface-subtle)] active:scale-95 transition"
               >
                 <Phone className="w-4 h-4 text-[var(--brand-accent)]" />
                 <span>{t.callNow}</span>
-              </a>
+              </button>
             </div>
 
             {partyKind === 'customer' ? (
-              <a
-                href={buildWhatsAppUrl(
-                  current.phone,
-                  buildReminderMessage({
-                    customerName: current.name,
-                    amount: current.balance,
-                    shopName: business.name,
-                    upiId: business.upiId,
-                    language,
-                  })
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  void openExternalNativeUrl(
+                    buildWhatsAppUrl(
+                      current.phone,
+                      buildReminderMessage({
+                        customerName: current.name,
+                        amount: current.balance,
+                        shopName: business.name,
+                        upiId: business.upiId,
+                        language,
+                      })
+                    )
+                  );
+                }}
                 className="w-full min-h-[50px] rounded-2xl bg-[var(--debit-green)] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-95 transition"
               >
                 <MessageCircle className="w-5 h-5" />
                 <span>{t.sendWhatsapp}</span>
-              </a>
+              </button>
             ) : (
               <button
                 type="button"
@@ -682,15 +699,17 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                       {formatINR(acc.balance)} Due
                     </p>
                   </div>
-                  <a
-                    href={buildWhatsAppUrl(acc.phone, msg)}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      void openExternalNativeUrl(buildWhatsAppUrl(acc.phone, msg));
+                    }}
                     className="min-h-[44px] px-3.5 rounded-xl bg-[var(--debit-green)] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 active:scale-95 transition"
                   >
                     <MessageCircle className="w-4 h-4" />
-                    <span>Send</span>
-                  </a>
+                    <span>{copy.isHindi ? 'भेजें' : 'Send'}</span>
+                  </button>
                 </div>
               );
             })}

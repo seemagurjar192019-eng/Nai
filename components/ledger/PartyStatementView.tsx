@@ -41,6 +41,7 @@ import {
   formatDateHeading,
   formatINR,
   formatTimeOnly,
+  getAppCopy,
   getAvatarColor,
   getLocalDateKey,
   getUIStrings,
@@ -53,7 +54,11 @@ import {
   estimateInterestDaysForParty,
 } from '@/lib/vyaaj-interest';
 import { useBackStack } from '@/hooks/useBackStack';
-import { requestNativeMicrophonePermission } from '@/lib/native-permissions';
+import { useNativeViewport } from '@/hooks/useNativeViewport';
+import {
+  openExternalNativeUrl,
+  requestNativeMicrophonePermission,
+} from '@/lib/native-permissions';
 import type {
   Business,
   CashbookMode,
@@ -175,12 +180,15 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
   onOpenParchiScanner,
 }) => {
   const t = getUIStrings(language);
+  const copy = getAppCopy(language);
   const prefersReducedMotion = useReducedMotion();
+  const { isKeyboardOpen } = useNativeViewport();
   const sheetDragControls = useDragControls();
   const capabilities = useMemo(
-    () => capabilitiesProp || getPersonaCapabilities(account.personaContext || 'kirana'),
-    [capabilitiesProp, account.personaContext]
+    () => capabilitiesProp || getPersonaCapabilities(account.personaContext || 'personal', language),
+    [capabilitiesProp, account.personaContext, language]
   );
+  const [calcInputFocused, setCalcInputFocused] = useState(false);
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -508,19 +516,21 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
 
   // Calculator Modal View
   if (calcDirection) {
+    const hideKeypadForKeyboard = isKeyboardOpen || calcInputFocused;
     return (
-      <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex justify-center">
-        <div className="w-full max-w-[460px] spatial-shell-bg flex-1 flex flex-col justify-between p-4 pb-safe shadow-2xl">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+      <div className="fixed inset-0 z-50 bg-black/60 flex justify-center">
+        <div className="w-full max-w-[460px] spatial-shell-bg flex-1 min-h-0 flex flex-col justify-between overflow-y-auto no-scrollbar px-4 pt-[max(12px,var(--safe-top))] pb-[max(12px,var(--safe-bottom))] shadow-2xl">
+          <div className="flex items-center justify-between gap-2 min-w-0 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => {
                   haptics.tap();
+                  setCalcInputFocused(false);
                   setCalcDirection(null);
                 }}
                 aria-label="Back to ledger"
-                className="min-w-[44px] min-h-[44px] rounded-full liquid-glass flex items-center justify-center active:scale-95 transition"
+                className="min-w-[44px] min-h-[44px] rounded-full liquid-glass flex items-center justify-center shrink-0 active:scale-95 transition"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
@@ -529,12 +539,12 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               >
                 {account.name.charAt(0).toUpperCase()}
               </div>
-              <div>
-                <h2 className="font-display text-base font-extrabold text-[var(--ink)] leading-tight">
+              <div className="min-w-0">
+                <h2 className="font-display text-base font-extrabold text-[var(--ink)] leading-tight truncate">
                   {editingTx ? `Edit · ${account.name}` : account.name}
                 </h2>
                 <p
-                  className={`text-xs font-bold font-tabular ${
+                  className={`text-xs font-bold font-tabular truncate ${
                     calcDirection === 'given'
                       ? 'text-[var(--credit-red)]'
                       : 'text-[var(--debit-green)]'
@@ -608,6 +618,8 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               <input
                 type="text"
                 value={calcNote}
+                onFocus={() => setCalcInputFocused(true)}
+                onBlur={() => setCalcInputFocused(false)}
                 onChange={(e) => setCalcNote(e.target.value)}
                 placeholder={
                   capabilities.focus === 'mandi'
@@ -616,29 +628,31 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                       ? 'Add a note (e.g. Dinner split, Rent)'
                       : 'Add Notes (e.g. 2kg sugar, flour)'
                 }
-                className="flex-1 bg-transparent text-sm font-medium text-[var(--ink)] outline-none"
+                className="flex-1 min-w-0 bg-transparent text-base font-medium text-[var(--ink)] outline-none"
               />
               <button
                 type="button"
                 onClick={handleDictateNote}
                 aria-label="Speak note"
-                className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--brand-accent)] hover:bg-[var(--brand-tint)] active:scale-95 transition"
+                className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--brand-accent)] hover:bg-[var(--brand-tint)] active:scale-95 transition shrink-0"
               >
                 <Mic className="w-4 h-4" />
               </button>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
-              <label className="flex items-center justify-between gap-2 rounded-2xl liquid-glass px-3.5 min-h-[46px] text-xs font-bold text-[var(--ink)] cursor-pointer">
-                <span className="inline-flex items-center gap-1.5">
+              <label className="flex items-center justify-between gap-2 rounded-2xl liquid-glass px-3.5 min-h-[46px] text-xs font-bold text-[var(--ink)] cursor-pointer min-w-0">
+                <span className="inline-flex items-center gap-1.5 shrink-0">
                   <Calendar className="w-4 h-4 text-[var(--brand-accent)]" />
                   <span>Date</span>
                 </span>
                 <input
                   type="date"
                   value={calcDate}
+                  onFocus={() => setCalcInputFocused(true)}
+                  onBlur={() => setCalcInputFocused(false)}
                   onChange={(e) => setCalcDate(e.target.value)}
-                  className="bg-transparent text-xs font-tabular outline-none"
+                  className="bg-transparent text-base font-tabular outline-none min-w-0"
                 />
               </label>
 
@@ -749,49 +763,66 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             </div>
           </div>
 
-          {/* Quick ₹ Increment Chips */}
-          <div className="flex flex-wrap items-center gap-1.5 pt-2.5">
-            {([100, 500, 1000, 5000] as const).map((inc) => (
-              <motion.button
-                key={inc}
-                type="button"
-                whileTap={{ scale: 0.92 }}
-                onClick={() => {
-                  haptics.tap();
-                  setCalcError('');
-                  setCalcDuplicateWarn(null);
-                  const current = evaluateCalcExpression(calcExpr);
-                  setCalcExpr(String(Math.round((current + inc) * 100) / 100));
-                }}
-                className="min-h-[38px] px-3 rounded-xl liquid-glass text-xs font-extrabold font-tabular text-[var(--ink)] whitespace-nowrap"
-              >
-                +₹{inc}
-              </motion.button>
-            ))}
-          </div>
+          {!hideKeypadForKeyboard ? (
+            <>
+              {/* Quick ₹ Increment Chips */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-2.5 shrink-0">
+                {([100, 500, 1000, 5000] as const).map((inc) => (
+                  <motion.button
+                    key={inc}
+                    type="button"
+                    whileTap={{ scale: 0.92 }}
+                    onClick={() => {
+                      haptics.tap();
+                      setCalcError('');
+                      setCalcDuplicateWarn(null);
+                      const current = evaluateCalcExpression(calcExpr);
+                      setCalcExpr(String(Math.round((current + inc) * 100) / 100));
+                    }}
+                    className="min-h-[38px] px-3 rounded-xl liquid-glass text-xs font-extrabold font-tabular text-[var(--ink)] whitespace-nowrap"
+                  >
+                    +₹{inc}
+                  </motion.button>
+                ))}
+              </div>
 
-          <div className="grid grid-cols-4 gap-2 pt-2">
-            {KEYPAD_BUTTONS.map((btn) => {
-              const isOp = ['+', '-', '×', '=', 'BACK'].includes(btn);
-              return (
-                <motion.button
-                  key={btn}
-                  type="button"
-                  whileTap={TACTILE_TAP_ANIMATION}
-                  onClick={() => handleKeypadPress(btn)}
-                  className={`min-h-[54px] rounded-2xl font-tabular text-xl font-bold flex items-center justify-center transition ${
-                    btn === '='
-                      ? 'bg-[var(--brand)] text-[var(--brand-fg)] shadow-md'
-                      : isOp
-                        ? 'bg-[var(--brand-tint)] text-[var(--brand-accent)]'
-                        : 'ios27-ceramic-tile text-[var(--ink)]'
-                  }`}
-                >
-                  {btn === 'BACK' ? <Delete className="w-5 h-5" /> : btn}
-                </motion.button>
-              );
-            })}
-          </div>
+              <div className="grid grid-cols-4 gap-2 pt-2 shrink-0">
+                {KEYPAD_BUTTONS.map((btn) => {
+                  const isOp = ['+', '-', '×', '=', 'BACK'].includes(btn);
+                  return (
+                    <motion.button
+                      key={btn}
+                      type="button"
+                      whileTap={TACTILE_TAP_ANIMATION}
+                      onClick={() => handleKeypadPress(btn)}
+                      className={`min-h-[52px] rounded-2xl font-tabular text-xl font-bold flex items-center justify-center transition ${
+                        btn === '='
+                          ? 'bg-[var(--brand)] text-[var(--brand-fg)] shadow-md'
+                          : isOp
+                            ? 'bg-[var(--brand-tint)] text-[var(--brand-accent)]'
+                            : 'ios27-ceramic-tile text-[var(--ink)]'
+                      }`}
+                    >
+                      {btn === 'BACK' ? <Delete className="w-5 h-5" /> : btn}
+                    </motion.button>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setCalcInputFocused(false);
+                if (document.activeElement instanceof HTMLElement) {
+                  document.activeElement.blur();
+                }
+              }}
+              className="mt-2 w-full min-h-[42px] rounded-2xl liquid-glass text-xs font-bold text-[var(--brand-accent)] shrink-0"
+            >
+              Done typing · Show ₹ Keypad
+            </button>
+          )}
         </div>
       </div>
     );
@@ -803,12 +834,13 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
     <motion.div
       layoutId={`party-card-${account.id}`}
       transition={DETAIL_SPRING}
-      drag={prefersReducedMotion ? false : 'y'}
+      drag={prefersReducedMotion || isKeyboardOpen ? false : 'y'}
       dragControls={sheetDragControls}
       dragListener={false}
       dragConstraints={{ top: 0, bottom: 0 }}
       dragElastic={{ top: 0, bottom: 0.42 }}
       onDragEnd={(_, info) => {
+        if (isKeyboardOpen) return;
         if (info.offset.y > 95 || info.velocity.y > 420) {
           haptics.swipe();
           onBack();
@@ -998,7 +1030,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search notes or ₹ amount..."
-            className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
+            className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-base outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
           />
         </div>
       )}
@@ -1009,10 +1041,10 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
           <div className="grid grid-cols-4 rounded-2xl liquid-glass p-1">
             {(
               [
-                { id: 'all', label: 'All' },
-                { id: 'given', label: 'You Gave' },
-                { id: 'received', label: 'You Got' },
-                { id: 'photos', label: 'Photos' },
+                { id: 'all', label: copy.all },
+                { id: 'given', label: copy.isHindi ? copy.credit : 'You Gave' },
+                { id: 'received', label: copy.isHindi ? copy.received : 'You Got' },
+                { id: 'photos', label: copy.isHindi ? 'फ़ोटो' : 'Photos' },
               ] as const
             ).map((f) => {
               const active = timelineFilter === f.id;
@@ -1198,7 +1230,13 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                                 isGiven ? 'text-[var(--credit-red)]' : 'text-[var(--debit-green)]'
                               }`}
                             >
-                              {isGiven ? 'You Gave' : 'You Got'}
+                              {isGiven
+                                ? copy.isHindi
+                                  ? copy.credit
+                                  : 'You Gave'
+                                : copy.isHindi
+                                  ? copy.received
+                                  : 'You Got'}
                             </span>
                             <ChevronDown
                               className={`w-3.5 h-3.5 text-[var(--ink-muted)] transition-transform ${
@@ -1298,7 +1336,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                               className="min-h-[44px] px-2.5 rounded-xl bg-[var(--app-bg)] text-[var(--ink)] text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-95 transition"
                             >
                               <Edit3 className="w-3.5 h-3.5 text-[var(--brand-accent)] shrink-0" />
-                              <span>Edit</span>
+                              <span>{copy.edit}</span>
                             </button>
 
                             <button
@@ -1322,19 +1360,22 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                               className="min-h-[44px] px-2.5 rounded-xl bg-[var(--credit-tint)] text-[var(--credit-red)] text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-50 active:scale-95 transition"
                             >
                               <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                              <span>{deletingTxId === tx.id ? 'Removing...' : 'Delete'}</span>
+                              <span>
+                                {deletingTxId === tx.id ? '...' : copy.deleteLabel}
+                              </span>
                             </button>
 
-                            <a
-                              href={slipUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={() => haptics.tap()}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptics.tap();
+                                void openExternalNativeUrl(slipUrl);
+                              }}
                               className="min-h-[44px] px-2.5 rounded-xl bg-[var(--debit-tint)] text-[var(--debit-green)] text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-95 transition"
                             >
                               <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                               <span>WhatsApp</span>
-                            </a>
+                            </button>
                           </div>
                         </motion.div>
                       )}
@@ -1351,38 +1392,45 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       <div className="no-print border-t border-[var(--surface-border)] px-4 py-3 space-y-3">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5">
-            <a
-              href={account.phone ? `tel:${account.phone}` : '#'}
-              onClick={(e) => {
+            <button
+              type="button"
+              onClick={() => {
                 haptics.tap();
                 if (!account.phone) {
-                  e.preventDefault();
                   setShowProfileDrawer(true);
+                  return;
                 }
+                void openExternalNativeUrl(`tel:${account.phone}`);
               }}
               aria-label="Call party"
               className="w-11 h-11 rounded-2xl liquid-glass flex items-center justify-center text-[var(--ink)] active:scale-95 transition"
             >
               <Phone className="w-4 h-4" />
-            </a>
-            <a
-              href={`sms:${account.phone || ''}?body=${encodeURIComponent(reminderMsg)}`}
-              onClick={() => haptics.tap()}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                void openExternalNativeUrl(
+                  `sms:${account.phone || ''}?body=${encodeURIComponent(reminderMsg)}`
+                );
+              }}
               aria-label="Send SMS reminder"
               className="w-11 h-11 rounded-2xl liquid-glass flex items-center justify-center text-[var(--ink)] active:scale-95 transition"
             >
               <MessageSquare className="w-4 h-4" />
-            </a>
-            <a
-              href={buildWhatsAppUrl(account.phone, reminderMsg)}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => haptics.tap()}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                void openExternalNativeUrl(buildWhatsAppUrl(account.phone, reminderMsg));
+              }}
               aria-label="Send WhatsApp reminder"
               className="w-11 h-11 rounded-2xl bg-[var(--debit-tint)] flex items-center justify-center text-[var(--debit-green)] active:scale-95 transition"
             >
               <MessageCircle className="w-4 h-4" />
-            </a>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1438,7 +1486,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             className="flex-1 min-h-[48px] rounded-2xl bg-[var(--credit-tint)] text-[var(--credit-red)] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-xs transition"
           >
             <ArrowUp className="w-4 h-4" />
-            <span>You Gave ₹</span>
+            <span>{copy.youGave}</span>
           </motion.button>
 
           <motion.button
@@ -1448,7 +1496,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               haptics.orbTap();
               onOpenVoiceForCustomer(account.name);
             }}
-            aria-label="Voice entry for this party"
+            aria-label={copy.speak}
             className="w-14 min-h-[48px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] flex items-center justify-center shrink-0 tactile-key-primary transition"
           >
             <Mic className="w-5 h-5" />
@@ -1461,7 +1509,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             className="flex-1 min-h-[48px] rounded-2xl bg-[var(--debit-tint)] text-[var(--debit-green)] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-xs transition"
           >
             <ArrowDown className="w-4 h-4" />
-            <span>You Got ₹</span>
+            <span>{copy.youGot}</span>
           </motion.button>
         </div>
       </div>
@@ -1486,7 +1534,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 type="text"
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
-                className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
+                className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-base font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
               />
             </div>
             <div>
@@ -1502,7 +1550,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   setEditPhone(e.target.value.replace(/\D/g, '').slice(0, 10));
                 }}
                 placeholder="9876543210"
-                className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
+                className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-base font-bold font-tabular text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
               />
             </div>
             <div className="grid grid-cols-2 gap-2.5">
@@ -1514,7 +1562,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   type="date"
                   value={editDueDate}
                   onChange={(e) => setEditDueDate(e.target.value)}
-                  className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3 text-xs font-tabular text-[var(--ink)] outline-none"
+                  className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-tabular text-[var(--ink)] outline-none"
                 />
               </div>
               <div>
@@ -1525,7 +1573,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   type="date"
                   value={editPromiseDate}
                   onChange={(e) => setEditPromiseDate(e.target.value)}
-                  className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3 text-xs font-tabular text-[var(--ink)] outline-none"
+                  className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-tabular text-[var(--ink)] outline-none"
                 />
               </div>
             </div>
@@ -1539,7 +1587,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 value={editCreditLimit}
                 onChange={(e) => setEditCreditLimit(e.target.value)}
                 placeholder="e.g. 5000 (0 = No Limit)"
-                className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-base font-bold font-tabular text-[var(--ink)] outline-none"
               />
             </div>
 
@@ -1623,7 +1671,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 <select
                   value={mergeTargetId}
                   onChange={(e) => setMergeTargetId(e.target.value)}
-                  className="flex-1 min-h-[44px] rounded-xl bg-[var(--app-bg)] px-3 text-xs font-bold text-[var(--ink)] outline-none"
+                  className="flex-1 min-h-[44px] rounded-xl bg-[var(--app-bg)] px-3 text-base font-bold text-[var(--ink)] outline-none"
                 >
                   <option value="">Select destination party...</option>
                   {allAccounts
@@ -1730,15 +1778,17 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
           <p className="font-display text-xl font-extrabold font-tabular text-[var(--brand-accent)]">
             {account.balance > 0 ? formatINR(account.balance) : 'Any Amount'}
           </p>
-          <a
-            href={buildWhatsAppUrl(account.phone, reminderMsg)}
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
+            onClick={() => {
+              haptics.tap();
+              void openExternalNativeUrl(buildWhatsAppUrl(account.phone, reminderMsg));
+            }}
             className="w-full min-h-[48px] rounded-2xl bg-[var(--debit-green)] text-white font-bold flex items-center justify-center gap-2 shadow-md active:scale-95 transition"
           >
             <MessageCircle className="w-4 h-4" />
-            <span>Share Reminder on WhatsApp</span>
-          </a>
+            <span>{t.sendWhatsapp}</span>
+          </button>
         </div>
       </DetentSheetOverlay>
 
@@ -1785,7 +1835,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 value={editPromiseNote}
                 onChange={(e) => setEditPromiseNote(e.target.value)}
                 placeholder="e.g. Kal shaam ko UPI karega"
-                className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm text-[var(--ink)]"
+                className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-base text-[var(--ink)]"
               />
             </div>
           </div>
@@ -1875,7 +1925,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                     max="25"
                     value={vyaajRatePct}
                     onChange={(e) => setVyaajRatePct(e.target.value)}
-                    className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-bold font-tabular text-[var(--ink)] outline-none"
                   />
                 </div>
                 <div>
@@ -1888,7 +1938,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                     max="3650"
                     value={vyaajDays}
                     onChange={(e) => setVyaajDays(e.target.value)}
-                    className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-bold font-tabular text-[var(--ink)] outline-none"
                   />
                 </div>
               </div>

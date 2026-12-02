@@ -10,8 +10,9 @@ import {
   type MotionValue,
 } from 'framer-motion';
 import { ArrowDown, ArrowUp, Eye, EyeOff, Volume2, Wallet } from 'lucide-react';
-import { formatINRCompact } from '@/lib/i18n';
+import { formatINRCompact, getAppCopy } from '@/lib/i18n';
 import type { PersonaAdaptation, PersonaCapabilities } from '@/lib/persona';
+import type { LanguageCode } from '@/lib/types';
 import type { NetCashflowSummary } from '@/lib/ucred-intelligence';
 import { haptics } from '@/utils/haptics';
 import { OdometerNumber } from './OdometerNumber';
@@ -27,6 +28,7 @@ export interface HeroBalanceCardProps {
   hideBalance: boolean;
   capabilities: PersonaCapabilities;
   personaAdaptation: PersonaAdaptation;
+  language?: LanguageCode;
   heroOpacity?: MotionValue<number>;
   heroScale?: MotionValue<number>;
   heroY?: MotionValue<number>;
@@ -49,6 +51,7 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
   hideBalance,
   capabilities,
   personaAdaptation,
+  language = 'en',
   heroOpacity,
   heroScale,
   heroY,
@@ -60,6 +63,7 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const cardRef = useRef<HTMLDivElement>(null);
+  const copy = getAppCopy(language);
 
   // Apple Card Gyro-Tilt & Specular Sheen Physics
   const rawRotateX = useMotionValue(0);
@@ -106,14 +110,26 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
     : 0.5;
 
   const isPersonal = capabilities.focus === 'personal';
-  const lenaLabel = isPersonal ? 'You Will Get' : capabilities.lenaLabel;
-  const denaLabel = isPersonal ? 'You Will Give' : capabilities.denaLabel;
+  const lenaLabel = copy.isHindi
+    ? copy.receivable
+    : isPersonal
+      ? 'You Will Get'
+      : capabilities.lenaLabel;
+  const denaLabel = copy.isHindi
+    ? copy.payable
+    : isPersonal
+      ? 'You Will Give'
+      : capabilities.denaLabel;
 
   const statusDirectionLabel = netPositive
-    ? `Net ${lenaLabel}`
+    ? copy.isHindi
+      ? `${copy.netBalance} (${lenaLabel})`
+      : `Net ${lenaLabel}`
     : netNegative
-      ? `Net ${denaLabel}`
-      : 'All Settled';
+      ? copy.isHindi
+        ? `${copy.netBalance} (${denaLabel})`
+        : `Net ${denaLabel}`
+      : copy.settled;
 
   const hasTodayFlow = todayInflow > 0 || todayOutflow > 0;
   const showCashColumn = !isPersonal && capabilities.showGalla && cashDrawerBalance !== undefined;
@@ -178,11 +194,15 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
             <span className="text-[var(--ink)] font-semibold truncate">{statusDirectionLabel}</span>
             <span aria-hidden="true">·</span>
             <span className="font-tabular tracking-normal shrink-0">
-              {partyCount} {partyCount === 1 ? 'Party' : 'Parties'}
+              {copy.isHindi
+                ? `${partyCount} ${copy.contacts}`
+                : `${partyCount} ${partyCount === 1 ? 'Party' : 'Parties'}`}
             </span>
           </div>
           <p className="text-[11px] font-normal text-[var(--ink-muted)] truncate mt-0.5">
-            {personaAdaptation.focusBadge} Ledger
+            {copy.isHindi
+              ? `${personaAdaptation.focusBadge} खाता`
+              : `${personaAdaptation.focusBadge} Ledger`}
           </p>
         </div>
 
@@ -213,11 +233,11 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
               haptics.tap();
               onOpenDailySummary();
             }}
-            aria-label="Listen Summary"
+            aria-label={copy.listen}
             className="min-h-[40px] px-3.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap transition hover:bg-[var(--brand-tint)]"
           >
             <Volume2 className="w-3.5 h-3.5 shrink-0 stroke-[1.9]" />
-            <span>Listen</span>
+            <span>{copy.listen}</span>
           </motion.button>
         </div>
       </div>
@@ -238,10 +258,10 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
 
           <p className="text-[11.5px] font-medium font-tabular text-[var(--ink-muted)] shrink-0 whitespace-nowrap">
             {hideBalance ? (
-              'Private mode'
+              copy.isHindi ? 'गोपनीय' : 'Private mode'
             ) : hasTodayFlow ? (
               <>
-                Today{' '}
+                {copy.today}{' '}
                 <span className="text-[var(--debit-green)] font-semibold">
                   +{formatINRCompact(todayInflow)}
                 </span>
@@ -251,9 +271,11 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
                 </span>
               </>
             ) : isPersonal ? (
-              `${partyCount} ${partyCount === 1 ? 'Person' : 'People'}`
+              copy.isHindi
+                ? `${partyCount} ${copy.contacts}`
+                : `${partyCount} ${partyCount === 1 ? 'Person' : 'People'}`
             ) : (
-              'Encrypted · Ready'
+              copy.isHindi ? 'सुरक्षित · तैयार' : 'Saved on phone · Ready'
             )}
           </p>
         </div>
@@ -281,7 +303,7 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
         {/* 7-Day Cashflow Velocity Sparkline (Only on business/kirana/mandi/wholesale modes) */}
         {!isPersonal && (
           <div className="pt-1 flex items-center justify-between gap-1.5 text-[10px] text-[var(--ink-muted)] font-tabular">
-            <span>7d Cash Velocity</span>
+            <span>{copy.isHindi ? '7 दिन की गति' : '7d Cash Velocity'}</span>
             <div className="flex items-end gap-1 h-4">
               {(weeklyVelocity && weeklyVelocity.length === 7
                 ? weeklyVelocity
@@ -361,7 +383,7 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
           >
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-muted)] max-w-full">
               <Wallet className="w-3 h-3 shrink-0" />
-              <span className="truncate">Cash Drawer</span>
+              <span className="truncate">{copy.isHindi ? 'गल्ला' : 'Cash Drawer'}</span>
             </span>
             <p className="font-display text-[15px] sm:text-base font-semibold text-[var(--ink)] truncate mt-0.5 whitespace-nowrap">
               {hideBalance ? '₹••••' : formatINRCompact(cashDrawerBalance)}

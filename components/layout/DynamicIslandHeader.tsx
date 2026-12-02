@@ -18,14 +18,22 @@ import {
   X,
 } from 'lucide-react';
 import { haptics } from '@/utils/haptics';
-import { UCRED_LOGO_PATH, formatINR, formatINRCompact } from '@/lib/i18n';
+import {
+  UCRED_LOGO_PATH,
+  formatINR,
+  formatINRCompact,
+  getAppCopy,
+  localizeWorkspaceLabel,
+} from '@/lib/i18n';
+import { openExternalNativeUrl } from '@/lib/native-permissions';
 import {
   PERSONA_OPTIONS,
+  isPersonaComingSoon,
   type PersonaCapabilities,
   type PersonaCategoryId,
   type PersonaPrefs,
 } from '@/lib/persona';
-import type { Business } from '@/types';
+import type { Business, LanguageCode } from '@/types';
 import {
   APPLE_EASE,
   SNAPPY_SPRING,
@@ -64,6 +72,7 @@ export interface DynamicIslandHeaderProps {
   islandToast?: DynamicIslandToast | null;
   undoBusy?: boolean;
   isHeaderVisible?: boolean;
+  language?: LanguageCode;
   onOpenBusinessSwitcher: () => void;
   onToggleSearch: () => void;
   onChangeSearch: (q: string) => void;
@@ -103,6 +112,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
   islandToast = null,
   undoBusy = false,
   isHeaderVisible = true,
+  language = 'en',
   onOpenBusinessSwitcher,
   onToggleSearch,
   onChangeSearch,
@@ -115,6 +125,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
   const prefersReducedMotion = useReducedMotion();
   const [islandExpanded, setIslandExpanded] = useState(false);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const copy = getAppCopy(language);
 
   const absNet = Math.abs(netBalance);
   const netSign = netBalance < 0 ? '-' : '';
@@ -123,17 +134,15 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
     business.name.trim() === 'My Store' ||
     business.name.trim() === 'My Shop' ||
     business.name.trim() === 'Personal Profile' ||
-    business.name.trim() === 'Farm Profile';
+    business.name.trim() === 'Farm Profile' ||
+    business.name.trim() === 'Personal Ledger' ||
+    business.name.trim() === 'Agriculture & Farming';
   const headerTitle =
-    capabilities.focus === 'personal'
+    capabilities.focus === 'personal' || capabilities.focus === 'mandi'
       ? isDefaultBizName
-        ? 'Personal Ledger'
+        ? localizeWorkspaceLabel(capabilities.focus, language)
         : business.name
-      : capabilities.focus === 'mandi'
-        ? isDefaultBizName
-          ? 'Agriculture & Farming'
-          : business.name
-        : business.name || 'My Store';
+      : business.name || localizeWorkspaceLabel(capabilities.focus, language);
   const initialLetter = (headerTitle || 'U').charAt(0).toUpperCase();
 
   // Auto-focus search input cleanly when Search Mode opens
@@ -206,11 +215,13 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                   value={searchQuery}
                   onChange={(e) => onChangeSearch(e.target.value)}
                   placeholder={
-                    capabilities.showSuppliers
-                      ? 'Search party name or phone...'
-                      : 'Search contact name or phone...'
+                    copy.isHindi
+                      ? 'नाम या मोबाइल खोजें...'
+                      : capabilities.showSuppliers
+                        ? 'Search party name or phone...'
+                        : 'Search contact name or phone...'
                   }
-                  className="w-full min-h-[46px] rounded-[20px] liquid-glass-elevated pl-11 pr-11 text-sm font-medium text-[var(--ink)] placeholder:text-[var(--ink-muted)] outline-none focus:ring-2 focus:ring-[var(--brand)] [&::-webkit-search-cancel-button]:hidden"
+                  className="w-full min-h-[46px] rounded-[20px] liquid-glass-elevated pl-11 pr-11 text-base font-medium text-[var(--ink)] placeholder:text-[var(--ink-muted)] outline-none focus:ring-2 focus:ring-[var(--brand)] [&::-webkit-search-cancel-button]:hidden"
                 />
                 {searchQuery ? (
                   <button
@@ -250,7 +261,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                 transition={SPATIAL_SPRING}
                 className={
                   islandToast || voiceModalOpen
-                    ? 'rounded-[26px] px-2.5 py-1.5 bg-[#0A0A0A]/95 dark:bg-[#18181B]/95 backdrop-blur-2xl text-white border border-white/12 shadow-[0_14px_34px_-8px_rgba(0,0,0,0.45)] transition-colors'
+                    ? 'rounded-[26px] px-2.5 py-1.5 bg-[#0A0A0A] dark:bg-[#18181B] text-white border border-white/12 shadow-[0_14px_34px_-8px_rgba(0,0,0,0.45)] transition-colors'
                     : 'transition-colors'
                 }
               >
@@ -280,15 +291,17 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                         </span>
                         <div className="min-w-0">
                           <p className="text-xs font-semibold truncate leading-tight">
-                            Voice Entry Active
+                            {copy.isHindi ? 'माइक चालू' : 'Voice Entry Active'}
                           </p>
                           <p className="text-[10px] text-white/65 truncate leading-tight">
-                            Listening for credit, payment, or cash entries
+                            {copy.isHindi
+                              ? 'उधार, जमा या खर्च बोलें'
+                              : 'Listening for credit, payment, or cash entries'}
                           </p>
                         </div>
                       </div>
                       <span className="text-[11px] font-medium text-white/80 shrink-0 whitespace-nowrap">
-                        Live
+                        {copy.isHindi ? 'लाइव' : 'Live'}
                       </span>
                     </motion.div>
                   ) : islandToast ? (
@@ -325,15 +338,17 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         {islandToast.whatsappUrl && (
-                          <a
-                            href={islandToast.whatsappUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => {
+                              haptics.tap();
+                              void openExternalNativeUrl(islandToast.whatsappUrl!);
+                            }}
                             className="min-h-[36px] px-2.5 rounded-full bg-white/15 text-white text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap active:scale-95 transition"
                           >
                             <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                            <span>Receipt</span>
-                          </a>
+                            <span>{copy.isHindi ? 'पर्ची' : 'Receipt'}</span>
+                          </button>
                         )}
 
                         <motion.button
@@ -348,7 +363,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                           className="min-h-[36px] px-3 rounded-full bg-white text-[#0A0A0A] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
                         >
                           <Undo2 className="w-3.5 h-3.5 shrink-0" />
-                          <span>Undo</span>
+                          <span>{copy.isHindi ? 'वापस' : 'Undo'}</span>
                         </motion.button>
 
                         <button
@@ -368,7 +383,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
                       transition={{ duration: 0.14 }}
-                      className="flex items-center justify-between gap-2"
+                      className="flex items-center justify-between gap-1.5 min-w-0"
                     >
                       {/* Zone 1: Minimal Monochrome Store Switcher Pill */}
                       <motion.button
@@ -376,13 +391,19 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                         transition={SNAPPY_SPRING}
                         type="button"
                         aria-label={`${headerTitle} — Switch profile`}
-                        title={isGuestMode ? 'Saved on device' : 'Cloud Synced'}
+                        title={
+                          isGuestMode
+                            ? copy.isHindi
+                              ? 'फोन में सुरक्षित'
+                              : 'Saved on device'
+                            : copy.backupActive
+                        }
                         onClick={() => {
                           haptics.tap();
                           setIslandExpanded(false);
                           onOpenBusinessSwitcher();
                         }}
-                        className="liquid-glass min-h-[44px] pl-1.5 pr-3 py-1 rounded-full inline-flex items-center gap-2 min-w-0 text-left"
+                        className="liquid-glass min-h-[44px] pl-1.5 pr-2.5 py-1 rounded-full inline-flex items-center gap-1.5 min-w-0 max-w-full text-left"
                       >
                         <div className="relative w-7 h-7 rounded-full overflow-hidden shrink-0 bg-[var(--surface-subtle)] border border-[var(--glass-border)] grayscale contrast-125">
                           <Image
@@ -395,14 +416,14 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                           />
                         </div>
                         <div className="flex items-center gap-1 min-w-0">
-                          <span className="font-display text-[13px] font-semibold truncate max-w-[130px] sm:max-w-[190px] text-[var(--ink)]">
+                          <span className="font-display text-[13px] font-semibold truncate max-w-[110px] min-[390px]:max-w-[140px] sm:max-w-[200px] text-[var(--ink)]">
                             {headerTitle}
                           </span>
                           <ChevronDown className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
                         </div>
                       </motion.button>
 
-                      {/* Zone 2: Scroll-Linked Docked Net Balance Readout */}
+                      {/* Zone 2: Scroll-Linked Docked Net Balance Readout (hidden when not docked to save 360px width) */}
                       <motion.button
                         type="button"
                         aria-label="Toggle live balance summary"
@@ -419,7 +440,9 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                           haptics.tap();
                           setIslandExpanded((v) => !v);
                         }}
-                        className="liquid-glass min-h-[40px] max-w-[128px] px-3 rounded-full text-[var(--ink)] inline-flex items-center gap-1 text-xs font-semibold font-tabular shrink-0 whitespace-nowrap truncate"
+                        className={`liquid-glass min-h-[40px] max-w-[108px] px-2.5 rounded-full text-[var(--ink)] items-center gap-1 text-xs font-semibold font-tabular shrink-0 whitespace-nowrap truncate ${
+                          isHeroDocked || islandExpanded ? 'inline-flex' : 'hidden'
+                        }`}
                       >
                         <span
                           className={`truncate ${
@@ -440,7 +463,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                       </motion.button>
 
                       {/* Zone 3: Minimal Monochrome Search + Account Orbs (44x44px touch targets) */}
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0">
                         <motion.button
                           type="button"
                           whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
@@ -477,25 +500,28 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                 </AnimatePresence>
               </motion.div>
 
-              {/* Multi-Mode Workspace Strip (Only when user enables 2+ modes & NOT searching) */}
-              {personaPrefs.categories.length > 1 && (
+              {/* Multi-Mode Workspace Strip (Only when user enables 2+ active modes & NOT searching) */}
+              {personaPrefs.categories.filter((c) => !isPersonaComingSoon(c)).length > 1 && (
                 <div
                   aria-label="Active workspace mode switcher"
                   className="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-0.5"
                 >
-                  {personaPrefs.categories.map((catId) => {
-                    const meta = PERSONA_OPTIONS.find((o) => o.id === catId);
-                    if (!meta) return null;
-                    const isActive = personaPrefs.activeFocus === catId;
-                    return (
-                      <button
-                        key={catId}
-                        type="button"
-                        aria-pressed={isActive}
-                        onClick={() => {
-                          haptics.tap();
-                          onSwitchPersonaFocus(catId);
-                        }}
+                  {personaPrefs.categories
+                    .filter((catId) => !isPersonaComingSoon(catId))
+                    .map((catId) => {
+                      const meta = PERSONA_OPTIONS.find((o) => o.id === catId);
+                      if (!meta) return null;
+                      const isActive = personaPrefs.activeFocus === catId;
+                      return (
+                        <button
+                          key={catId}
+                          type="button"
+                          aria-pressed={isActive}
+                          onClick={() => {
+                            if (isPersonaComingSoon(catId)) return;
+                            haptics.tap();
+                            onSwitchPersonaFocus(catId);
+                          }}
                         className={`relative min-h-[34px] px-3.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 active:scale-95 transition-colors ${
                           isActive
                             ? 'text-[var(--brand-fg)]'
@@ -509,7 +535,9 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                             className="absolute inset-0 rounded-full bg-[var(--brand)] shadow-xs"
                           />
                         )}
-                        <span className="relative z-10">{meta.badge}</span>
+                        <span className="relative z-10">
+                          {localizeWorkspaceLabel(catId, language)}
+                        </span>
                       </button>
                     );
                   })}
@@ -522,7 +550,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                     aria-label="Edit workspaces"
                     className="min-h-[34px] px-3 rounded-full liquid-glass text-[11px] font-bold text-[var(--ink-muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0 active:scale-95 transition"
                   >
-                    Workspaces
+                    {copy.workspaces}
                   </button>
                 </div>
               )}
@@ -607,7 +635,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                 className="min-h-[40px] px-3.5 rounded-full bg-[var(--surface-subtle)] text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] inline-flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>Workspaces</span>
+                <span>{copy.workspaces}</span>
               </button>
 
               <button
@@ -620,7 +648,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                 className="min-h-[40px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap active:scale-95 transition"
               >
                 <ChevronUp className="w-3.5 h-3.5" />
-                <span>Back to Top</span>
+                <span>{copy.isHindi ? 'ऊपर' : 'Back to Top'}</span>
               </button>
             </div>
           </motion.div>

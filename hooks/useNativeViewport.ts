@@ -102,19 +102,13 @@ export function useNativeViewport(): NativeViewportState {
       const measured = measureEnvSafeInsets();
       const sysBars = readSystemBarsCssInsets();
 
-      let computedTop = measured.top;
-      if (sysBars.hasTop) {
-        computedTop = Math.max(measured.top, sysBars.top);
-      } else if (androidNative && measured.top <= 0) {
-        computedTop = 28;
-      }
+      const computedTop = sysBars.hasTop
+        ? Math.max(measured.top, sysBars.top)
+        : measured.top;
 
-      let computedBottom = measured.bottom;
-      if (sysBars.hasBottom) {
-        computedBottom = Math.max(measured.bottom, sysBars.bottom);
-      } else if (androidNative && measured.bottom <= 0) {
-        computedBottom = 16;
-      }
+      const computedBottom = sysBars.hasBottom
+        ? Math.max(measured.bottom, sysBars.bottom)
+        : measured.bottom;
 
       setSafeTop(computedTop);
       setSafeBottom(computedBottom);

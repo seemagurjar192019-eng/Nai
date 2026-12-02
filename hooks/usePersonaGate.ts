@@ -9,7 +9,7 @@ import {
   type PersonaCapabilities,
   type PersonaPrefs,
 } from '@/lib/persona';
-import type { LedgerAccount, LedgerTransaction } from '@/types';
+import type { LanguageCode, LedgerAccount, LedgerTransaction } from '@/types';
 
 export interface PersonaGateResult {
   adaptation: PersonaAdaptation;
@@ -26,16 +26,17 @@ export function usePersonaGate(
   prefs: PersonaPrefs,
   accounts: LedgerAccount[],
   transactions: LedgerTransaction[],
-  showAll: boolean
+  showAll: boolean,
+  language: LanguageCode = 'en'
 ): PersonaGateResult {
   const adaptation = useMemo(
-    () => getPersonaAdaptation(prefs.categories, prefs.activeFocus),
-    [prefs.categories, prefs.activeFocus]
+    () => getPersonaAdaptation(prefs.categories, prefs.activeFocus, language),
+    [prefs.categories, prefs.activeFocus, language]
   );
 
   const capabilities = useMemo(
-    () => getPersonaCapabilities(adaptation.activeFocus),
-    [adaptation.activeFocus]
+    () => getPersonaCapabilities(adaptation.activeFocus, language),
+    [adaptation.activeFocus, language]
   );
 
   const scopedAccounts = useMemo(() => {

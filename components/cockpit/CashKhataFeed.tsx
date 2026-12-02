@@ -27,6 +27,7 @@ import {
 import {
   formatDateTime,
   formatINR,
+  getAppCopy,
   getLocalDateKey,
   getUIStrings,
   isValidIndianMobile,
@@ -197,13 +198,14 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
   onOpenDailySummary,
 }) => {
   const t = getUIStrings(language);
+  const copy = getAppCopy(language);
   const activeAdaptation = useMemo(
-    () => personaAdaptation || getPersonaAdaptation(['kirana'], 'kirana'),
-    [personaAdaptation]
+    () => personaAdaptation || getPersonaAdaptation(['personal'], 'personal', language),
+    [personaAdaptation, language]
   );
   const capabilities = useMemo(
-    () => capabilitiesProp || getPersonaCapabilities(activeAdaptation.activeFocus),
-    [capabilitiesProp, activeAdaptation.activeFocus]
+    () => capabilitiesProp || getPersonaCapabilities(activeAdaptation.activeFocus, language),
+    [capabilitiesProp, activeAdaptation.activeFocus, language]
   );
   const prefersReducedMotion = useReducedMotion();
   const fallbackSkew = useMotionValue(0);
@@ -587,6 +589,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               hideBalance={hideBalance}
               capabilities={capabilities}
               personaAdaptation={activeAdaptation}
+              language={language}
               heroOpacity={heroOpacity}
               heroScale={heroScale}
               heroY={heroY}
@@ -615,7 +618,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5 stroke-[2.2] shrink-0" />
-                  <span className="truncate">Quick Entry</span>
+                  <span className="truncate">{copy.isHindi ? 'नई एंट्री' : 'Quick Entry'}</span>
                 </motion.button>
 
                 <motion.button
@@ -629,7 +632,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
                 >
                   <Camera className="w-3.5 h-3.5 stroke-[1.9] shrink-0" />
-                  <span className="truncate">Scan Bill</span>
+                  <span className="truncate">{copy.isHindi ? 'बिल स्कैन' : 'Scan Bill'}</span>
                 </motion.button>
 
                 {capabilities.showGalla ? (
@@ -644,7 +647,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
                   >
                     <Wallet className="w-3.5 h-3.5 stroke-[1.9] shrink-0" />
-                    <span className="truncate">Cashbook</span>
+                    <span className="truncate">{copy.isHindi ? 'गल्ला' : 'Cashbook'}</span>
                   </motion.button>
                 ) : (
                   <motion.button
@@ -658,7 +661,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
                   >
                     <Repeat className="w-3.5 h-3.5 stroke-[1.9] shrink-0" />
-                    <span className="truncate">Dues</span>
+                    <span className="truncate">{copy.overdue}</span>
                   </motion.button>
                 )}
               </div>
@@ -731,7 +734,13 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
             <div className="flex items-center justify-between gap-2 px-1">
               <h2 className="font-display text-xs font-medium tracking-normal text-[var(--ink-muted)] inline-flex items-baseline gap-1">
                 <span className="font-tabular">{filteredAccounts.length}</span>
-                <span>{filteredAccounts.length === 1 ? 'Match' : 'Matches'}</span>
+                <span>
+                  {copy.isHindi
+                    ? 'परिणाम'
+                    : filteredAccounts.length === 1
+                      ? 'Match'
+                      : 'Matches'}
+                </span>
               </h2>
             </div>
           ) : capabilities.focus === 'personal' ? (
@@ -739,10 +748,10 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
                 {(
                   [
-                    { id: 'all', label: 'All' },
-                    { id: 'get', label: 'You Will Get' },
-                    { id: 'give', label: 'You Will Give' },
-                    { id: 'settled', label: 'Settled' },
+                    { id: 'all', label: copy.all },
+                    { id: 'get', label: copy.isHindi ? copy.receivable : 'You Will Get' },
+                    { id: 'give', label: copy.isHindi ? copy.payable : 'You Will Give' },
+                    { id: 'settled', label: copy.settled },
                   ] as const
                 ).map((tab) => {
                   const active = personalFilter === tab.id;
@@ -771,22 +780,28 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                 transition={SPRING_FAST}
                 type="button"
                 onClick={() => handleOpenAddModal('customer')}
-                aria-label="Add Person"
+                aria-label={copy.add}
                 className="min-h-[38px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs"
               >
                 <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
-                <span>Add</span>
+                <span>{copy.add}</span>
               </motion.button>
             </div>
           ) : (
             <div className="flex items-center justify-between gap-2 px-1">
               <h2 className="font-display text-xs font-medium tracking-normal text-[var(--ink-muted)] inline-flex items-baseline gap-1">
                 {segment === 'galla' ? (
-                  'Today in Cashbook'
+                  copy.isHindi ? 'आज का गल्ला' : 'Today in Cashbook'
                 ) : (
                   <>
                     <span className="font-tabular">{filteredAccounts.length}</span>
-                    <span>{filteredAccounts.length === 1 ? 'Party' : 'Parties'}</span>
+                    <span>
+                      {copy.isHindi
+                        ? copy.contacts
+                        : filteredAccounts.length === 1
+                          ? 'Party'
+                          : 'Parties'}
+                    </span>
                   </>
                 )}
               </h2>
@@ -808,7 +823,13 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   }`}
                 >
                   <Filter className="w-3.5 h-3.5 stroke-[1.9]" />
-                  <span>{hasSecondaryFilter ? activeFilterLabel : 'Filter'}</span>
+                  <span>
+                    {hasSecondaryFilter
+                      ? activeFilterLabel
+                      : copy.isHindi
+                        ? 'फ़िल्टर'
+                        : 'Filter'}
+                  </span>
                 </motion.button>
 
                 <motion.button
@@ -824,7 +845,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
-                  <span>Add</span>
+                  <span>{copy.add}</span>
                 </motion.button>
               </div>
             </div>
@@ -966,12 +987,18 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
 
                 <div className="space-y-0.5 sm:space-y-1">
                   <h1 className="font-display text-base sm:text-lg font-semibold tracking-[-0.01em] text-[var(--ink)]">
-                    {capabilities.focus === 'personal' ? 'Start your personal ledger' : 'Start your business ledger'}
+                    {copy.isHindi
+                      ? 'अपना खाता शुरू करें'
+                      : capabilities.focus === 'personal'
+                        ? 'Start your personal ledger'
+                        : 'Start your business ledger'}
                   </h1>
                   <p className="text-xs sm:text-[13px] font-normal text-[var(--ink-muted)] max-w-[300px] leading-snug">
-                    {capabilities.focus === 'personal'
-                      ? 'Add a contact manually or speak an entry hands-free.'
-                      : 'Add your first customer or supplier, or speak an entry hands-free.'}
+                    {copy.isHindi
+                      ? 'पहली पार्टी जोड़ें या नीचे बोलें दबाकर एंट्री करें।'
+                      : capabilities.focus === 'personal'
+                        ? 'Add a contact manually or speak an entry hands-free.'
+                        : 'Add your first customer or supplier, or speak an entry hands-free.'}
                   </p>
                 </div>
 
@@ -989,7 +1016,11 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   >
                     <UserPlus className="w-4 h-4 shrink-0 stroke-[2]" />
                     <span>
-                      {capabilities.focus === 'personal' ? 'Add First Contact' : 'Add First Party'}
+                      {copy.isHindi
+                        ? t.addCustomer
+                        : capabilities.focus === 'personal'
+                          ? 'Add First Contact'
+                          : 'Add First Party'}
                     </span>
                   </motion.button>
 
@@ -1004,17 +1035,17 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     className="min-h-[44px] px-4 rounded-full bg-[var(--surface)] border border-[var(--glass-border)] text-[var(--ink)] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
                   >
                     <Mic className="w-3.5 h-3.5 shrink-0 stroke-[2]" />
-                    <span>Speak Entry</span>
+                    <span>{copy.speak}</span>
                   </motion.button>
                 </div>
 
                 <div className="pt-2 border-t border-[var(--glass-border)] w-full max-w-[340px] flex items-center justify-center gap-2 text-[11px] font-medium text-[var(--ink-muted)]">
                   <ShieldCheck className="w-3.5 h-3.5 text-[var(--ink)] shrink-0" />
-                  <span>AES-256 Encrypted</span>
+                  <span>{copy.isHindi ? 'फोन में सुरक्षित' : 'Saved on phone'}</span>
                   <span aria-hidden="true">·</span>
-                  <span>GST Ready</span>
+                  <span>{copy.isHindi ? 'ऑफलाइन' : 'Offline Ready'}</span>
                   <span aria-hidden="true">·</span>
-                  <span>WhatsApp Slips</span>
+                  <span>{copy.isHindi ? 'WhatsApp पर्ची' : 'WhatsApp Slips'}</span>
                 </div>
               </motion.div>
             ) : filteredAccounts.length === 0 ? (
@@ -1289,7 +1320,13 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   }`}
                 >
                   <ArrowUp className="w-4 h-4 shrink-0" />
-                  <span>{capabilities.focus === 'personal' ? 'You Gave ₹' : 'Credit (Given)'}</span>
+                  <span>
+                    {copy.isHindi
+                      ? `${copy.credit} ₹`
+                      : capabilities.focus === 'personal'
+                        ? 'You Gave ₹'
+                        : 'Credit (Given)'}
+                  </span>
                 </motion.button>
                 <motion.button
                   whileTap={{ scale: 0.94, y: 1 }}
@@ -1306,7 +1343,13 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   }`}
                 >
                   <ArrowDown className="w-4 h-4 shrink-0" />
-                  <span>{capabilities.focus === 'personal' ? 'You Got ₹' : 'Received'}</span>
+                  <span>
+                    {copy.isHindi
+                      ? `${copy.received} ₹`
+                      : capabilities.focus === 'personal'
+                        ? 'You Got ₹'
+                        : 'Received'}
+                  </span>
                 </motion.button>
               </div>
 
@@ -1438,7 +1481,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   value={quickNote}
                   onChange={(e) => setQuickNote(e.target.value)}
                   placeholder={activeAdaptation.quickNotePlaceholder}
-                  className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-xs font-semibold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
+                  className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-base font-semibold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
                 />
 
                 {capabilities.showGalla && (
@@ -1754,7 +1797,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   type="date"
                   value={newDueDate}
                   onChange={(e) => setNewDueDate(e.target.value)}
-                  className="w-full min-h-[48px] rounded-2xl bg-[var(--app-bg)] px-3 text-sm font-tabular text-[var(--ink)] outline-none"
+                  className="w-full min-h-[48px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-tabular text-[var(--ink)] outline-none"
                 />
               </div>
               <div>
@@ -1767,7 +1810,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   value={newCreditLimit}
                   onChange={(e) => setNewCreditLimit(e.target.value)}
                   placeholder="5000"
-                  className="w-full min-h-[48px] rounded-2xl bg-[var(--app-bg)] px-3 text-sm font-tabular font-bold text-[var(--ink)] outline-none"
+                  className="w-full min-h-[48px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-tabular font-bold text-[var(--ink)] outline-none"
                 />
               </div>
             </div>

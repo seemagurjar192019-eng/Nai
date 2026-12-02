@@ -43,18 +43,21 @@ import {
   type LoanDirection,
   type PaymentAllocation,
 } from '@/lib/interest-store';
-import { formatINR } from '@/lib/i18n';
+import { formatINR, getAppCopy } from '@/lib/i18n';
+import { openExternalNativeUrl } from '@/lib/native-permissions';
 import { haptics } from '@/utils/haptics';
-import type { LedgerAccount } from '@/types';
+import type { LanguageCode, LedgerAccount } from '@/types';
 
 export interface InterestViewProps {
   accounts: LedgerAccount[];
+  language?: LanguageCode;
   onOpenVoice?: () => void;
 }
 
 type FilterTab = 'all' | 'given' | 'taken' | 'overdue' | 'settled';
 
-export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
+export const InterestView: React.FC<InterestViewProps> = ({ accounts, language = 'en' }) => {
+  const copy = getAppCopy(language);
   const [loans, setLoans] = useState<InterestLoan[]>(() => loadInterestLoans());
   const [activeFilter, setActiveFilter] = useState<FilterTab>('all');
   const [selectedPersonKey, setSelectedPersonKey] = useState<string | null>(null);
@@ -398,10 +401,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
 
     if (typeof navigator !== 'undefined' && navigator.share) {
       navigator.share({ title: 'Interest Statement', text }).catch(() => {
-        window.location.href = url;
+        void openExternalNativeUrl(url);
       });
     } else {
-      window.location.href = url;
+      void openExternalNativeUrl(url);
     }
   };
 
@@ -878,11 +881,12 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
           <div className="flex items-center justify-between gap-2 px-1">
             <div>
               <h1 className="font-display text-lg font-bold tracking-tight text-[var(--ink)]">
-                Interest Book
+                {copy.isHindi ? 'ब्याज खाता' : 'Interest Book'}
               </h1>
               <p className="text-xs text-[var(--ink-muted)]">
-                {portfolio.activeCount} active {portfolio.activeCount === 1 ? 'loan' : 'loans'} ·{' '}
-                {personGroups.length} {personGroups.length === 1 ? 'person' : 'people'}
+                {copy.isHindi
+                  ? `${portfolio.activeCount} सक्रिय · ${personGroups.length} ${copy.contacts}`
+                  : `${portfolio.activeCount} active ${portfolio.activeCount === 1 ? 'loan' : 'loans'} · ${personGroups.length} ${personGroups.length === 1 ? 'person' : 'people'}`}
               </p>
             </div>
             <button
@@ -894,7 +898,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
               className="min-h-[40px] px-3.5 rounded-full bg-white text-black text-xs font-bold inline-flex items-center gap-1.5 active:scale-95 transition shadow-lg shadow-white/10"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" />
-              <span>Add Loan</span>
+              <span>{copy.isHindi ? 'जोड़ें' : 'Add Loan'}</span>
             </button>
           </div>
 
@@ -903,7 +907,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
             <div className="grid grid-cols-2 gap-3 border-b border-white/5 pb-3">
               <div>
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block">
-                  Total Principal
+                  {copy.isHindi ? 'मूलधन' : 'Total Principal'}
                 </span>
                 <span className="font-display text-base sm:text-lg font-bold text-white mt-0.5 block truncate">
                   ₹{portfolio.totalPrincipal.toLocaleString('en-IN')}
@@ -911,7 +915,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
               </div>
               <div>
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block">
-                  Live Interest Accrued
+                  {copy.isHindi ? 'ब्याज' : 'Live Interest Accrued'}
                 </span>
                 <span className="font-display text-base sm:text-lg font-bold text-emerald-400 mt-0.5 block truncate">
                   +₹{portfolio.totalLiveInterest.toLocaleString('en-IN')}
@@ -922,10 +926,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
             <div className="flex items-baseline justify-between pt-1">
               <div>
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block">
-                  Total Portfolio Due
+                  {copy.isHindi ? 'कुल बाकी' : 'Total Portfolio Due'}
                 </span>
                 <span className="text-[10px] text-emerald-400">
-                  +{formatINR(portfolio.totalDailyRate)}/day
+                  +{formatINR(portfolio.totalDailyRate)}/{copy.isHindi ? 'दिन' : 'day'}
                 </span>
               </div>
               <span className="font-display text-2xl font-extrabold text-white">
@@ -938,11 +942,11 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
             {(
               [
-                { id: 'all', label: 'All' },
-                { id: 'given', label: 'Given (Lent)' },
-                { id: 'taken', label: 'Taken (Borrowed)' },
-                { id: 'overdue', label: 'Overdue' },
-                { id: 'settled', label: 'Settled' },
+                { id: 'all', label: copy.all },
+                { id: 'given', label: copy.isHindi ? 'दिया' : 'Given (Lent)' },
+                { id: 'taken', label: copy.isHindi ? 'लिया' : 'Taken (Borrowed)' },
+                { id: 'overdue', label: copy.overdue },
+                { id: 'settled', label: copy.settled },
               ] as const
             ).map((tab) => {
               const active = activeFilter === tab.id;
@@ -1064,7 +1068,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
       {/* MODAL 1: Add New Interest Loan */}
       <AnimatePresence>
         {showAddModal && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-sm">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75">
             <motion.div
               initial={{ opacity: 0, y: 100 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1286,7 +1290,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
       {/* MODAL 2: Smart Receive / Make Payment (Multi-Loan Selector + 3-Way Allocation) */}
       <AnimatePresence>
         {showPaymentSheet && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-sm">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75">
             <motion.div
               initial={{ opacity: 0, y: 100 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1524,7 +1528,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
       {/* MODAL 3: Top Up Principal */}
       <AnimatePresence>
         {showAddPrincipalModal && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-sm">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75">
             <motion.div
               initial={{ opacity: 0, y: 100 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1603,7 +1607,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
       {/* MODAL 4: Revise Interest Rate */}
       <AnimatePresence>
         {showReviseRateModal && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-sm">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75">
             <motion.div
               initial={{ opacity: 0, y: 100 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1725,7 +1729,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
       {/* MODAL 5: Pause / Resume Interest From Date */}
       <AnimatePresence>
         {showPauseModal && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
             <motion.div
               initial={{ opacity: 0, scale: 0.94 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -1784,7 +1788,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
       {/* MODAL 6: Settle & Waive Off Remaining Balance */}
       <AnimatePresence>
         {showSettleModal && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75">
             <motion.div
               initial={{ opacity: 0, y: 100 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1887,7 +1891,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts }) => {
       {/* CONFIRMATION DIALOG: Delete Loan */}
       <AnimatePresence>
         {deleteTargetLoan && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
             <motion.div
               initial={{ opacity: 0, scale: 0.94 }}
               animate={{ opacity: 1, scale: 1 }}

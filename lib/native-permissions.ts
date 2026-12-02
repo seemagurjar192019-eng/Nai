@@ -279,3 +279,52 @@ function base64ToBlob(base64: string, mimeType: string): Blob {
   const byteArray = new Uint8Array(byteNumbers);
   return new Blob([byteArray], { type: mimeType });
 }
+
+/**
+ * Safely opens external links (WhatsApp, UPI apps, phone dialer, SMS, or external web pages)
+ * cleanly across Capacitor Android/iOS builds and browsers without calling window.open.
+ */
+export async function openExternalNativeUrl(rawUrl: string): Promise<void> {
+  const url = String(rawUrl || '').trim();
+  if (!url || url === '#' || typeof window === 'undefined') return;
+
+  const isTelOrSmsOrUpi = /^(tel:|sms:|mailto:|upi:|whatsapp:)/i.test(url);
+  const isWhatsAppWeb = /^https:\/\/(?:wa\.me|api\.whatsapp\.com)\b/i.test(url);
+
+  if (Capacitor.isNativePlatform()) {
+    if (!isTelOrSmsOrUpi && !isWhatsAppWeb && /^https?:\/\//i.test(url)) {
+      try {
+        const { Browser } = await import('@capacitor/browser');
+        await Browser.open({ url });
+        return;
+      } catch {
+        // Fallback to anchor launch below
+      }
+    }
+    try {
+      window.location.href = url;
+      return;
+    } catch {
+      // Fallback below
+    }
+  }
+
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    if (!isTelOrSmsOrUpi) {
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    }
+    document.body.appendChild(a);
+    a.click();
+    window.setTimeout(() => {
+      if (a.parentNode) a.parentNode.removeChild(a);
+    }, 300);
+  } catch {
+    if (isTelOrSmsOrUpi) {
+      window.location.href = url;
+    }
+  }
+}
+

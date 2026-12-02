@@ -305,9 +305,9 @@ describe('Security Hardening Helpers (CSV, JSON Backup, Image Magic Bytes, API B
     const nowMs = new Date(2026, 4, 15, 17, 0, 0).getTime();
     const todayIso = new Date(2026, 4, 15, 16, 10, 0).toISOString();
     const yestIso = new Date(2026, 4, 14, 11, 30, 0).toISOString();
-    assert.equal(formatLastBackupLabel(null, nowMs), 'Last backup: Not backed up yet');
-    assert.match(formatLastBackupLabel(todayIso, nowMs), /^Last backup: Today 4:10\s*PM$/);
-    assert.match(formatLastBackupLabel(yestIso, nowMs), /^Last backup: Yesterday 11:30\s*AM$/);
+    assert.equal(formatLastBackupLabel(null, nowMs), 'Backup: Not yet');
+    assert.match(formatLastBackupLabel(todayIso, nowMs), /^Backup: Today 4:10\s*PM$/);
+    assert.match(formatLastBackupLabel(yestIso, nowMs), /^Backup: Yesterday 11:30\s*AM$/);
 
     assert.equal(getLastBackupAt(), null);
     recordLastBackupAt(todayIso);

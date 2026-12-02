@@ -6,6 +6,7 @@ import {
   getPersonaAdaptation,
   getPersonaCapabilities,
   getTimeGreeting,
+  isPersonaComingSoon,
   normalizePersonaPrefs,
 } from './persona';
 import type { PersonaContext } from './types';
@@ -18,31 +19,37 @@ describe('Persona Adaptation & Greeting Helpers', () => {
     assert.equal(getTimeGreeting(1), 'Good Evening');
   });
 
-  it('normalizes multi-select persona preferences with safe fallback', () => {
+  it('normalizes persona preferences with Personal default and Coming Soon gating for Store/Wholesale', () => {
     const fallback = normalizePersonaPrefs(undefined);
     assert.equal(fallback.onboarded, false);
-    assert.deepEqual(fallback.categories, ['kirana']);
-    assert.equal(fallback.activeFocus, 'kirana');
+    assert.deepEqual(fallback.categories, ['personal']);
+    assert.equal(fallback.activeFocus, 'personal');
+
+    assert.equal(isPersonaComingSoon('kirana'), true);
+    assert.equal(isPersonaComingSoon('wholesale'), true);
+    assert.equal(isPersonaComingSoon('personal'), false);
+    assert.equal(isPersonaComingSoon('mandi'), false);
 
     const multi = normalizePersonaPrefs({
       onboarded: true,
-      categories: ['mandi', 'wholesale', 'mandi'],
+      categories: ['mandi', 'wholesale', 'kirana', 'personal', 'mandi'],
       activeFocus: 'mandi',
     });
     assert.equal(multi.onboarded, true);
-    assert.deepEqual(multi.categories, ['mandi', 'wholesale']);
+    assert.deepEqual(multi.categories, ['mandi', 'personal']);
     assert.equal(multi.activeFocus, 'mandi');
 
-    const fixedFocus = normalizePersonaPrefs({
+    const blockedOnly = normalizePersonaPrefs({
       onboarded: true,
-      categories: ['personal'],
+      categories: ['kirana', 'wholesale'],
       activeFocus: 'wholesale',
     });
-    assert.equal(fixedFocus.activeFocus, 'personal');
+    assert.deepEqual(blockedOnly.categories, ['personal']);
+    assert.equal(blockedOnly.activeFocus, 'personal');
   });
 
-  it('adapts voice hints and quick notes per selected category', () => {
-    const agri = getPersonaAdaptation(['mandi', 'kirana'], 'mandi');
+  it('adapts voice hints and quick notes per selected category while preserving Store/Wholesale code', () => {
+    const agri = getPersonaAdaptation(['mandi', 'personal'], 'mandi');
     assert.equal(agri.focusBadge, 'Agriculture');
     assert.ok(agri.voiceSamples.some((s) => s.toLowerCase().includes('wheat')));
     assert.ok(agri.quickNotePresets.some((p) => p.toLowerCase().includes('fertilizer')));

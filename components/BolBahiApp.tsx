@@ -8,80 +8,64 @@ import {
   GoogleAuthProvider,
   isSignInWithEmailLink,
   onAuthStateChanged,
-  PhoneAuthProvider,
-  reauthenticateWithCredential,
-  reauthenticateWithPopup,
-  RecaptchaVerifier,
   sendSignInLinkToEmail,
+  signInWithCredential,
   signInWithEmailLink,
-  signInWithPhoneNumber,
   signInWithPopup,
   signInWithRedirect,
   signOut,
-  type ConfirmationResult,
   type User,
 } from 'firebase/auth';
+import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import {
   AlertTriangle,
   ArrowLeft,
   Lock,
+  ShieldCheck,
   X,
 } from 'lucide-react';
-import { indianMobileSchema, otpCodeSchema } from '@/lib/design-system';
 import {
-  base64ToBytes,
-  bytesToBase64,
   clearDeviceDekBytes,
-  generateDekBytes,
   getOrCreateDeviceDekBytes,
   importDekKey,
-  persistDeviceDekBytes,
-  unwrapDekAutoForUid,
-  unwrapDekWithPin,
-  wrapDekAutoForUid,
-  wrapDekWithPin,
-  type VaultKeyEnvelope,
 } from '@/lib/e2ee';
-import { auth, testConnection } from '@/lib/firebase';
 import {
-  addCashbookEntry,
-  addTransactionAtomic,
-  clearBusinessData,
-  convertQuoteToBill,
-  createAccount,
-  createBusiness,
-  deleteAccountWithTransactions,
-  deleteBillDocument,
-  deleteBusinessCascade,
-  deleteCashbookEntry,
-  deleteStaffMember,
-  deleteStockItem,
-  deleteTransactionAtomic,
-  deleteUserAccountCascade,
-  getUserProfile,
-  getVaultKeyEnvelope,
-  mergeAccountsInCloud,
-  recordActivityLog,
-  restoreBusinessBackup,
-  restoreTransactionAtomic,
-  saveBillDocument,
-  saveStaffMember,
-  saveStockItem,
-  saveVaultKeyEnvelope,
-  subscribeAccounts,
-  subscribeActivityLogs,
-  subscribeBills,
-  subscribeBusinesses,
-  subscribeCashbookEntries,
-  subscribeStaffMembers,
-  subscribeStockItems,
-  subscribeTransactions,
-  updateAccountMeta,
-  updateBusiness,
-  updateTransactionAtomic,
-  upsertUserProfile,
-} from '@/lib/firestore-service';
+  auth,
+  createGoogleDriveProvider,
+} from '@/lib/firebase';
+import {
+  DriveAuthError,
+  buildUnifiedDeviceBackup,
+  clearMemoryGoogleAccessToken,
+  countBackupRecords,
+  createNativeOAuthState,
+  decryptUnifiedBackupPayload,
+  deleteAppDataBackupFile,
+  downloadEncryptedAppDataBackup,
+  encryptUnifiedBackupPayload,
+  findAppDataBackupFile,
+  getMemoryGoogleAccessToken,
+  hasLocalBackupRecords,
+  mergeUnifiedDeviceSnapshots,
+  setMemoryGoogleAccessToken,
+  uploadEncryptedAppDataBackup,
+  verifyNativeOAuthState,
+  type RemoteBackupFileMeta,
+  type UcredUnifiedBackupSnapshot,
+} from '@/lib/drive-backup';
+import {
+  AGRI_CHANGED_EVENT,
+  AGRI_SUNLIGHT_STORAGE_KEY,
+  loadAgriState,
+  saveAgriState,
+} from '@/lib/agriculture-store';
+import {
+  INTEREST_LOANS_EVENT,
+  loadInterestLoans,
+  saveInterestLoans,
+} from '@/lib/interest-store';
+import { getLastBackupAt, recordLastBackupAt } from '@/lib/security';
 import {
   GUEST_OWNER_ID,
   GUEST_VAULT_STORAGE_KEY,
@@ -120,9 +104,12 @@ import {
   buildTransactionSlipMessage,
   buildWhatsAppUrl,
   formatINR,
+  formatLastBackupLabel,
+  getAppCopy,
   getLocalDateKey,
-  getUIStrings,
   hashPinForUid,
+  maskContactIdentifier,
+  normalizeLanguageCode,
   speakHinglish,
   stopSpeaking,
 } from '@/lib/i18n';
@@ -142,20 +129,15 @@ import type {
   AppNotificationItem,
   AppearanceMode,
   BillDocType,
-  BillDocument,
   BillLineItem,
   BillPaymentStatus,
   BillTemplateId,
   Business,
-  CashbookEntry,
   CashbookMode,
   LanguageCode,
   LedgerAccount,
   LedgerTransaction,
-  StaffMember,
-  StockItem,
   TxDirection,
-  UserProfile,
 } from '@/lib/types';
 import type { MainTab } from '@/types';
 import { useBackStack } from '@/hooks/useBackStack';
@@ -168,12 +150,12 @@ import { useVaultSecurity } from '@/hooks/useVaultSecurity';
 import { haptics } from '@/utils/haptics';
 import {
   getPersonaCapabilities,
+  isPersonaComingSoon,
   loadPersonaPrefs,
   savePersonaPrefs,
   type PersonaCategoryId,
   type PersonaPrefs,
 } from '@/lib/persona';
-import { AGRI_SUNLIGHT_STORAGE_KEY } from '@/lib/agriculture-store';
 import { AgricultureDealersView } from './agriculture/AgricultureDealersView';
 import { AgricultureHomeView } from './agriculture/AgricultureHomeView';
 import { AgricultureLabourView } from './agriculture/AgricultureLabourView';
@@ -237,11 +219,6 @@ function readPreloginPrefs(): {
   }
 }
 
-function needsRecentSignIn(lastSignInTime?: string): boolean {
-  const lastSignInMs = lastSignInTime ? Date.parse(lastSignInTime) : 0;
-  return !lastSignInMs || Date.now() - lastSignInMs > 4 * 60 * 1000;
-}
-
 function BolBahiAppInner() {
   // Instant Guest Vault loaded synchronously (migrating into AES-256-GCM encrypted vault on mount)
   const [guestVault, setGuestVault] = useState<GuestVaultState>(() => {
@@ -295,56 +272,55 @@ function BolBahiAppInner() {
     [commitGuestVault]
   );
 
-  // Firebase Auth & E2EE Cloud Vault state (completely optional)
+  // Firebase Auth for identity + encrypted Gmail Backup (all active records remain 100% on-device)
   const [user, setUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [cloudDek, setCloudDek] = useState<CryptoKey | null>(null);
   const cloudDekBytesRef = useRef<Uint8Array | null>(null);
-  const [vaultEnvelope, setVaultEnvelope] = useState<VaultKeyEnvelope | null>(null);
-  const [vaultMode, setVaultMode] = useState<'auto' | 'pin'>('auto');
-  const [dekResolvedForUid, setDekResolvedForUid] = useState<string | null>(null);
-  const [cloudVaultUnlockOpen, setCloudVaultUnlockOpen] = useState(false);
-  const [vaultUnlockPin, setVaultUnlockPin] = useState('');
-  const [vaultUnlockError, setVaultUnlockError] = useState('');
-  const [vaultUnlockBusy, setVaultUnlockBusy] = useState(false);
-  const [businesses, setBusinesses] = useState<Business[]>([]);
-  const [businessesLoadedForUid, setBusinessesLoadedForUid] = useState<string | null>(null);
-  const [accounts, setAccounts] = useState<LedgerAccount[]>([]);
-  const [transactions, setTransactions] = useState<LedgerTransaction[]>([]);
-  const [bills, setBills] = useState<BillDocument[]>([]);
-  const [stockItems, setStockItems] = useState<StockItem[]>([]);
-  const [cashbookEntries, setCashbookEntries] = useState<CashbookEntry[]>([]);
-  const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
-  const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
+  const [remoteBackupMeta, setRemoteBackupMeta] = useState<RemoteBackupFileMeta | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupDataVersion, setBackupDataVersion] = useState(0);
+  const [hasDriveAccessToken, setHasDriveAccessToken] = useState(false);
+  const [backupConfirmModal, setBackupConfirmModal] = useState<
+    | null
+    | {
+        kind: 'signin-conflict';
+        uid: string;
+        accessToken: string;
+        remoteMeta: RemoteBackupFileMeta;
+        remoteSnapshot: UcredUnifiedBackupSnapshot;
+        localSnapshot: UcredUnifiedBackupSnapshot;
+      }
+    | {
+        kind: 'overwrite-remote';
+        uid: string;
+        accessToken: string;
+        remoteMeta: RemoteBackupFileMeta;
+      }
+    | {
+        kind: 'restore-replace';
+        uid: string;
+        accessToken: string;
+        remoteMeta: RemoteBackupFileMeta;
+        remoteSnapshot: UcredUnifiedBackupSnapshot;
+      }
+    | {
+        kind: 'delete-remote';
+        uid: string;
+        accessToken: string;
+        remoteMeta: RemoteBackupFileMeta;
+      }
+  >(null);
+  const autoBackupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Optional Multi-Auth Cloud Sync Bottom Sheet state (Google + Email Link + Mobile OTP)
+  // Optional Sign-In Bottom Sheet state (Google/Gmail Backup)
   const [syncSheetOpen, setSyncSheetOpen] = useState(false);
-  const [syncPhoneInput, setSyncPhoneInput] = useState(
-    () => guestVault.profile.mobileNumber || ''
-  );
   const [syncEmailInput, setSyncEmailInput] = useState('');
   const [emailLinkSentTo, setEmailLinkSentTo] = useState('');
-  const [showPhoneOtpInSync, setShowPhoneOtpInSync] = useState(false);
   const [emailConfirmPrompt, setEmailConfirmPrompt] = useState(false);
   const [emailConfirmInput, setEmailConfirmInput] = useState('');
-  const [otpInput, setOtpInput] = useState('');
-  const [otpSentTo, setOtpSentTo] = useState<string | null>(null);
-  const [otpResendCooldown, setOtpResendCooldown] = useState(0);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
   const [syncSuccessMsg, setSyncSuccessMsg] = useState('');
-
-  // OTP re-auth state
-  const [reauthOtpTarget, setReauthOtpTarget] = useState<'delete-account' | 'forgot-pin' | null>(
-    null
-  );
-  const [reauthOtpCode, setReauthOtpCode] = useState('');
-  const [reauthOtpSent, setReauthOtpSent] = useState(false);
-  const [reauthBusy, setReauthBusy] = useState(false);
-  const [reauthError, setReauthError] = useState('');
   const authFlowBusyRef = useRef(false);
-  const confirmationResultRef = useRef<ConfirmationResult | null>(null);
-  const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
 
   // Active Counter Operator (Owner by default or switched Staff/Munim)
   const [activeOperator, setActiveOperator] = useState<ActiveOperator>({
@@ -458,13 +434,9 @@ function BolBahiAppInner() {
   const recentHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingLaunchRef = useRef<{ action?: string | null; tab?: string | null } | null>(null);
 
-  // Determine whether app is currently running in Instant Guest Mode or Cloud Synced Mode
-  const isCloudReady = Boolean(user && businessesLoadedForUid === user.uid && businesses.length > 0);
-  const isGuestMode = !isCloudReady;
+  // Strict privacy invariant: ALL active records remain 100% on-device (even when signed in with Gmail)
 
-  const language: LanguageCode = isGuestMode
-    ? guestVault.profile.language
-    : profile?.language || guestVault.profile.language;
+  const language: LanguageCode = normalizeLanguageCode(guestVault.profile.language);
   const appearance: AppearanceMode = appearancePref;
   const resolvedAppearance: 'light' | 'dark' =
     appearancePref === 'system'
@@ -472,24 +444,15 @@ function BolBahiAppInner() {
         ? 'dark'
         : 'light'
       : appearancePref;
-  const mobileNumber: string = isGuestMode
-    ? guestVault.profile.mobileNumber
-    : profile?.mobileNumber || guestVault.profile.mobileNumber;
-  const appLockPin: string = isGuestMode
-    ? guestVault.profile.appLockPin
-    : profile?.appLockPin || '';
+  const mobileNumber: string = guestVault.profile.mobileNumber;
+  const appLockPin: string = guestVault.profile.appLockPin;
 
-  const activeBusinesses = useMemo(
-    () => (isGuestMode ? guestVault.businesses : businesses),
-    [isGuestMode, guestVault.businesses, businesses]
-  );
+  const activeBusinesses = useMemo(() => guestVault.businesses, [guestVault.businesses]);
 
   const currentBusiness: Business = useMemo(() => {
-    const targetId = isGuestMode
-      ? guestVault.profile.activeBusinessId
-      : profile?.activeBusinessId;
+    const targetId = guestVault.profile.activeBusinessId;
     return activeBusinesses.find((b) => b.id === targetId) || activeBusinesses[0];
-  }, [isGuestMode, guestVault.profile.activeBusinessId, profile?.activeBusinessId, activeBusinesses]);
+  }, [guestVault.profile.activeBusinessId, activeBusinesses]);
 
   const {
     pinUnlocked,
@@ -508,65 +471,44 @@ function BolBahiAppInner() {
     resetDeviceSecurityState,
   } = useVaultSecurity({
     appLockPin,
-    activeLabel: currentBusiness?.name || 'Ucred Shop Owner',
+    activeLabel: currentBusiness?.name || 'Ucred',
     cloudDekBytesRef,
-    isGuestMode,
+    isGuestMode: true,
   });
 
   const activeAccounts = useMemo(
-    () =>
-      isGuestMode
-        ? guestVault.accounts.filter((a) => a.businessId === currentBusiness.id)
-        : accounts,
-    [isGuestMode, guestVault.accounts, currentBusiness.id, accounts]
+    () => guestVault.accounts.filter((a) => a.businessId === currentBusiness.id),
+    [guestVault.accounts, currentBusiness.id]
   );
 
   const activeTransactions = useMemo(
-    () =>
-      isGuestMode
-        ? guestVault.transactions.filter((t) => t.businessId === currentBusiness.id)
-        : transactions,
-    [isGuestMode, guestVault.transactions, currentBusiness.id, transactions]
+    () => guestVault.transactions.filter((t) => t.businessId === currentBusiness.id),
+    [guestVault.transactions, currentBusiness.id]
   );
 
   const activeBills = useMemo(
-    () =>
-      isGuestMode
-        ? guestVault.bills.filter((b) => b.businessId === currentBusiness.id)
-        : bills,
-    [isGuestMode, guestVault.bills, currentBusiness.id, bills]
+    () => guestVault.bills.filter((b) => b.businessId === currentBusiness.id),
+    [guestVault.bills, currentBusiness.id]
   );
 
   const activeStockItems = useMemo(
-    () =>
-      isGuestMode
-        ? guestVault.stockItems.filter((s) => s.businessId === currentBusiness.id)
-        : stockItems,
-    [isGuestMode, guestVault.stockItems, currentBusiness.id, stockItems]
+    () => guestVault.stockItems.filter((s) => s.businessId === currentBusiness.id),
+    [guestVault.stockItems, currentBusiness.id]
   );
 
   const activeCashbookEntries = useMemo(
-    () =>
-      isGuestMode
-        ? guestVault.cashbookEntries.filter((c) => c.businessId === currentBusiness.id)
-        : cashbookEntries,
-    [isGuestMode, guestVault.cashbookEntries, currentBusiness.id, cashbookEntries]
+    () => guestVault.cashbookEntries.filter((c) => c.businessId === currentBusiness.id),
+    [guestVault.cashbookEntries, currentBusiness.id]
   );
 
   const activeStaffMembers = useMemo(
-    () =>
-      isGuestMode
-        ? guestVault.staffMembers.filter((s) => s.businessId === currentBusiness.id)
-        : staffMembers,
-    [isGuestMode, guestVault.staffMembers, currentBusiness.id, staffMembers]
+    () => guestVault.staffMembers.filter((s) => s.businessId === currentBusiness.id),
+    [guestVault.staffMembers, currentBusiness.id]
   );
 
   const activeActivityLogs = useMemo(
-    () =>
-      isGuestMode
-        ? guestVault.activityLogs.filter((l) => l.businessId === currentBusiness.id)
-        : activityLogs,
-    [isGuestMode, guestVault.activityLogs, currentBusiness.id, activityLogs]
+    () => guestVault.activityLogs.filter((l) => l.businessId === currentBusiness.id),
+    [guestVault.activityLogs, currentBusiness.id]
   );
 
   // Strict Persona Feature Gating + Unified Mode-Scoped Records + 60fps Spatial Scroll Physics
@@ -575,7 +517,7 @@ function BolBahiAppInner() {
     capabilities,
     scopedAccounts,
     scopedTransactions,
-  } = usePersonaGate(personaPrefs, activeAccounts, activeTransactions, showAllModes);
+  } = usePersonaGate(personaPrefs, activeAccounts, activeTransactions, showAllModes, language);
 
   const spatialMotion = useSpatialMotion(mainScrollRef);
   const scopedCashflow = useMemo(() => computeNetCashflowSummary(scopedAccounts), [scopedAccounts]);
@@ -584,13 +526,6 @@ function BolBahiAppInner() {
   const [backupTick, setBackupTick] = useState(0);
 
   useEffect(() => subscribeStorageWarnings((evt) => setStorageWarning(evt)), []);
-
-  useEffect(() => {
-    if (offlineSync.isOnline && offlineSync.pendingCount > 0 && isCloudReady) {
-      const id = window.setTimeout(() => offlineSync.clearBusinessQueue(), 1200);
-      return () => clearTimeout(id);
-    }
-  }, [offlineSync, isCloudReady]);
 
   useEffect(() => {
     guestVaultRef.current = guestVault;
@@ -610,25 +545,9 @@ function BolBahiAppInner() {
     };
   }, []);
 
-  useEffect(() => {
-    if (otpResendCooldown <= 0) return;
-    const id = setInterval(() => {
-      setOtpResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => clearInterval(id);
-  }, [otpResendCooldown]);
+  const autoBackupReadyUidRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    return () => {
-      try {
-        recaptchaVerifierRef.current?.clear();
-      } catch {
-        // Ignore cleanup errors
-      }
-    };
-  }, []);
-
-  // Hydrate encrypted Guest Vault on mount (migrating legacy plaintext vaults transparently)
+  // Hydrate encrypted on-device Guest Vault on mount
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -646,274 +565,170 @@ function BolBahiAppInner() {
     };
   }, [ensureGuestDek, setPinUnlocked]);
 
-  // Resolve or bootstrap zero-knowledge E2EE Data Encryption Key (DEK) for signed-in users
-  const resolveCloudDekForUid = async (
-    uid: string
-  ): Promise<{ dek: CryptoKey | null; needsPin: boolean }> => {
-    const env = await getVaultKeyEnvelope(uid);
-    if (!env) {
-      const bytes = await generateDekBytes();
-      const autoEnv = await wrapDekAutoForUid(bytes, uid);
-      await saveVaultKeyEnvelope(uid, autoEnv);
-      await persistDeviceDekBytes(uid, bytes);
-      const key = await importDekKey(bytes);
-      cloudDekBytesRef.current = bytes;
-      setCloudDek(key);
-      setVaultEnvelope(autoEnv);
-      setVaultMode('auto');
-      setDekResolvedForUid(uid);
-      setCloudVaultUnlockOpen(false);
-      return { dek: key, needsPin: false };
-    }
+  // Track changes in Agriculture & Interest local stores so automatic Gmail backup stays current
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const bump = () => setBackupDataVersion((v) => v + 1);
+    window.addEventListener(AGRI_CHANGED_EVENT, bump);
+    window.addEventListener(INTEREST_LOANS_EVENT, bump);
+    return () => {
+      window.removeEventListener(AGRI_CHANGED_EVENT, bump);
+      window.removeEventListener(INTEREST_LOANS_EVENT, bump);
+    };
+  }, []);
 
-    if (env.mode === 'auto') {
-      const bytes = await unwrapDekAutoForUid(env, uid);
-      await persistDeviceDekBytes(uid, bytes);
-      const key = await importDekKey(bytes);
-      cloudDekBytesRef.current = bytes;
-      setCloudDek(key);
-      setVaultEnvelope(env);
-      setVaultMode('auto');
-      setDekResolvedForUid(uid);
-      setCloudVaultUnlockOpen(false);
-      return { dek: key, needsPin: false };
-    }
+  const collectUnifiedBackup = useCallback(
+    (uidOverride?: string): UcredUnifiedBackupSnapshot =>
+      buildUnifiedDeviceBackup({
+        uid: uidOverride ?? user?.uid ?? '',
+        guestVault: guestVaultRef.current,
+        interestLoans: loadInterestLoans(),
+        agriState: loadAgriState(),
+        personaPrefs,
+      }),
+    [user?.uid, personaPrefs]
+  );
 
-    // Custom Cloud Sync Vault PIN mode: check active browser tab session cache first
-    if (typeof window !== 'undefined') {
+  const applyUnifiedSnapshot = useCallback(
+    (snap: UcredUnifiedBackupSnapshot) => {
+      commitGuestVault(snap.guestVault);
+      saveInterestLoans(snap.interestLoans);
+      saveAgriState(snap.agriState);
+      const savedPersona = savePersonaPrefs({
+        ...snap.personaPrefs,
+        onboarded: true,
+      });
+      setPersonaPrefs(savedPersona);
+      recordLastBackupAt();
+      setBackupTick((t) => t + 1);
+      setBackupDataVersion((v) => v + 1);
+    },
+    [commitGuestVault]
+  );
+
+  const runRemoteUpload = useCallback(
+    async (
+      uid: string,
+      accessToken: string,
+      existingFileId?: string | null
+    ): Promise<RemoteBackupFileMeta | null> => {
+      const snap = collectUnifiedBackup(uid);
+      const envelopeJson = await encryptUnifiedBackupPayload(snap, uid);
+      const meta = await uploadEncryptedAppDataBackup({
+        accessToken,
+        existingFileId,
+        envelopeJson,
+      });
+      setRemoteBackupMeta(meta);
+      recordLastBackupAt();
+      setBackupTick((t) => t + 1);
+      return meta;
+    },
+    [collectUnifiedBackup]
+  );
+
+  const handlePostSignInBackup = useCallback(
+    async (fbUser: User, accessToken?: string | null) => {
+      const token = accessToken?.trim() || getMemoryGoogleAccessToken(fbUser.uid);
+      if (!token) {
+        autoBackupReadyUidRef.current = null;
+        return;
+      }
+      setMemoryGoogleAccessToken(token, fbUser.uid);
+      setHasDriveAccessToken(true);
+      setBackupBusy(true);
       try {
-        const cachedB64 = window.sessionStorage.getItem(`ucred_vault_session_${uid}`);
-        if (cachedB64) {
-          const bytes = base64ToBytes(cachedB64);
-          if (bytes.byteLength === 32) {
-            const key = await importDekKey(bytes);
-            cloudDekBytesRef.current = bytes;
-            setCloudDek(key);
-            setVaultEnvelope(env);
-            setVaultMode('pin');
-            setDekResolvedForUid(uid);
-            setCloudVaultUnlockOpen(false);
-            return { dek: key, needsPin: false };
+        const remoteMeta = await findAppDataBackupFile(token);
+        setRemoteBackupMeta(remoteMeta);
+        const localSnap = collectUnifiedBackup(fbUser.uid);
+        const localHasData = hasLocalBackupRecords(localSnap);
+
+        if (remoteMeta) {
+          const encryptedJson = await downloadEncryptedAppDataBackup(token, remoteMeta.id);
+          const remoteSnap = await decryptUnifiedBackupPayload(encryptedJson, fbUser.uid);
+          if (localHasData) {
+            setBackupConfirmModal({
+              kind: 'signin-conflict',
+              uid: fbUser.uid,
+              accessToken: token,
+              remoteMeta,
+              remoteSnapshot: remoteSnap,
+              localSnapshot: localSnap,
+            });
+            return;
           }
+          applyUnifiedSnapshot(remoteSnap);
+          autoBackupReadyUidRef.current = fbUser.uid;
+          setSyncSuccessMsg(
+            language === 'hi' ? 'बैकअप वापस आ गया।' : 'Your saved backup has been restored.'
+          );
+          return;
         }
-      } catch {
-        // Ignore invalid cached key
-      }
-    }
 
-    cloudDekBytesRef.current = null;
-    setCloudDek(null);
-    setVaultEnvelope(env);
-    setVaultMode('pin');
-    setDekResolvedForUid(null);
-    setVaultUnlockPin('');
-    setVaultUnlockError('');
-    setCloudVaultUnlockOpen(true);
-    return { dek: null, needsPin: true };
-  };
-
-  // Merge local guest records into Firestore when authenticating (encrypting with user DEK)
-  const mergeGuestVaultIntoFirestore = async (
-    uid: string,
-    phoneDigits: string,
-    existingProfile: UserProfile | null,
-    dek: CryptoKey | null
-  ): Promise<UserProfile> => {
-    const gDek = await ensureGuestDek();
-    const localSnapshot =
-      guestVaultRef.current.accounts.length > 0 || guestVaultRef.current.transactions.length > 0
-        ? guestVaultRef.current
-        : await loadEncryptedGuestVault(gDek, readPreloginPrefs());
-    const hasRecords = hasGuestRecordsToSync(localSnapshot);
-    let mergedActiveBizId = existingProfile?.activeBusinessId || '';
-
-    if (hasRecords || !existingProfile?.onboardingDone) {
-      for (const guestBiz of localSnapshot.businesses) {
-        const bizAccs = localSnapshot.accounts.filter((a) => a.businessId === guestBiz.id);
-        const bizTxs = localSnapshot.transactions.filter((t) => t.businessId === guestBiz.id);
-        const bizBills = localSnapshot.bills.filter((b) => b.businessId === guestBiz.id);
-        const bizStock = localSnapshot.stockItems.filter((s) => s.businessId === guestBiz.id);
-        const bizCb = localSnapshot.cashbookEntries.filter((c) => c.businessId === guestBiz.id);
-        const bizStaff = localSnapshot.staffMembers.filter((s) => s.businessId === guestBiz.id);
-
-        const isUntouchedStarter =
-          existingProfile?.onboardingDone &&
-          guestBiz.name === 'My Store' &&
-          !guestBiz.upiId &&
-          !guestBiz.gstNumber &&
-          !guestBiz.address &&
-          bizAccs.length === 0 &&
-          bizTxs.length === 0 &&
-          bizBills.length === 0 &&
-          bizStock.length === 0 &&
-          bizCb.length === 0 &&
-          bizStaff.length === 0;
-
-        if (isUntouchedStarter) continue;
-
-        const createdBiz = await createBusiness(
-          uid,
-          {
-            name: guestBiz.name || 'My Store',
-            phone: guestBiz.phone || phoneDigits,
-            upiId: guestBiz.upiId,
-          },
-          dek
-        );
-
-        if (
-          guestBiz.gstNumber ||
-          guestBiz.businessType ||
-          guestBiz.category ||
-          guestBiz.address ||
-          guestBiz.email ||
-          guestBiz.about
-        ) {
-          await updateBusiness(
-            createdBiz.id,
-            {
-              gstNumber: guestBiz.gstNumber,
-              businessType: guestBiz.businessType,
-              category: guestBiz.category,
-              address: guestBiz.address,
-              email: guestBiz.email,
-              about: guestBiz.about,
-            },
-            dek
+        if (localHasData) {
+          await runRemoteUpload(fbUser.uid, token, null);
+        }
+        autoBackupReadyUidRef.current = fbUser.uid;
+      } catch (err) {
+        if (err instanceof DriveAuthError) {
+          clearMemoryGoogleAccessToken();
+          setHasDriveAccessToken(false);
+        } else {
+          setAuthError(
+            err instanceof Error
+              ? err.message
+              : language === 'hi'
+                ? 'बैकअप जांचने में समस्या आई।'
+                : 'Could not check saved backup.'
           );
         }
-
-        if (
-          bizAccs.length > 0 ||
-          bizTxs.length > 0 ||
-          bizBills.length > 0 ||
-          bizStock.length > 0 ||
-          bizCb.length > 0
-        ) {
-          await restoreBusinessBackup(
-            uid,
-            createdBiz.id,
-            {
-              accounts: bizAccs,
-              transactions: bizTxs,
-              bills: bizBills,
-              stockItems: bizStock,
-              cashbookEntries: bizCb,
-            },
-            dek
-          );
-        }
-
-        for (const st of bizStaff) {
-          await saveStaffMember({
-            ownerId: uid,
-            businessId: createdBiz.id,
-            name: st.name,
-            role: st.role,
-            phone: st.phone,
-            pinHash: st.pinHash,
-            active: st.active,
-            dek,
-          });
-        }
-
-        if (guestBiz.id === localSnapshot.profile.activeBusinessId || !mergedActiveBizId) {
-          mergedActiveBizId = createdBiz.id;
-        }
+      } finally {
+        setBackupBusy(false);
       }
-    }
+    },
+    [applyUnifiedSnapshot, collectUnifiedBackup, language, runRemoteUpload]
+  );
 
-    const saved = await upsertUserProfile(uid, {
-      mobileNumber: phoneDigits || existingProfile?.mobileNumber || localSnapshot.profile.mobileNumber || '',
-      language: localSnapshot.profile.language || existingProfile?.language || 'en',
-      appearance: resolvedAppearance,
-      ...(mergedActiveBizId ? { activeBusinessId: mergedActiveBizId } : {}),
-      onboardingDone: true,
-    });
+  // Silent debounced auto-backup when user is signed in with active in-memory Gmail session
+  useEffect(() => {
+    if (!user || !hasDriveAccessToken || backupConfirmModal) return;
+    if (autoBackupReadyUidRef.current !== user.uid) return;
+    const token = getMemoryGoogleAccessToken(user.uid);
+    if (!token) return;
+    const snap = collectUnifiedBackup(user.uid);
+    if (!hasLocalBackupRecords(snap)) return;
 
-    clearGuestVault();
-    const freshGuest = createInitialGuestVault({
-      language: saved.language,
-      appearance: appearancePref,
-      mobileNumber: saved.mobileNumber,
-    });
-    commitGuestVault(freshGuest);
-    return saved;
-  };
-
-  const handleUnlockCloudVault = async () => {
-    if (!user || !vaultEnvelope) return;
-    const cleanPin = vaultUnlockPin.trim();
-    if (cleanPin.length < 4) {
-      setVaultUnlockError('Enter your 4+ character Vault PIN.');
-      return;
-    }
-    setVaultUnlockError('');
-    setVaultUnlockBusy(true);
-    try {
-      const bytes = await unwrapDekWithPin(vaultEnvelope, cleanPin);
-      const key = await importDekKey(bytes);
-      cloudDekBytesRef.current = bytes;
-      if (typeof window !== 'undefined') {
-        try {
-          window.sessionStorage.setItem(`ucred_vault_session_${user.uid}`, bytesToBase64(bytes));
-        } catch {
-          // Ignore session storage errors
+    if (autoBackupTimerRef.current) clearTimeout(autoBackupTimerRef.current);
+    autoBackupTimerRef.current = setTimeout(() => {
+      const liveToken = getMemoryGoogleAccessToken(user.uid);
+      if (!liveToken) {
+        setHasDriveAccessToken(false);
+        return;
+      }
+      void runRemoteUpload(user.uid, liveToken, remoteBackupMeta?.id).catch((err) => {
+        if (err instanceof DriveAuthError) {
+          clearMemoryGoogleAccessToken();
+          setHasDriveAccessToken(false);
         }
-      }
-      setCloudDek(key);
-      setDekResolvedForUid(user.uid);
-      setCloudVaultUnlockOpen(false);
-      setVaultUnlockPin('');
-      if (hasGuestRecordsToSync(guestVaultRef.current)) {
-        const existing = await getUserProfile(user.uid);
-        const saved = await mergeGuestVaultIntoFirestore(user.uid, mobileNumber, existing, key);
-        setProfile(saved);
-      }
-    } catch {
-      setVaultUnlockError('Incorrect Vault PIN. Zero-knowledge encryption cannot be bypassed.');
-    } finally {
-      setVaultUnlockBusy(false);
-    }
-  };
+      });
+    }, 2500);
 
-  const handleConfigureVaultMode = async (mode: 'auto' | 'pin', vaultPin?: string) => {
-    if (!user) {
-      throw new Error('Sign in with free Cloud Backup first to manage Cloud Sync Vault PIN.');
-    }
-    const bytes = cloudDekBytesRef.current || (await generateDekBytes());
-    if (mode === 'pin') {
-      const env = await wrapDekWithPin(bytes, vaultPin || '');
-      await saveVaultKeyEnvelope(user.uid, env);
-      cloudDekBytesRef.current = bytes;
-      if (typeof window !== 'undefined') {
-        try {
-          window.sessionStorage.setItem(`ucred_vault_session_${user.uid}`, bytesToBase64(bytes));
-        } catch {
-          // Ignore sessionStorage failures
-        }
-      }
-      setVaultEnvelope(env);
-      setVaultMode('pin');
-      return;
-    }
+    return () => {
+      if (autoBackupTimerRef.current) clearTimeout(autoBackupTimerRef.current);
+    };
+  }, [
+    guestVault,
+    personaPrefs,
+    backupDataVersion,
+    user,
+    hasDriveAccessToken,
+    backupConfirmModal,
+    remoteBackupMeta?.id,
+    collectUnifiedBackup,
+    runRemoteUpload,
+  ]);
 
-    const autoEnv = await wrapDekAutoForUid(bytes, user.uid);
-    await saveVaultKeyEnvelope(user.uid, autoEnv);
-    await persistDeviceDekBytes(user.uid, bytes);
-    cloudDekBytesRef.current = bytes;
-    if (typeof window !== 'undefined') {
-      try {
-        window.sessionStorage.removeItem(`ucred_vault_session_${user.uid}`);
-      } catch {
-        // Ignore sessionStorage cleanup error
-      }
-    }
-    setVaultEnvelope(autoEnv);
-    setVaultMode('auto');
-  };
-
-  // Register Service Worker, hydrate notification prefs, and capture PWA shortcut params
+  // Register Service Worker, hydrate notification prefs, and capture PWA & OAuth bridge callbacks
   useEffect(() => {
     if (typeof window !== 'undefined') {
       if ('serviceWorker' in navigator) {
@@ -962,33 +777,18 @@ function BolBahiAppInner() {
         if (pendingEmail) {
           authFlowBusyRef.current = true;
           signInWithEmailLink(auth, pendingEmail, window.location.href)
-            .then(async (cred) => {
+            .then(() => {
               try {
                 localStorage.removeItem('ucred_email_link_pending');
               } catch {
                 // Ignore storage cleanup error
               }
               window.history.replaceState(null, '', '/');
-              const existing = await getUserProfile(cred.user.uid);
-              const { dek, needsPin } = await resolveCloudDekForUid(cred.user.uid);
-              if (!needsPin) {
-                const saved = await mergeGuestVaultIntoFirestore(
-                  cred.user.uid,
-                  mobileNumber,
-                  existing,
-                  dek
-                );
-                setProfile(saved);
-                if (!saved.appLockPin) setPinUnlocked(true);
-              } else if (existing) {
-                setProfile(existing);
-                if (!existing.appLockPin) setPinUnlocked(true);
-              }
               setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
             })
             .catch((err) => {
               setAuthError(
-                err instanceof Error ? err.message : 'Email verification link expired or invalid.'
+                err instanceof Error ? err.message : 'Verification link expired or invalid.'
               );
             })
             .finally(() => {
@@ -1014,29 +814,14 @@ function BolBahiAppInner() {
           if (pendingEmail) {
             authFlowBusyRef.current = true;
             try {
-              const cred = await signInWithEmailLink(auth, pendingEmail, url);
+              await signInWithEmailLink(auth, pendingEmail, url);
               try {
                 localStorage.removeItem('ucred_email_link_pending');
               } catch {}
-              const existing = await getUserProfile(cred.user.uid);
-              const { dek, needsPin } = await resolveCloudDekForUid(cred.user.uid);
-              if (!needsPin) {
-                const saved = await mergeGuestVaultIntoFirestore(
-                  cred.user.uid,
-                  mobileNumber,
-                  existing,
-                  dek
-                );
-                setProfile(saved);
-                if (!saved.appLockPin) setPinUnlocked(true);
-              } else if (existing) {
-                setProfile(existing);
-                if (!existing.appLockPin) setPinUnlocked(true);
-              }
               setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
             } catch (err) {
               setAuthError(
-                err instanceof Error ? err.message : 'Email verification link expired or invalid.'
+                err instanceof Error ? err.message : 'Verification link expired or invalid.'
               );
             } finally {
               authFlowBusyRef.current = false;
@@ -1046,25 +831,76 @@ function BolBahiAppInner() {
       };
       window.addEventListener('ucred:email-link-url', handleEmailLinkUrlEvent as EventListener);
 
-      // Handle Google Redirect Result
+      // Handle Native Capacitor Google OAuth Deep Link Callback (com.ucred.app://oauth-callback#...)
+      const handleNativeOAuthCallback = async (e: Event) => {
+        const detail = (e as CustomEvent<{
+          idToken?: string;
+          accessToken?: string;
+          state?: string;
+          error?: string;
+        }>).detail;
+        if (!detail) return;
+        if (detail.error) {
+          setAuthError(detail.error);
+          setAuthBusy(false);
+          authFlowBusyRef.current = false;
+          return;
+        }
+        if (!verifyNativeOAuthState(detail.state)) {
+          setAuthError(
+            language === 'hi'
+              ? 'सुरक्षा जांच पूरी नहीं हुई। दोबारा कोशिश करें।'
+              : 'Security verification did not match. Please try signing in again.'
+          );
+          setAuthBusy(false);
+          authFlowBusyRef.current = false;
+          return;
+        }
+        if (!detail.idToken && !detail.accessToken) {
+          setAuthError('Google sign-in returned no credentials.');
+          setAuthBusy(false);
+          authFlowBusyRef.current = false;
+          return;
+        }
+        authFlowBusyRef.current = true;
+        setAuthBusy(true);
+        setAuthError('');
+        try {
+          const cred = await signInWithCredential(
+            auth,
+            GoogleAuthProvider.credential(detail.idToken || null, detail.accessToken || null)
+          );
+          await handlePostSignInBackup(cred.user, detail.accessToken || null);
+          setSyncSuccessMsg(
+            language === 'hi' ? 'Gmail बैकअप जुड़ गया!' : 'Gmail Backup connected!'
+          );
+          setTimeout(() => {
+            setSyncSheetOpen(false);
+            setSyncSuccessMsg('');
+            setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
+          }, 1100);
+        } catch (err) {
+          setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+        } finally {
+          authFlowBusyRef.current = false;
+          setAuthBusy(false);
+        }
+      };
+      window.addEventListener(
+        'ucred:native-oauth-callback',
+        handleNativeOAuthCallback as EventListener
+      );
+
+      // Handle Web Google Redirect Result
       getRedirectResult(auth)
         .then(async (result) => {
           if (result?.user) {
-            const fbUser = result.user;
-            const phoneDigits =
-              (fbUser.phoneNumber || '').replace(/^\+91/, '').replace(/\D/g, '').slice(-10) ||
-              mobileNumber;
-            const existing = await getUserProfile(fbUser.uid);
-            const { dek, needsPin } = await resolveCloudDekForUid(fbUser.uid);
-            if (!needsPin) {
-              const saved = await mergeGuestVaultIntoFirestore(fbUser.uid, phoneDigits, existing, dek);
-              setProfile(saved);
-              if (!saved.appLockPin) setPinUnlocked(true);
-            } else if (existing) {
-              setProfile(existing);
-              if (!existing.appLockPin) setPinUnlocked(true);
-            }
-            setSyncSuccessMsg('Google Cloud Sync connected!');
+            const oauthCred = GoogleAuthProvider.credentialFromResult(result);
+            const accessToken = oauthCred?.accessToken || null;
+            await handlePostSignInBackup(result.user, accessToken);
+            setSyncSuccessMsg(
+              language === 'hi' ? 'Gmail बैकअप जुड़ गया!' : 'Gmail Backup connected!'
+            );
             setTimeout(() => {
               setSyncSheetOpen(false);
               setSyncSuccessMsg('');
@@ -1076,6 +912,10 @@ function BolBahiAppInner() {
 
       return () => {
         window.removeEventListener('ucred:email-link-url', handleEmailLinkUrlEvent as EventListener);
+        window.removeEventListener(
+          'ucred:native-oauth-callback',
+          handleNativeOAuthCallback as EventListener
+        );
       };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1109,131 +949,19 @@ function BolBahiAppInner() {
     }
   }, [resolvedAppearance, accentTheme, sunlightMode, capabilities.focus]);
 
-  // Background Firebase Auth listener (never blocks Guest Mode entry)
+  // Background Firebase Auth listener (Zero Firestore sync — local device owns all data)
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
       setUser(fbUser);
       if (!fbUser) {
-        setProfile(null);
-        setCloudDek(null);
-        cloudDekBytesRef.current = null;
-        setVaultEnvelope(null);
-        setVaultMode('auto');
-        setDekResolvedForUid(null);
-        setCloudVaultUnlockOpen(false);
-        setBusinesses([]);
-        setBusinessesLoadedForUid(null);
-        setAccounts([]);
-        setTransactions([]);
-        setBills([]);
-        setStockItems([]);
-        setCashbookEntries([]);
-        setStaffMembers([]);
-        setActivityLogs([]);
-        setOtpSentTo(null);
-        confirmationResultRef.current = null;
-        return;
-      }
-
-      testConnection().catch(() => {});
-      if (authFlowBusyRef.current) return;
-
-      const authPhoneDigits = (fbUser.phoneNumber || '')
-        .replace(/^\+91/, '')
-        .replace(/\D/g, '')
-        .slice(-10);
-
-      try {
-        setAuthError('');
-        const existing = await getUserProfile(fbUser.uid);
-        const { dek, needsPin } = await resolveCloudDekForUid(fbUser.uid);
-        if (existing && existing.onboardingDone) {
-          setProfile(existing);
-          if (!existing.appLockPin) setPinUnlocked(true);
-          else setPinUnlocked(false);
-        } else if (!needsPin) {
-          const merged = await mergeGuestVaultIntoFirestore(
-            fbUser.uid,
-            authPhoneDigits,
-            existing,
-            dek
-          );
-          setProfile(merged);
-          setPinUnlocked(!merged.appLockPin);
-        } else if (existing) {
-          setProfile(existing);
-          setPinUnlocked(!existing.appLockPin);
-        }
-      } catch (err) {
-        setAuthError(err instanceof Error ? err.message : 'Unable to sync cloud profile.');
+        clearMemoryGoogleAccessToken();
+        setHasDriveAccessToken(false);
+        setRemoteBackupMeta(null);
+        autoBackupReadyUidRef.current = null;
       }
     });
     return () => unsub();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Subscribe to user's Firestore businesses once E2EE DEK is unlocked
-  useEffect(() => {
-    if (!user || dekResolvedForUid !== user.uid) return;
-    const unsub = subscribeBusinesses(
-      user.uid,
-      async (rows) => {
-        if (rows.length === 0) {
-          try {
-            const created = await createBusiness(
-              user.uid,
-              {
-                name: guestVaultRef.current.businesses[0]?.name || 'My Store',
-                phone: mobileNumber,
-              },
-              cloudDek
-            );
-            const updated = await upsertUserProfile(user.uid, {
-              activeBusinessId: created.id,
-              onboardingDone: true,
-            });
-            setProfile(updated);
-            return;
-          } catch {
-            // Wait for retry
-          }
-        }
-        setBusinesses(rows);
-        setBusinessesLoadedForUid(user.uid);
-      },
-      cloudDek
-    );
-    return () => unsub();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, dekResolvedForUid, cloudDek]);
-
-  const cloudActiveBusiness: Business | null = useMemo(() => {
-    if (!isCloudReady) return null;
-    const matched = businesses.find((b) => b.id === profile?.activeBusinessId);
-    return matched || businesses[0] || null;
-  }, [isCloudReady, businesses, profile?.activeBusinessId]);
-
-  // Subscribe to active Firestore business collections when Cloud Ready & DEK unlocked
-  useEffect(() => {
-    if (!user || !cloudActiveBusiness?.id || dekResolvedForUid !== user.uid) return;
-    const bizId = cloudActiveBusiness.id;
-    const u1 = subscribeAccounts(user.uid, bizId, setAccounts, cloudDek);
-    const u2 = subscribeTransactions(user.uid, bizId, setTransactions, cloudDek);
-    const u3 = subscribeBills(user.uid, bizId, setBills, cloudDek);
-    const u4 = subscribeStockItems(user.uid, bizId, setStockItems, cloudDek);
-    const u5 = subscribeCashbookEntries(user.uid, bizId, setCashbookEntries, cloudDek);
-    const u6 = subscribeStaffMembers(user.uid, bizId, setStaffMembers, cloudDek);
-    const u7 = subscribeActivityLogs(user.uid, bizId, setActivityLogs, cloudDek);
-    return () => {
-      u1();
-      u2();
-      u3();
-      u4();
-      u5();
-      u6();
-      u7();
-    };
-  }, [user, cloudActiveBusiness?.id, dekResolvedForUid, cloudDek]);
 
   // Deterministic Intelligence Computations
   const gallaPulse = useMemo(
@@ -1273,42 +1001,19 @@ function BolBahiAppInner() {
       targetName?: string,
       amount?: number
     ) => {
-      if (isGuestMode) {
-        updateGuestVault((prev) =>
-          applyRecordActivityLog(prev, {
-            businessId: currentBusiness.id,
-            actorName: activeOperator.name,
-            actorRole: activeOperator.role,
-            actionType,
-            summary,
-            targetName,
-            amount,
-          })
-        );
-        return;
-      }
-      if (!user || !currentBusiness) return;
-      recordActivityLog({
-        ownerId: user.uid,
-        businessId: currentBusiness.id,
-        actorName: activeOperator.name,
-        actorRole: activeOperator.role,
-        actionType,
-        summary,
-        targetName,
-        amount,
-        dek: cloudDek,
-      }).catch(() => {});
+      updateGuestVault((prev) =>
+        applyRecordActivityLog(prev, {
+          businessId: currentBusiness.id,
+          actorName: activeOperator.name,
+          actorRole: activeOperator.role,
+          actionType,
+          summary,
+          targetName,
+          amount,
+        })
+      );
     },
-    [
-      isGuestMode,
-      currentBusiness,
-      activeOperator.name,
-      activeOperator.role,
-      user,
-      cloudDek,
-      updateGuestVault,
-    ]
+    [currentBusiness.id, activeOperator.name, activeOperator.role, updateGuestVault]
   );
 
   const {
@@ -1323,9 +1028,9 @@ function BolBahiAppInner() {
     activeStockItems,
     activeCashbookEntries,
     activeStaffMembers,
-    isGuestMode,
-    user,
-    cloudDek,
+    isGuestMode: true,
+    user: null,
+    cloudDek: null,
     updateGuestVault,
     logActivity,
   });
@@ -1359,51 +1064,23 @@ function BolBahiAppInner() {
       const source = activeAccounts.find((a) => a.id === sourceAccountId);
       const target = activeAccounts.find((a) => a.id === targetAccountId);
       if (!source || !target) return;
-      if (isGuestMode) {
-        updateGuestVault((prev) =>
-          applyMergeAccounts(prev, { sourceAccountId, targetAccountId }).vault
-        );
-      } else {
-        await mergeAccountsInCloud({
-          sourceAccount: source,
-          targetAccount: target,
-          sourceTransactions: activeTransactions.filter((t) => t.accountId === source.id),
-          targetTransactions: activeTransactions.filter((t) => t.accountId === target.id),
-          dek: cloudDek,
-        });
-      }
+      updateGuestVault((prev) =>
+        applyMergeAccounts(prev, { sourceAccountId, targetAccountId }).vault
+      );
       logActivity('account', `Merged ${source.name} into ${target.name}`, target.name);
       triggerAccountHighlight(target.id);
       setSelectedAccountId(target.id);
     },
-    [
-      activeAccounts,
-      activeTransactions,
-      cloudDek,
-      isGuestMode,
-      logActivity,
-      triggerAccountHighlight,
-      updateGuestVault,
-    ]
+    [activeAccounts, logActivity, triggerAccountHighlight, updateGuestVault]
   );
 
   const handleSelectLanguage = async (lang: LanguageCode) => {
-    persistPrelogin({ language: lang });
-    if (isGuestMode) {
-      updateGuestVault((prev) => ({
-        ...prev,
-        profile: { ...prev.profile, language: lang },
-      }));
-      return;
-    }
-    if (user) {
-      try {
-        const updated = await upsertUserProfile(user.uid, { language: lang });
-        setProfile(updated);
-      } catch (err) {
-        setAuthError(err instanceof Error ? err.message : 'Unable to save language preference.');
-      }
-    }
+    const cleanLang = normalizeLanguageCode(lang);
+    persistPrelogin({ language: cleanLang });
+    updateGuestVault((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, language: cleanLang },
+    }));
   };
 
   const handleSetAppearance = async (nextMode: AppearanceMode) => {
@@ -1415,23 +1092,10 @@ function BolBahiAppInner() {
       // Ignore storage write errors
     }
     persistPrelogin({ appearance: cleanMode });
-    if (isGuestMode) {
-      updateGuestVault((prev) => ({
-        ...prev,
-        profile: { ...prev.profile, appearance: cleanMode },
-      }));
-      return;
-    }
-    if (user) {
-      try {
-        const firestoreSafeMode: 'light' | 'dark' =
-          cleanMode === 'system' ? (systemPrefersDark ? 'dark' : 'light') : cleanMode;
-        const updated = await upsertUserProfile(user.uid, { appearance: firestoreSafeMode });
-        setProfile(updated);
-      } catch (err) {
-        setAuthError(err instanceof Error ? err.message : 'Unable to save theme preference.');
-      }
-    }
+    updateGuestVault((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, appearance: cleanMode },
+    }));
   };
 
   const handleSelectAccentTheme = async (next: ThemeAccentId) => {
@@ -1443,159 +1107,40 @@ function BolBahiAppInner() {
     }
   };
 
-
-  const formatFirebasePhoneError = (err: unknown): string => {
-    const msg = err instanceof Error ? err.message : String(err || '');
-    if (msg.includes('operation-not-allowed')) {
-      return 'Phone OTP sign-in is disabled in Firebase Console. Enable Phone under Authentication → Sign-in method.';
-    }
-    if (msg.includes('invalid-phone-number')) {
-      return 'Please enter a valid 10-digit Indian mobile number.';
-    }
-    if (msg.includes('too-many-requests')) {
-      return 'Too many OTP requests. Please wait a minute before trying again.';
-    }
-    if (msg.includes('captcha-check-failed') || msg.includes('missing-client-identifier')) {
-      return 'Verification token expired. Please tap Send OTP again.';
-    }
-    if (msg.includes('invalid-verification-code')) {
-      return 'Incorrect 6-digit OTP. Check the SMS and try again.';
-    }
-    if (msg.includes('code-expired')) {
-      return 'OTP expired. Tap Resend OTP for a fresh 6-digit code.';
-    }
-    return msg || 'Phone verification failed. Please try again.';
-  };
-
-  const getOrResetRecaptchaVerifier = (): RecaptchaVerifier => {
-    if (typeof document === 'undefined') {
-      throw new Error('Verification is only supported in the browser.');
-    }
-    const container = document.getElementById('ucred-recaptcha-container');
-    if (!container) {
-      throw new Error('Security check container missing. Please refresh the page.');
-    }
-    try {
-      recaptchaVerifierRef.current?.clear();
-    } catch {
-      // Ignore prior clear error
-    }
-    container.innerHTML = '';
-    const verifier = new RecaptchaVerifier(auth, 'ucred-recaptcha-container', {
-      size: 'invisible',
-    });
-    recaptchaVerifierRef.current = verifier;
-    return verifier;
-  };
-
-  const handleSendOtp = async (phoneDigits: string) => {
-    setAuthError('');
-    setSyncSuccessMsg('');
-    const check = indianMobileSchema.safeParse(phoneDigits.replace(/\D/g, ''));
-    if (!check.success) {
-      setAuthError(check.error.issues[0]?.message || 'Enter a valid 10-digit Indian mobile number.');
-      return;
-    }
-    setAuthBusy(true);
-    try {
-      const e164 = `+91${check.data}`;
-      const verifier = getOrResetRecaptchaVerifier();
-      const confirmation = await signInWithPhoneNumber(auth, e164, verifier);
-      confirmationResultRef.current = confirmation;
-      setSyncPhoneInput(check.data);
-      persistPrelogin({ mobileNumber: check.data });
-      updateGuestVault((prev) => ({
-        ...prev,
-        profile: { ...prev.profile, mobileNumber: check.data },
-      }));
-      setOtpInput('');
-      setOtpSentTo(e164);
-      setOtpResendCooldown(30);
-    } catch (err) {
-      try {
-        recaptchaVerifierRef.current?.clear();
-      } catch {
-        // Ignore clear error
-      }
-      setAuthError(formatFirebasePhoneError(err));
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleVerifyOtp = async (code: string) => {
-    if (!confirmationResultRef.current) {
-      setAuthError('OTP session expired. Please request a fresh OTP.');
-      return;
-    }
-    const cleanOtp = code.replace(/\D/g, '').slice(0, 6);
-    const otpCheck = otpCodeSchema.safeParse(cleanOtp);
-    if (!otpCheck.success) {
-      setAuthError(otpCheck.error.issues[0]?.message || 'Enter the 6-digit SMS OTP.');
-      return;
-    }
-    setAuthError('');
-    setAuthBusy(true);
-    authFlowBusyRef.current = true;
-    try {
-      const cred = await confirmationResultRef.current.confirm(cleanOtp);
-      const fbUser = cred.user;
-      const phoneDigits =
-        (fbUser.phoneNumber || '').replace(/^\+91/, '').replace(/\D/g, '').slice(-10) ||
-        syncPhoneInput ||
-        mobileNumber;
-      const existing = await getUserProfile(fbUser.uid);
-      const { dek, needsPin } = await resolveCloudDekForUid(fbUser.uid);
-      if (!needsPin) {
-        const saved = await mergeGuestVaultIntoFirestore(fbUser.uid, phoneDigits, existing, dek);
-        setProfile(saved);
-        if (!saved.appLockPin) setPinUnlocked(true);
-      } else if (existing) {
-        setProfile(existing);
-        if (!existing.appLockPin) setPinUnlocked(true);
-      }
-      setOtpSentTo(null);
-      setOtpInput('');
-      confirmationResultRef.current = null;
-      setSyncSuccessMsg('Cloud Synced! All local entries safely backed up.');
-      setTimeout(() => {
-        setSyncSheetOpen(false);
-        setSyncSuccessMsg('');
-        setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
-      }, 1300);
-    } catch (err) {
-      setAuthError(formatFirebasePhoneError(err));
-    } finally {
-      authFlowBusyRef.current = false;
-      setAuthBusy(false);
-    }
-  };
-
-  const handleResetOtp = () => {
-    confirmationResultRef.current = null;
-    setOtpSentTo(null);
-    setOtpInput('');
-    setOtpResendCooldown(0);
-    setAuthError('');
-  };
-
   const handleGoogleSignIn = async () => {
     setAuthError('');
     setSyncSuccessMsg('');
     setAuthBusy(true);
     authFlowBusyRef.current = true;
     try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
       if (Capacitor.isNativePlatform()) {
-        await signInWithRedirect(auth, provider);
+        const envBase = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+        const originBase =
+          typeof window !== 'undefined' && window.location.origin.startsWith('https://')
+            ? window.location.origin.replace(/\/+$/, '')
+            : '';
+        const bridgeBase = envBase || originBase;
+        if (!bridgeBase) {
+          throw new Error(
+            language === 'hi'
+              ? 'ऐप में Gmail बैकअप के लिए होस्टेड वेब URL (NEXT_PUBLIC_APP_URL) जरूरी है।'
+              : 'Gmail sign-in in APK requires NEXT_PUBLIC_APP_URL set to your hosted app URL.'
+          );
+        }
+        const state = createNativeOAuthState();
+        const bridgeUrl = `${bridgeBase}/oauth-bridge?state=${encodeURIComponent(state)}`;
+        await Browser.open({ url: bridgeUrl });
         return;
       }
+
+      const provider = createGoogleDriveProvider();
       let cred;
       try {
         cred = await signInWithPopup(auth, provider);
-      } catch (popupErr: any) {
-        const msg = String(popupErr?.message || popupErr);
+      } catch (popupErr: unknown) {
+        const msg = String(
+          popupErr instanceof Error ? popupErr.message : popupErr || ''
+        );
         if (
           msg.includes('popup-blocked') ||
           msg.includes('operation-not-supported-in-this-environment') ||
@@ -1607,22 +1152,12 @@ function BolBahiAppInner() {
         }
         throw popupErr;
       }
-      const fbUser = cred.user;
-      const phoneDigits =
-        (fbUser.phoneNumber || '').replace(/^\+91/, '').replace(/\D/g, '').slice(-10) ||
-        syncPhoneInput ||
-        mobileNumber;
-      const existing = await getUserProfile(fbUser.uid);
-      const { dek, needsPin } = await resolveCloudDekForUid(fbUser.uid);
-      if (!needsPin) {
-        const saved = await mergeGuestVaultIntoFirestore(fbUser.uid, phoneDigits, existing, dek);
-        setProfile(saved);
-        if (!saved.appLockPin) setPinUnlocked(true);
-      } else if (existing) {
-        setProfile(existing);
-        if (!existing.appLockPin) setPinUnlocked(true);
-      }
-      setSyncSuccessMsg('Google Cloud Sync connected!');
+      const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+      const accessToken = oauthCred?.accessToken || null;
+      await handlePostSignInBackup(cred.user, accessToken);
+      setSyncSuccessMsg(
+        language === 'hi' ? 'Gmail बैकअप जुड़ गया!' : 'Gmail Backup connected!'
+      );
       setTimeout(() => {
         setSyncSheetOpen(false);
         setSyncSuccessMsg('');
@@ -1631,23 +1166,181 @@ function BolBahiAppInner() {
     } catch (err) {
       const code = err instanceof Error ? err.message : String(err || '');
       if (code.includes('popup-closed-by-user')) {
-        setAuthError('Google sign-in cancelled.');
+        setAuthError(language === 'hi' ? 'लॉगिन रद्द किया गया।' : 'Sign-in cancelled.');
       } else if (
         code.includes('popup-blocked') ||
         code.includes('operation-not-supported-in-this-environment') ||
         code.includes('auth/unauthorized-domain')
       ) {
         setAuthError(
-          'Google pop-up sign-in is unavailable in this app container. Use "Sign in with Email Link" or "Continue Without Account" for offline storage.'
+          language === 'hi'
+            ? 'पॉपअप ब्लॉक है। Email लिंक या बिना लॉगिन के फोन में सेव जारी रखें।'
+            : 'Pop-up sign-in is blocked here. Use Email Link or continue saving directly on your phone.'
         );
-      } else if (code.includes('operation-not-allowed')) {
-        setAuthError('Google sign-in is disabled in Firebase Console. Enable Google under Authentication.');
       } else {
-        setAuthError(code || 'Google sign-in failed. Please try again.');
+        setAuthError(code || 'Sign-in failed. Please try again.');
       }
     } finally {
       authFlowBusyRef.current = false;
       setAuthBusy(false);
+    }
+  };
+
+  const handleManualBackupNow = async () => {
+    if (!user) {
+      openCloudSyncSheet();
+      return;
+    }
+    const token = getMemoryGoogleAccessToken(user.uid);
+    if (!token) {
+      await handleGoogleSignIn();
+      return;
+    }
+    setBackupBusy(true);
+    setAuthError('');
+    try {
+      const existing = remoteBackupMeta || (await findAppDataBackupFile(token));
+      setRemoteBackupMeta(existing);
+      if (existing) {
+        setBackupConfirmModal({
+          kind: 'overwrite-remote',
+          uid: user.uid,
+          accessToken: token,
+          remoteMeta: existing,
+        });
+        return;
+      }
+      await runRemoteUpload(user.uid, token, null);
+      autoBackupReadyUidRef.current = user.uid;
+      haptics.success();
+      setSyncSuccessMsg(language === 'hi' ? 'बैकअप सेव हो गया!' : 'Backup saved to Gmail!');
+      setTimeout(() => setSyncSuccessMsg(''), 2500);
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        clearMemoryGoogleAccessToken();
+        setHasDriveAccessToken(false);
+        await handleGoogleSignIn();
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'Backup failed.');
+      }
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleManualRestoreNow = async () => {
+    if (!user) {
+      openCloudSyncSheet();
+      return;
+    }
+    const token = getMemoryGoogleAccessToken(user.uid);
+    if (!token) {
+      await handleGoogleSignIn();
+      return;
+    }
+    setBackupBusy(true);
+    setAuthError('');
+    try {
+      const existing = remoteBackupMeta || (await findAppDataBackupFile(token));
+      setRemoteBackupMeta(existing);
+      if (!existing) {
+        setAuthError(
+          language === 'hi'
+            ? 'इस Gmail खाते में कोई पुराना बैकअप नहीं मिला।'
+            : 'No saved backup found for this Gmail account.'
+        );
+        return;
+      }
+      const enc = await downloadEncryptedAppDataBackup(token, existing.id);
+      const remoteSnap = await decryptUnifiedBackupPayload(enc, user.uid);
+      setBackupConfirmModal({
+        kind: 'restore-replace',
+        uid: user.uid,
+        accessToken: token,
+        remoteMeta: existing,
+        remoteSnapshot: remoteSnap,
+      });
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        clearMemoryGoogleAccessToken();
+        setHasDriveAccessToken(false);
+        await handleGoogleSignIn();
+      } else {
+        setAuthError(err instanceof Error ? err.message : 'Could not restore backup.');
+      }
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRequestDeleteRemoteBackup = async () => {
+    if (!user) return;
+    const token = getMemoryGoogleAccessToken(user.uid);
+    if (!token || !remoteBackupMeta) {
+      await handleGoogleSignIn();
+      return;
+    }
+    setBackupConfirmModal({
+      kind: 'delete-remote',
+      uid: user.uid,
+      accessToken: token,
+      remoteMeta: remoteBackupMeta,
+    });
+  };
+
+  const handleConfirmBackupModal = async (
+    action: 'merge' | 'use-remote' | 'use-local' | 'confirm'
+  ) => {
+    const modal = backupConfirmModal;
+    if (!modal) return;
+    setBackupConfirmModal(null);
+    setBackupBusy(true);
+    setAuthError('');
+    try {
+      if (modal.kind === 'signin-conflict') {
+        if (action === 'merge') {
+          const merged = mergeUnifiedDeviceSnapshots(modal.localSnapshot, modal.remoteSnapshot);
+          applyUnifiedSnapshot(merged);
+          const envJson = await encryptUnifiedBackupPayload(merged, modal.uid);
+          const meta = await uploadEncryptedAppDataBackup({
+            accessToken: modal.accessToken,
+            existingFileId: modal.remoteMeta.id,
+            envelopeJson: envJson,
+          });
+          setRemoteBackupMeta(meta);
+        } else if (action === 'use-remote') {
+          applyUnifiedSnapshot(modal.remoteSnapshot);
+        } else if (action === 'use-local') {
+          await runRemoteUpload(modal.uid, modal.accessToken, modal.remoteMeta.id);
+        }
+        autoBackupReadyUidRef.current = modal.uid;
+      } else if (modal.kind === 'overwrite-remote') {
+        await runRemoteUpload(modal.uid, modal.accessToken, modal.remoteMeta.id);
+        autoBackupReadyUidRef.current = modal.uid;
+      } else if (modal.kind === 'restore-replace') {
+        if (action === 'merge') {
+          const merged = mergeUnifiedDeviceSnapshots(
+            collectUnifiedBackup(modal.uid),
+            modal.remoteSnapshot
+          );
+          applyUnifiedSnapshot(merged);
+        } else {
+          applyUnifiedSnapshot(modal.remoteSnapshot);
+        }
+        autoBackupReadyUidRef.current = modal.uid;
+      } else if (modal.kind === 'delete-remote') {
+        await deleteAppDataBackupFile(modal.accessToken, modal.remoteMeta.id);
+        setRemoteBackupMeta(null);
+      }
+      haptics.success();
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        clearMemoryGoogleAccessToken();
+        setHasDriveAccessToken(false);
+      }
+      setAuthError(err instanceof Error ? err.message : 'Backup action failed.');
+    } finally {
+      setBackupBusy(false);
     }
   };
 
@@ -1676,7 +1369,7 @@ function BolBahiAppInner() {
     } catch (err) {
       const code = err instanceof Error ? err.message : String(err || '');
       if (code.includes('operation-not-allowed')) {
-        setAuthError('Email link sign-in is disabled in Firebase Console. Enable Email Link under Authentication.');
+        setAuthError('Email link sign-in is disabled in Firebase Console.');
       } else {
         setAuthError(code || 'Could not send verification link.');
       }
@@ -1695,18 +1388,8 @@ function BolBahiAppInner() {
     setAuthBusy(true);
     authFlowBusyRef.current = true;
     try {
-      const cred = await signInWithEmailLink(auth, cleanEmail, window.location.href);
+      await signInWithEmailLink(auth, cleanEmail, window.location.href);
       window.history.replaceState(null, '', '/');
-      const existing = await getUserProfile(cred.user.uid);
-      const { dek, needsPin } = await resolveCloudDekForUid(cred.user.uid);
-      if (!needsPin) {
-        const saved = await mergeGuestVaultIntoFirestore(cred.user.uid, mobileNumber, existing, dek);
-        setProfile(saved);
-        if (!saved.appLockPin) setPinUnlocked(true);
-      } else if (existing) {
-        setProfile(existing);
-        if (!existing.appLockPin) setPinUnlocked(true);
-      }
       setEmailConfirmPrompt(false);
       setEmailConfirmInput('');
       setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
@@ -1718,97 +1401,13 @@ function BolBahiAppInner() {
     }
   };
 
-  const startOtpReauthFlow = async (target: 'delete-account' | 'forgot-pin') => {
-    if (!user?.phoneNumber) {
-      throw new Error('Verified mobile number not found on session. Please log in again.');
-    }
-    setReauthError('');
-    setReauthOtpCode('');
-    setReauthOtpSent(false);
-    setReauthOtpTarget(target);
-    setReauthBusy(true);
-    try {
-      const verifier = getOrResetRecaptchaVerifier();
-      const confirmation = await signInWithPhoneNumber(auth, user.phoneNumber, verifier);
-      confirmationResultRef.current = confirmation;
-      setReauthOtpSent(true);
-    } catch (err) {
-      setReauthError(formatFirebasePhoneError(err));
-    } finally {
-      setReauthBusy(false);
-    }
-  };
-
-  const handleConfirmOtpReauth = async () => {
-    if (!user || !confirmationResultRef.current) {
-      setReauthError('OTP session expired. Request a new code.');
-      return;
-    }
-    if (!/^\d{6}$/.test(reauthOtpCode.trim())) {
-      setReauthError('Enter the 6-digit OTP sent to your mobile.');
-      return;
-    }
-    setReauthError('');
-    setReauthBusy(true);
-    try {
-      const credential = PhoneAuthProvider.credential(
-        confirmationResultRef.current.verificationId,
-        reauthOtpCode.trim()
-      );
-      await reauthenticateWithCredential(user, credential);
-      const target = reauthOtpTarget;
-      confirmationResultRef.current = null;
-
-      if (target === 'forgot-pin') {
-        const updated = await upsertUserProfile(user.uid, { appLockPin: '' });
-        setProfile(updated);
-        setPinUnlocked(true);
-        setReauthOtpTarget(null);
-        return;
-      }
-
-      if (target === 'delete-account') {
-        const deletedUid = user.uid;
-        await deleteUserAccountCascade(deletedUid);
-        await deleteUser(user);
-        await clearDeviceDekBytes(deletedUid);
-        clearGuestVault();
-        resetDeviceSecurityState();
-        try {
-          window.sessionStorage.removeItem(`ucred_vault_session_${deletedUid}`);
-          localStorage.removeItem('ucred_prelogin_prefs');
-          localStorage.removeItem('ucred_notif_prefs');
-        } catch {
-          // Ignore storage removal errors
-        }
-        setCloudDek(null);
-        cloudDekBytesRef.current = null;
-        setDekResolvedForUid(null);
-        setReauthOtpTarget(null);
-        setSecondaryRoute(null);
-        setSelectedAccountId(null);
-      }
-    } catch (err) {
-      setReauthError(formatFirebasePhoneError(err));
-    } finally {
-      setReauthBusy(false);
-    }
-  };
-
   const handleSwitchBusiness = async (bizId: string) => {
     setSelectedAccountId(null);
     setActiveOperator({ staffId: 'owner', name: 'Shop Owner', role: 'owner' });
-    if (isGuestMode) {
-      updateGuestVault((prev) => ({
-        ...prev,
-        profile: { ...prev.profile, activeBusinessId: bizId },
-      }));
-      setBizSwitcherOpen(false);
-      return;
-    }
-    if (!user) return;
-    const updated = await upsertUserProfile(user.uid, { activeBusinessId: bizId });
-    setProfile(updated);
+    updateGuestVault((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, activeBusinessId: bizId },
+    }));
     setBizSwitcherOpen(false);
   };
 
@@ -1816,30 +1415,13 @@ function BolBahiAppInner() {
     if (!newBizName.trim()) return;
     setCreatingBiz(true);
     try {
-      if (isGuestMode) {
-        updateGuestVault(
-          (prev) =>
-            applyCreateBusiness(prev, {
-              name: newBizName.trim(),
-              phone: mobileNumber,
-            }).vault
-        );
-        setNewBizName('');
-        setSelectedAccountId(null);
-        setBizSwitcherOpen(false);
-        return;
-      }
-      if (!user) return;
-      const created = await createBusiness(
-        user.uid,
-        {
-          name: newBizName.trim(),
-          phone: mobileNumber,
-        },
-        cloudDek
+      updateGuestVault(
+        (prev) =>
+          applyCreateBusiness(prev, {
+            name: newBizName.trim(),
+            phone: mobileNumber,
+          }).vault
       );
-      const updated = await upsertUserProfile(user.uid, { activeBusinessId: created.id });
-      setProfile(updated);
       setNewBizName('');
       setSelectedAccountId(null);
       setBizSwitcherOpen(false);
@@ -1887,29 +1469,15 @@ function BolBahiAppInner() {
         const remaining = activeTransactions.filter(
           (item) => item.accountId === liveAccount.id && item.id !== current.tx.id
         );
-        if (isGuestMode) {
-          if (current.accountCreated && remaining.length === 0) {
-            updateGuestVault((prev) =>
-              applyDeleteAccountWithTransactions(prev, liveAccount.id)
-            );
-            if (selectedAccountId === liveAccount.id) setSelectedAccountId(null);
-          } else {
-            updateGuestVault((prev) =>
-              applyDeleteTransactionAtomic(prev, { tx: current.tx, account: liveAccount })
-            );
-          }
+        if (current.accountCreated && remaining.length === 0) {
+          updateGuestVault((prev) =>
+            applyDeleteAccountWithTransactions(prev, liveAccount.id)
+          );
+          if (selectedAccountId === liveAccount.id) setSelectedAccountId(null);
         } else {
-          if (current.accountCreated && remaining.length === 0) {
-            await deleteAccountWithTransactions(liveAccount.id, [current.tx]);
-            if (selectedAccountId === liveAccount.id) setSelectedAccountId(null);
-          } else {
-            await deleteTransactionAtomic({
-              tx: current.tx,
-              account: liveAccount,
-              remainingForAccount: remaining,
-              dek: cloudDek,
-            });
-          }
+          updateGuestVault((prev) =>
+            applyDeleteTransactionAtomic(prev, { tx: current.tx, account: liveAccount })
+          );
         }
         logActivity(
           'ledger',
@@ -1918,19 +1486,9 @@ function BolBahiAppInner() {
           current.tx.amount
         );
       } else {
-        if (isGuestMode) {
-          updateGuestVault((prev) =>
-            applyRestoreTransactionAtomic(prev, { tx: current.tx, account: liveAccount })
-          );
-        } else {
-          const existing = activeTransactions.filter((item) => item.accountId === liveAccount.id);
-          await restoreTransactionAtomic({
-            tx: current.tx,
-            account: liveAccount,
-            existingForAccount: existing,
-            dek: cloudDek,
-          });
-        }
+        updateGuestVault((prev) =>
+          applyRestoreTransactionAtomic(prev, { tx: current.tx, account: liveAccount })
+        );
         logActivity(
           'ledger',
           `Restored ₹${current.tx.amount} entry for ${liveAccount.name}`,
@@ -1998,7 +1556,7 @@ function BolBahiAppInner() {
       });
     }
 
-    if (!currentBusiness?.upiId) {
+    if (!currentBusiness.upiId) {
       items.push({
         id: 'live-upi-setup',
         title: 'Add Shop UPI ID for Instant QR',
@@ -2049,7 +1607,7 @@ function BolBahiAppInner() {
     return items;
   }, [
     scopedAccounts,
-    currentBusiness?.upiId,
+    currentBusiness.upiId,
     dailyStats.todayKey,
     notifPrefs,
     capabilities.focus,
@@ -2187,45 +1745,7 @@ function BolBahiAppInner() {
         ? `Voice: ${entry.voiceRaw}`
         : '';
 
-    if (isGuestMode) {
-      const res = applyAddTransactionAtomic(guestVaultRef.current, {
-        businessId: currentBusiness.id,
-        existingAccount: match || null,
-        customerName: entry.customerName,
-        kind: resolvedKind,
-        personaContext: personaAdaptation.activeFocus,
-        direction: entry.direction,
-        amount: entry.amount,
-        note: composedNote,
-        voiceRaw: entry.voiceRaw,
-        createdByName: activeOperator.name,
-        createdByRole: activeOperator.role,
-      });
-      const finalVault = applyRecordActivityLog(res.vault, {
-        businessId: currentBusiness.id,
-        actorName: activeOperator.name,
-        actorRole: activeOperator.role,
-        actionType: 'ledger',
-        summary: `Voice ${entry.direction === 'given' ? 'Credit' : 'Received'} ₹${entry.amount} for ${entry.customerName}`,
-        targetName: entry.customerName,
-        amount: entry.amount,
-      });
-      commitGuestVault(finalVault);
-      haptics.success();
-      triggerAccountHighlight(res.accountId);
-      showActionToast({
-        kind: 'added',
-        tx: res.tx,
-        account: res.account,
-        newBalance: res.newBalance,
-        accountCreated: res.accountCreated,
-      });
-      return { txId: res.txId, accountId: res.accountId };
-    }
-
-    if (!user) return;
-    const res = await addTransactionAtomic({
-      ownerId: user.uid,
+    const res = applyAddTransactionAtomic(guestVaultRef.current, {
       businessId: currentBusiness.id,
       existingAccount: match || null,
       customerName: entry.customerName,
@@ -2237,38 +1757,26 @@ function BolBahiAppInner() {
       voiceRaw: entry.voiceRaw,
       createdByName: activeOperator.name,
       createdByRole: activeOperator.role,
-      dek: cloudDek,
     });
-    const accSnapshot: LedgerAccount = match
-      ? { ...match, balance: res.newBalance }
-      : {
-          id: res.accountId,
-          ownerId: user.uid,
-          businessId: currentBusiness.id,
-          kind: resolvedKind,
-          personaContext: personaAdaptation.activeFocus,
-          name: entry.customerName,
-          phone: '',
-          dueDate: '',
-          balance: res.newBalance,
-          lastNote: res.tx.note,
-          lastActivityAt: res.tx.billDate,
-        };
+    const finalVault = applyRecordActivityLog(res.vault, {
+      businessId: currentBusiness.id,
+      actorName: activeOperator.name,
+      actorRole: activeOperator.role,
+      actionType: 'ledger',
+      summary: `Voice ${entry.direction === 'given' ? 'Credit' : 'Received'} ₹${entry.amount} for ${entry.customerName}`,
+      targetName: entry.customerName,
+      amount: entry.amount,
+    });
+    commitGuestVault(finalVault);
     haptics.success();
     triggerAccountHighlight(res.accountId);
     showActionToast({
       kind: 'added',
       tx: res.tx,
-      account: accSnapshot,
+      account: res.account,
       newBalance: res.newBalance,
       accountCreated: res.accountCreated,
     });
-    logActivity(
-      'ledger',
-      `Voice ${entry.direction === 'given' ? 'Credit' : 'Received'} ₹${entry.amount} for ${entry.customerName}`,
-      entry.customerName,
-      entry.amount
-    );
     return { txId: res.txId, accountId: res.accountId };
   };
 
@@ -2276,27 +1784,9 @@ function BolBahiAppInner() {
     const liveAcc = activeAccounts.find((a) => a.id === item.accountId);
     const liveTx = activeTransactions.find((t) => t.id === item.txId);
     if (!liveAcc || !liveTx) return;
-    if (isGuestMode) {
-      updateGuestVault((prev) =>
-        applyDeleteTransactionAtomic(prev, { tx: liveTx, account: liveAcc })
-      );
-      logActivity(
-        'ledger',
-        `Queue Undo ₹${liveTx.amount} for ${liveAcc.name}`,
-        liveAcc.name,
-        liveTx.amount
-      );
-      return;
-    }
-    const remaining = activeTransactions.filter(
-      (t) => t.accountId === liveAcc.id && t.id !== liveTx.id
+    updateGuestVault((prev) =>
+      applyDeleteTransactionAtomic(prev, { tx: liveTx, account: liveAcc })
     );
-    await deleteTransactionAtomic({
-      tx: liveTx,
-      account: liveAcc,
-      remainingForAccount: remaining,
-      dek: cloudDek,
-    });
     logActivity(
       'ledger',
       `Queue Undo ₹${liveTx.amount} for ${liveAcc.name}`,
@@ -2314,45 +1804,7 @@ function BolBahiAppInner() {
       syncToGalla?: { mode: CashbookMode } | null;
     }
   ) => {
-    if (isGuestMode) {
-      const res = applyAddTransactionAtomic(guestVaultRef.current, {
-        businessId: currentBusiness.id,
-        existingAccount: account,
-        customerName: account.name,
-        kind: account.kind,
-        personaContext: account.personaContext || personaAdaptation.activeFocus,
-        direction: payload.direction,
-        amount: payload.amount,
-        note: payload.note,
-        createdByName: activeOperator.name,
-        createdByRole: activeOperator.role,
-        syncToGalla: capabilities.showGalla ? payload.syncToGalla : null,
-      });
-      const finalVault = applyRecordActivityLog(res.vault, {
-        businessId: currentBusiness.id,
-        actorName: activeOperator.name,
-        actorRole: activeOperator.role,
-        actionType: 'ledger',
-        summary: `Quick ${payload.direction === 'given' ? 'Credit' : 'Received'} ₹${payload.amount} for ${account.name}`,
-        targetName: account.name,
-        amount: payload.amount,
-      });
-      commitGuestVault(finalVault);
-      haptics.success();
-      triggerAccountHighlight(account.id);
-      showActionToast({
-        kind: 'added',
-        tx: res.tx,
-        account: res.account,
-        newBalance: res.newBalance,
-        accountCreated: false,
-      });
-      return;
-    }
-
-    if (!user) return;
-    const res = await addTransactionAtomic({
-      ownerId: user.uid,
+    const res = applyAddTransactionAtomic(guestVaultRef.current, {
       businessId: currentBusiness.id,
       existingAccount: account,
       customerName: account.name,
@@ -2364,23 +1816,26 @@ function BolBahiAppInner() {
       createdByName: activeOperator.name,
       createdByRole: activeOperator.role,
       syncToGalla: capabilities.showGalla ? payload.syncToGalla : null,
-      dek: cloudDek,
     });
+    const finalVault = applyRecordActivityLog(res.vault, {
+      businessId: currentBusiness.id,
+      actorName: activeOperator.name,
+      actorRole: activeOperator.role,
+      actionType: 'ledger',
+      summary: `Quick ${payload.direction === 'given' ? 'Credit' : 'Received'} ₹${payload.amount} for ${account.name}`,
+      targetName: account.name,
+      amount: payload.amount,
+    });
+    commitGuestVault(finalVault);
     haptics.success();
     triggerAccountHighlight(account.id);
     showActionToast({
       kind: 'added',
       tx: res.tx,
-      account: { ...account, balance: res.newBalance },
+      account: res.account,
       newBalance: res.newBalance,
       accountCreated: false,
     });
-    logActivity(
-      'ledger',
-      `Quick ${payload.direction === 'given' ? 'Credit' : 'Received'} ₹${payload.amount} for ${account.name}`,
-      account.name,
-      payload.amount
-    );
   };
 
   const handleInlineQuickAdd = async (payload: {
@@ -2411,44 +1866,7 @@ function BolBahiAppInner() {
         : [];
     const match = exactMatch || (coreMatches.length === 1 ? coreMatches[0] : null);
 
-    if (isGuestMode) {
-      const res = applyAddTransactionAtomic(guestVaultRef.current, {
-        businessId: currentBusiness.id,
-        existingAccount: match,
-        customerName: cleanName,
-        kind: match?.kind || resolvedKind,
-        personaContext: match?.personaContext || personaAdaptation.activeFocus,
-        direction: payload.direction,
-        amount: payload.amount,
-        note: payload.note || '',
-        createdByName: activeOperator.name,
-        createdByRole: activeOperator.role,
-      });
-      const finalVault = applyRecordActivityLog(res.vault, {
-        businessId: currentBusiness.id,
-        actorName: activeOperator.name,
-        actorRole: activeOperator.role,
-        actionType: 'ledger',
-        summary: `Quick ${payload.direction === 'given' ? 'Credit' : 'Received'} ₹${payload.amount} for ${cleanName}`,
-        targetName: cleanName,
-        amount: payload.amount,
-      });
-      commitGuestVault(finalVault);
-      haptics.success();
-      triggerAccountHighlight(res.accountId);
-      showActionToast({
-        kind: 'added',
-        tx: res.tx,
-        account: res.account,
-        newBalance: res.newBalance,
-        accountCreated: res.accountCreated,
-      });
-      return { txId: res.txId, accountId: res.accountId };
-    }
-
-    if (!user) return;
-    const res = await addTransactionAtomic({
-      ownerId: user.uid,
+    const res = applyAddTransactionAtomic(guestVaultRef.current, {
       businessId: currentBusiness.id,
       existingAccount: match,
       customerName: cleanName,
@@ -2459,38 +1877,26 @@ function BolBahiAppInner() {
       note: payload.note || '',
       createdByName: activeOperator.name,
       createdByRole: activeOperator.role,
-      dek: cloudDek,
     });
-    const accSnapshot: LedgerAccount = match
-      ? { ...match, balance: res.newBalance }
-      : {
-          id: res.accountId,
-          ownerId: user.uid,
-          businessId: currentBusiness.id,
-          kind: resolvedKind,
-          personaContext: personaAdaptation.activeFocus,
-          name: cleanName,
-          phone: '',
-          dueDate: '',
-          balance: res.newBalance,
-          lastNote: res.tx.note,
-          lastActivityAt: res.tx.billDate,
-        };
+    const finalVault = applyRecordActivityLog(res.vault, {
+      businessId: currentBusiness.id,
+      actorName: activeOperator.name,
+      actorRole: activeOperator.role,
+      actionType: 'ledger',
+      summary: `Quick ${payload.direction === 'given' ? 'Credit' : 'Received'} ₹${payload.amount} for ${cleanName}`,
+      targetName: cleanName,
+      amount: payload.amount,
+    });
+    commitGuestVault(finalVault);
     haptics.success();
     triggerAccountHighlight(res.accountId);
     showActionToast({
       kind: 'added',
       tx: res.tx,
-      account: accSnapshot,
+      account: res.account,
       newBalance: res.newBalance,
       accountCreated: res.accountCreated,
     });
-    logActivity(
-      'ledger',
-      `Quick ${payload.direction === 'given' ? 'Credit' : 'Received'} ₹${payload.amount} for ${cleanName}`,
-      cleanName,
-      payload.amount
-    );
     return { txId: res.txId, accountId: res.accountId };
   };
 
@@ -2499,27 +1905,9 @@ function BolBahiAppInner() {
     const liveAcc = activeAccounts.find((a) => a.id === accountId);
     const liveTx = activeTransactions.find((t) => t.id === txId);
     if (!liveAcc || !liveTx) return;
-    if (isGuestMode) {
-      updateGuestVault((prev) =>
-        applyDeleteTransactionAtomic(prev, { tx: liveTx, account: liveAcc })
-      );
-      logActivity(
-        'ledger',
-        `Reversed synced ₹${liveTx.amount} for ${liveAcc.name}`,
-        liveAcc.name,
-        liveTx.amount
-      );
-      return;
-    }
-    const remaining = activeTransactions.filter(
-      (t) => t.accountId === liveAcc.id && t.id !== liveTx.id
+    updateGuestVault((prev) =>
+      applyDeleteTransactionAtomic(prev, { tx: liveTx, account: liveAcc })
     );
-    await deleteTransactionAtomic({
-      tx: liveTx,
-      account: liveAcc,
-      remainingForAccount: remaining,
-      dek: cloudDek,
-    });
     logActivity(
       'ledger',
       `Reversed synced ₹${liveTx.amount} for ${liveAcc.name}`,
@@ -2544,151 +1932,90 @@ function BolBahiAppInner() {
       note: note !== undefined ? note : liveTx.note,
       billDate: liveTx.billDate,
     };
-    if (isGuestMode) {
-      updateGuestVault((prev) =>
-        applyUpdateTransactionAtomic(prev, { tx: liveTx, account: liveAcc, patch })
-      );
-      return;
-    }
-    await updateTransactionAtomic({
-      tx: liveTx,
-      account: liveAcc,
-      allForAccount: activeTransactions.filter((t) => t.accountId === liveAcc.id),
-      patch,
-      dek: cloudDek,
-    });
+    updateGuestVault((prev) =>
+      applyUpdateTransactionAtomic(prev, { tx: liveTx, account: liveAcc, patch })
+    );
   };
 
   const handleDeleteAccount = async () => {
-    if (!user) {
-      await clearDeviceDekBytes(GUEST_OWNER_ID);
-      clearGuestVault();
-      resetDeviceSecurityState();
+    const token = user ? getMemoryGoogleAccessToken(user.uid) : null;
+    if (user && token && remoteBackupMeta?.id) {
       try {
-        localStorage.removeItem('ucred_prelogin_prefs');
-        localStorage.removeItem('ucred_notif_prefs');
+        await deleteAppDataBackupFile(token, remoteBackupMeta.id);
       } catch {
-        // Ignore storage removal errors
-      }
-      const freshVault = createInitialGuestVault({
-        language,
-        appearance,
-      });
-      commitGuestVault(freshVault);
-      setSecondaryRoute(null);
-      setSelectedAccountId(null);
-      setMainTab('ledger');
-      return;
-    }
-    const hasGoogle = user.providerData.some((p) => p.providerId === 'google.com');
-    if (needsRecentSignIn(user.metadata.lastSignInTime)) {
-      if (hasGoogle) {
-        await reauthenticateWithPopup(user, new GoogleAuthProvider());
-      } else if (user.phoneNumber) {
-        await startOtpReauthFlow('delete-account');
-        return;
-      } else {
-        throw new Error(
-          'For security, please Sign Out and sign in again with your Email Link, then tap Delete Forever.'
-        );
+        // Continue clearing local data even if remote delete fails
       }
     }
-    const deletedUid = user.uid;
-    await deleteUserAccountCascade(deletedUid);
-    try {
-      await deleteUser(user);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('requires-recent-login')) {
-        if (hasGoogle) {
-          await reauthenticateWithPopup(user, new GoogleAuthProvider());
-          await deleteUser(user);
-        } else if (user.phoneNumber) {
-          await startOtpReauthFlow('delete-account');
-          return;
-        } else {
-          throw new Error(
-            'For security, please Sign Out and sign in again with your Email Link, then tap Delete Forever.'
-          );
-        }
-      } else {
-        throw err;
+    if (user) {
+      try {
+        await deleteUser(user);
+      } catch {
+        await signOut(auth).catch(() => {});
       }
     }
-    await clearDeviceDekBytes(deletedUid);
+    clearMemoryGoogleAccessToken();
+    setHasDriveAccessToken(false);
+    setRemoteBackupMeta(null);
+    await clearDeviceDekBytes(GUEST_OWNER_ID);
     clearGuestVault();
+    saveInterestLoans([]);
+    saveAgriState({
+      version: 2,
+      crops: [],
+      expenses: [],
+      sales: [],
+      workers: [],
+      workerEntries: [],
+    });
     resetDeviceSecurityState();
     try {
-      window.sessionStorage.removeItem(`ucred_vault_session_${deletedUid}`);
       localStorage.removeItem('ucred_prelogin_prefs');
       localStorage.removeItem('ucred_notif_prefs');
     } catch {
       // Ignore storage removal errors
     }
-    setCloudDek(null);
-    cloudDekBytesRef.current = null;
-    setDekResolvedForUid(null);
+    const freshVault = createInitialGuestVault({
+      language,
+      appearance,
+    });
+    commitGuestVault(freshVault);
     setSecondaryRoute(null);
     setSelectedAccountId(null);
+    setMainTab('ledger');
   };
 
-  const t = getUIStrings(language);
-  const activeOwnerUid = isGuestMode ? GUEST_OWNER_ID : user!.uid;
+  const copy = getAppCopy(language);
+  const activeOwnerUid = GUEST_OWNER_ID;
 
   const subNavigationTabs = useMemo(() => {
     const tabs: Array<{ id: 'bills' | 'stock' | 'staff-audit' | 'activity'; label: string }> = [];
-    if (capabilities.showGstBills) tabs.push({ id: 'bills', label: 'Bills' });
-    if (capabilities.showStock) tabs.push({ id: 'stock', label: 'Stock' });
-    if (capabilities.focus !== 'personal') tabs.push({ id: 'staff-audit', label: 'Staff' });
-    if (capabilities.focus === 'personal') tabs.push({ id: 'activity', label: 'Activity' });
+    if (capabilities.showGstBills) tabs.push({ id: 'bills', label: copy.bills });
+    if (capabilities.showStock) tabs.push({ id: 'stock', label: language === 'hi' ? 'स्टॉक' : 'Stock' });
+    if (capabilities.focus !== 'personal') tabs.push({ id: 'staff-audit', label: language === 'hi' ? 'स्टाफ' : 'Staff' });
+    if (capabilities.focus === 'personal') tabs.push({ id: 'activity', label: copy.activity });
     return tabs;
-  }, [capabilities.showGstBills, capabilities.showStock, capabilities.focus]);
+  }, [capabilities.showGstBills, capabilities.showStock, capabilities.focus, copy.bills, copy.activity, language]);
 
-  const { isKeyboardOpen, viewportHeight } = useNativeViewport();
+  const { isKeyboardOpen } = useNativeViewport();
 
   // Optional 4-ID PIN Lock Gate (when configured)
   if (appLockPin && !pinUnlocked) {
     return (
-      <>
-        <PinLockOverlay
-          expectedPin={appLockPin}
-          uid={activeOwnerUid}
-          hasPasskey={passkeyEnabled}
-          onVerifyPasskey={verifyPasskeyUnlock}
-          onUnlock={() => setPinUnlocked(true)}
-          onForgotPin={async () => {
-            if (isGuestMode) {
-              updateGuestVault((prev) => ({
-                ...prev,
-                profile: { ...prev.profile, appLockPin: '' },
-              }));
-              setPinUnlocked(true);
-              return;
-            }
-            if (!user) return;
-            const hasGoogle = user.providerData.some((p) => p.providerId === 'google.com');
-            if (hasGoogle) {
-              await reauthenticateWithPopup(user, new GoogleAuthProvider());
-              const updated = await upsertUserProfile(user.uid, { appLockPin: '' });
-              setProfile(updated);
-              setPinUnlocked(true);
-              return;
-            }
-            if (user.phoneNumber) {
-              await startOtpReauthFlow('forgot-pin');
-              return;
-            }
-            throw new Error(
-              'For security, please clear browser session or sign in again via Email Verification Link to reset App Lock PIN.'
-            );
-          }}
-        />
-        <div
-          id="ucred-recaptcha-container"
-          className="fixed bottom-0 left-0 opacity-0 pointer-events-none"
-          aria-hidden="true"
-        />
-      </>
+      <PinLockOverlay
+        expectedPin={appLockPin}
+        uid={activeOwnerUid}
+        language={language}
+        hasPasskey={passkeyEnabled}
+        onVerifyPasskey={verifyPasskeyUnlock}
+        onUnlock={() => setPinUnlocked(true)}
+        onForgotPin={async () => {
+          updateGuestVault((prev) => ({
+            ...prev,
+            profile: { ...prev.profile, appLockPin: '' },
+          }));
+          setPinUnlocked(true);
+        }}
+      />
     );
   }
 
@@ -2707,26 +2034,27 @@ function BolBahiAppInner() {
     secondaryRoute === 'galla' && !capabilities.showGalla ? null : secondaryRoute;
 
   const unreadCount = notifications.filter((n) => !n.read).length;
-  const verifiedPhoneDisplay = isGuestMode
-    ? 'Guest Mode'
-    : user?.email || user?.phoneNumber || (mobileNumber ? `+91 ${mobileNumber}` : 'Cloud Verified');
+  const verifiedPhoneDisplay = user?.email
+    ? maskContactIdentifier(user.email)
+    : language === 'hi'
+      ? 'फोन पर सेव'
+      : 'Saved on Phone';
 
   const openCloudSyncSheet = () => {
     setAuthError('');
     setSyncSuccessMsg('');
     setEmailLinkSentTo('');
-    setShowPhoneOtpInSync(false);
-    if (mobileNumber && !syncPhoneInput) setSyncPhoneInput(mobileNumber);
     setSyncSheetOpen(true);
   };
 
   const handleSwitchPersonaFocus = (catId: PersonaCategoryId) => {
+    if (isPersonaComingSoon(catId)) return;
     const updated = savePersonaPrefs({
       ...personaPrefs,
       activeFocus: catId,
     });
     setPersonaPrefs(updated);
-    const nextCaps = getPersonaCapabilities(updated.activeFocus);
+    const nextCaps = getPersonaCapabilities(updated.activeFocus, language);
     if (!nextCaps.showGstBills && mainTab === 'bills') setMainTab('ledger');
     if (!nextCaps.showStock && mainTab === 'stock') setMainTab('ledger');
     if (nextCaps.focus !== 'personal' && mainTab === 'interest') setMainTab('ledger');
@@ -2798,8 +2126,7 @@ function BolBahiAppInner() {
 
   return (
     <div
-      style={{ height: viewportHeight ? `${viewportHeight}px` : '100dvh' }}
-      className="w-full max-w-[480px] mx-auto min-h-0 overflow-hidden relative shadow-2xl flex flex-col select-none spatial-shell-bg native-app-shell text-[var(--ink)]"
+      className="w-full lg:max-w-[1200px] mx-auto h-[100dvh] min-h-0 overflow-hidden relative lg:shadow-2xl flex flex-col select-none spatial-shell-bg native-app-shell text-[var(--ink)]"
     >
       <LegalConsentGate />
       <OfflineIndicator />
@@ -2837,7 +2164,8 @@ function BolBahiAppInner() {
       {!hasForegroundOverlay && !personaOnboardingOpen && (
         <DynamicIslandHeader
           business={currentBusiness}
-          isGuestMode={isGuestMode}
+          isGuestMode={true}
+          language={language}
           hideBalance={hideBalance}
           searchOpen={searchOpen}
           searchQuery={searchQuery}
@@ -2882,20 +2210,16 @@ function BolBahiAppInner() {
             document.activeElement.blur();
           }
         }}
-        animate={
-          hasForegroundOverlay
-            ? { scale: 0.92, y: -10, opacity: 0.45 }
-            : { scale: 1, y: 0, opacity: 1 }
-        }
-        transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.8 }}
-        className={`flex-1 min-h-0 w-full overflow-y-auto overscroll-contain no-scrollbar px-4 lg:px-6 origin-top will-change-transform ${
+        animate={{ opacity: hasForegroundOverlay ? 0.35 : 1 }}
+        transition={{ duration: 0.18, ease: 'easeOut' }}
+        className={`flex-1 min-h-0 w-full overflow-y-auto overscroll-contain no-scrollbar px-4 lg:px-6 ${
           isKeyboardOpen || searchOpen ? 'pb-4' : 'pb-32'
         } ${
           hasForegroundOverlay || personaOnboardingOpen
             ? 'pt-[max(12px,var(--safe-top))]'
             : 'pt-1'
         } ${
-          hasForegroundOverlay ? 'rounded-[34px] pointer-events-none' : ''
+          hasForegroundOverlay ? 'pointer-events-none' : ''
         }`}
       >
         <div className="w-full max-w-[1120px] mx-auto">
@@ -2972,8 +2296,9 @@ function BolBahiAppInner() {
               farmName={
                 currentBusiness.name && currentBusiness.name !== 'My Store'
                   ? currentBusiness.name
-                  : 'Agriculture & Farming'
+                  : copy.agriculture
               }
+              language={language}
               accounts={scopedAccounts}
               searchQuery={searchQuery}
               hideBalance={hideBalance}
@@ -3020,32 +2345,7 @@ function BolBahiAppInner() {
             onSwipeRemind={(acc) => setSelectedAccountId(acc.id)}
             onCreateAccount={async (payload) => {
               const safeKind: AccountKind = capabilities.showSuppliers ? payload.kind : 'customer';
-              if (isGuestMode) {
-                const res = applyCreateAccount(guestVaultRef.current, {
-                  businessId: currentBusiness.id,
-                  kind: safeKind,
-                  personaContext: personaAdaptation.activeFocus,
-                  name: payload.name,
-                  phone: payload.phone,
-                  dueDate: payload.dueDate,
-                  creditLimit: payload.creditLimit,
-                });
-                const finalVault = applyRecordActivityLog(res.vault, {
-                  businessId: currentBusiness.id,
-                  actorName: activeOperator.name,
-                  actorRole: activeOperator.role,
-                  actionType: 'account',
-                  summary: `Added ${safeKind} ${payload.name}`,
-                  targetName: payload.name,
-                });
-                commitGuestVault(finalVault);
-                triggerAccountHighlight(res.created.id);
-                setSelectedAccountId(res.created.id);
-                return;
-              }
-              if (!user) return;
-              const created = await createAccount({
-                ownerId: user.uid,
+              const res = applyCreateAccount(guestVaultRef.current, {
                 businessId: currentBusiness.id,
                 kind: safeKind,
                 personaContext: personaAdaptation.activeFocus,
@@ -3053,11 +2353,18 @@ function BolBahiAppInner() {
                 phone: payload.phone,
                 dueDate: payload.dueDate,
                 creditLimit: payload.creditLimit,
-                dek: cloudDek,
               });
-              logActivity('account', `Added ${safeKind} ${payload.name}`, payload.name);
-              triggerAccountHighlight(created.id);
-              setSelectedAccountId(created.id);
+              const finalVault = applyRecordActivityLog(res.vault, {
+                businessId: currentBusiness.id,
+                actorName: activeOperator.name,
+                actorRole: activeOperator.role,
+                actionType: 'account',
+                summary: `Added ${safeKind} ${payload.name}`,
+                targetName: payload.name,
+              });
+              commitGuestVault(finalVault);
+              triggerAccountHighlight(res.created.id);
+              setSelectedAccountId(res.created.id);
             }}
             onQuickTransaction={handleQuickTransaction}
             onOpenCollection={() => setMainTab('collection')}
@@ -3096,8 +2403,9 @@ function BolBahiAppInner() {
                   farmName={
                     currentBusiness.name && currentBusiness.name !== 'My Store'
                       ? currentBusiness.name
-                      : 'Agriculture & Farming'
+                      : copy.agriculture
                   }
+                  language={language}
                   searchQuery={searchQuery}
                   hideBalance={hideBalance}
                 />
@@ -3117,49 +2425,33 @@ function BolBahiAppInner() {
                   farmName={
                     currentBusiness.name && currentBusiness.name !== 'My Store'
                       ? currentBusiness.name
-                      : 'Agriculture & Farming'
+                      : copy.agriculture
                   }
+                  language={language}
                   upiId={currentBusiness.upiId || ''}
                   searchQuery={searchQuery}
                   hideBalance={hideBalance}
                   onSelectAccount={(acc) => setSelectedAccountId(acc.id)}
                   onCreateParty={async (payload) => {
-                    if (isGuestMode) {
-                      const res = applyCreateAccount(guestVaultRef.current, {
-                        businessId: currentBusiness.id,
-                        kind: payload.kind,
-                        personaContext: 'mandi',
-                        name: payload.name,
-                        phone: payload.phone,
-                        dueDate: '',
-                      });
-                      const finalVault = applyRecordActivityLog(res.vault, {
-                        businessId: currentBusiness.id,
-                        actorName: activeOperator.name,
-                        actorRole: activeOperator.role,
-                        actionType: 'account',
-                        summary: `Added ${payload.kind} ${payload.name}`,
-                        targetName: payload.name,
-                      });
-                      commitGuestVault(finalVault);
-                      triggerAccountHighlight(res.created.id);
-                      setSelectedAccountId(res.created.id);
-                      return;
-                    }
-                    if (!user) return;
-                    const created = await createAccount({
-                      ownerId: user.uid,
+                    const res = applyCreateAccount(guestVaultRef.current, {
                       businessId: currentBusiness.id,
                       kind: payload.kind,
                       personaContext: 'mandi',
                       name: payload.name,
                       phone: payload.phone,
                       dueDate: '',
-                      dek: cloudDek,
                     });
-                    logActivity('account', `Added ${payload.kind} ${payload.name}`, payload.name);
-                    triggerAccountHighlight(created.id);
-                    setSelectedAccountId(created.id);
+                    const finalVault = applyRecordActivityLog(res.vault, {
+                      businessId: currentBusiness.id,
+                      actorName: activeOperator.name,
+                      actorRole: activeOperator.role,
+                      actionType: 'account',
+                      summary: `Added ${payload.kind} ${payload.name}`,
+                      targetName: payload.name,
+                    });
+                    commitGuestVault(finalVault);
+                    triggerAccountHighlight(res.created.id);
+                    setSelectedAccountId(res.created.id);
                   }}
                 />
               ) : (
@@ -3170,11 +2462,7 @@ function BolBahiAppInner() {
                   language={language}
                   capabilities={capabilities}
                   onUpdateAccountDue={async (accountId, dueDate) => {
-                    if (isGuestMode) {
-                      updateGuestVault((prev) => applyUpdateAccountMeta(prev, accountId, { dueDate }));
-                    } else {
-                      await updateAccountMeta(accountId, { dueDate }, cloudDek);
-                    }
+                    updateGuestVault((prev) => applyUpdateAccountMeta(prev, accountId, { dueDate }));
                     const target = activeAccounts.find((a) => a.id === accountId);
                     logActivity(
                       'account',
@@ -3183,11 +2471,7 @@ function BolBahiAppInner() {
                     );
                   }}
                   onSaveUpiId={async (upiId) => {
-                    if (isGuestMode) {
-                      updateGuestVault((prev) => applyUpdateBusiness(prev, currentBusiness.id, { upiId }));
-                      return;
-                    }
-                    await updateBusiness(currentBusiness.id, { upiId }, cloudDek);
+                    updateGuestVault((prev) => applyUpdateBusiness(prev, currentBusiness.id, { upiId }));
                   }}
                   onOpenAccount={(acc) => {
                     setSelectedAccountId(acc.id);
@@ -3252,56 +2536,7 @@ function BolBahiAppInner() {
                 Math.round((sub + gst - (payload.discountAmount || 0)) * 100) / 100
               );
 
-              if (isGuestMode) {
-                let nextVault = guestVaultRef.current;
-                if (payload.docType === 'bill' && payload.paymentStatus === 'unpaid' && netBill > 0) {
-                  const matched =
-                    scopedAccounts.find(
-                      (a) =>
-                        a.name.trim().toLowerCase() === payload.customerName.trim().toLowerCase() ||
-                        (payload.customerPhone && a.phone === payload.customerPhone)
-                    ) ||
-                    activeAccounts.find(
-                      (a) =>
-                        a.name.trim().toLowerCase() === payload.customerName.trim().toLowerCase() ||
-                        (payload.customerPhone && a.phone === payload.customerPhone)
-                    );
-                  const txRes = applyAddTransactionAtomic(nextVault, {
-                    businessId: currentBusiness.id,
-                    existingAccount: matched || null,
-                    customerName: payload.customerName,
-                    kind: matched?.kind || 'customer',
-                    personaContext: matched?.personaContext || personaAdaptation.activeFocus,
-                    direction: 'given',
-                    amount: netBill,
-                    note: `Bill ${payload.billNumber}`,
-                    billDate: payload.billDate,
-                    createdByName: activeOperator.name,
-                    createdByRole: activeOperator.role,
-                  });
-                  nextVault = txRes.vault;
-                  linkedTxId = txRes.txId;
-                }
-                const billRes = applySaveBillDocument(nextVault, {
-                  businessId: currentBusiness.id,
-                  linkedTxId,
-                  createdByName: activeOperator.name,
-                  ...payload,
-                });
-                const loggedVault = applyRecordActivityLog(billRes.vault, {
-                  businessId: currentBusiness.id,
-                  actorName: activeOperator.name,
-                  actorRole: activeOperator.role,
-                  actionType: 'bill',
-                  summary: `Created ${payload.docType} ${payload.billNumber} for ${payload.customerName}`,
-                  targetName: payload.customerName,
-                  amount: netBill,
-                });
-                commitGuestVault(loggedVault);
-                return { deductedCount: billRes.deductedCount };
-              }
-
-              if (!user) return { deductedCount: 0 };
+              let nextVault = guestVaultRef.current;
               if (payload.docType === 'bill' && payload.paymentStatus === 'unpaid' && netBill > 0) {
                 const matched =
                   scopedAccounts.find(
@@ -3314,8 +2549,7 @@ function BolBahiAppInner() {
                       a.name.trim().toLowerCase() === payload.customerName.trim().toLowerCase() ||
                       (payload.customerPhone && a.phone === payload.customerPhone)
                   );
-                const txRes = await addTransactionAtomic({
-                  ownerId: user.uid,
+                const txRes = applyAddTransactionAtomic(nextVault, {
                   businessId: currentBusiness.id,
                   existingAccount: matched || null,
                   customerName: payload.customerName,
@@ -3327,66 +2561,49 @@ function BolBahiAppInner() {
                   billDate: payload.billDate,
                   createdByName: activeOperator.name,
                   createdByRole: activeOperator.role,
-                  dek: cloudDek,
                 });
+                nextVault = txRes.vault;
                 linkedTxId = txRes.txId;
               }
-              const res = await saveBillDocument({
-                ownerId: user.uid,
+              const billRes = applySaveBillDocument(nextVault, {
                 businessId: currentBusiness.id,
-                stockItems: activeStockItems,
                 linkedTxId,
                 createdByName: activeOperator.name,
-                dek: cloudDek,
                 ...payload,
               });
-              logActivity(
-                'bill',
-                `Created ${payload.docType} ${payload.billNumber} for ${payload.customerName}`,
-                payload.customerName,
-                netBill
-              );
-              return { deductedCount: res.deductedCount };
+              const loggedVault = applyRecordActivityLog(billRes.vault, {
+                businessId: currentBusiness.id,
+                actorName: activeOperator.name,
+                actorRole: activeOperator.role,
+                actionType: 'bill',
+                summary: `Created ${payload.docType} ${payload.billNumber} for ${payload.customerName}`,
+                targetName: payload.customerName,
+                amount: netBill,
+              });
+              commitGuestVault(loggedVault);
+              return { deductedCount: billRes.deductedCount };
             }}
             onConvertQuote={async (quote) => {
               const newBillNumber = getNextSequenceNumber(activeBills, 'bill');
-              if (isGuestMode) {
-                const conv = applyConvertQuoteToBill(guestVaultRef.current, {
-                  quote,
-                  newBillNumber,
-                });
-                const loggedVault = applyRecordActivityLog(conv.vault, {
-                  businessId: currentBusiness.id,
-                  actorName: activeOperator.name,
-                  actorRole: activeOperator.role,
-                  actionType: 'bill',
-                  summary: `Converted ${quote.billNumber} -> ${newBillNumber}`,
-                  targetName: quote.customerName,
-                  amount: quote.totalAmount,
-                });
-                commitGuestVault(loggedVault);
-                return { billNumber: newBillNumber, deductedCount: conv.deductedCount };
-              }
-              const deductedCount = await convertQuoteToBill({
+              const conv = applyConvertQuoteToBill(guestVaultRef.current, {
                 quote,
                 newBillNumber,
-                stockItems: activeStockItems,
               });
-              logActivity(
-                'bill',
-                `Converted ${quote.billNumber} -> ${newBillNumber}`,
-                quote.customerName,
-                quote.totalAmount
-              );
-              return { billNumber: newBillNumber, deductedCount };
+              const loggedVault = applyRecordActivityLog(conv.vault, {
+                businessId: currentBusiness.id,
+                actorName: activeOperator.name,
+                actorRole: activeOperator.role,
+                actionType: 'bill',
+                summary: `Converted ${quote.billNumber} -> ${newBillNumber}`,
+                targetName: quote.customerName,
+                amount: quote.totalAmount,
+              });
+              commitGuestVault(loggedVault);
+              return { billNumber: newBillNumber, deductedCount: conv.deductedCount };
             }}
             onDeleteBill={async (billId) => {
               const target = activeBills.find((b) => b.id === billId);
-              if (isGuestMode) {
-                updateGuestVault((prev) => applyDeleteBillDocument(prev, billId));
-              } else {
-                await deleteBillDocument(billId);
-              }
+              updateGuestVault((prev) => applyDeleteBillDocument(prev, billId));
               logActivity(
                 'bill',
                 `Deleted ${target?.billNumber || 'bill'}`,
@@ -3408,22 +2625,13 @@ function BolBahiAppInner() {
               <StockView
             items={activeStockItems}
             onSaveItem={async (payload) => {
-              if (isGuestMode) {
-                updateGuestVault(
-                  (prev) =>
-                    applySaveStockItem(prev, {
-                      businessId: currentBusiness.id,
-                      ...payload,
-                    }).vault
-                );
-              } else if (user) {
-                await saveStockItem({
-                  ownerId: user.uid,
-                  businessId: currentBusiness.id,
-                  dek: cloudDek,
-                  ...payload,
-                });
-              }
+              updateGuestVault(
+                (prev) =>
+                  applySaveStockItem(prev, {
+                    businessId: currentBusiness.id,
+                    ...payload,
+                  }).vault
+              );
               logActivity(
                 'stock',
                 `${payload.existingId ? 'Updated' : 'Added'} stock ${payload.name} (${payload.quantity} ${payload.unit})`,
@@ -3432,11 +2640,7 @@ function BolBahiAppInner() {
             }}
             onDeleteItem={async (itemId) => {
               const stk = activeStockItems.find((s) => s.id === itemId);
-              if (isGuestMode) {
-                updateGuestVault((prev) => applyDeleteStockItem(prev, itemId));
-              } else {
-                await deleteStockItem(itemId);
-              }
+              updateGuestVault((prev) => applyDeleteStockItem(prev, itemId));
               logActivity('stock', `Deleted stock item ${stk?.name || ''}`, stk?.name);
             }}
           />
@@ -3452,6 +2656,7 @@ function BolBahiAppInner() {
             >
               <InterestView
                 accounts={scopedAccounts}
+                language={language}
                 onOpenVoice={() => {
                   setVoicePrefillName('');
                   setVoiceCounterMode(false);
@@ -3471,6 +2676,7 @@ function BolBahiAppInner() {
               <AccountSummaryView
                 accounts={scopedAccounts}
                 transactions={scopedTransactions}
+                language={language}
                 showBackButton={false}
                 isPersonal={capabilities.focus === 'personal'}
                 isAgriculture={capabilities.focus === 'mandi'}
@@ -3489,137 +2695,119 @@ function BolBahiAppInner() {
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             >
               <SettingsView
-            key={currentBusiness.id}
-            appearance={appearance}
-            resolvedAppearance={resolvedAppearance}
-            accentTheme={accentTheme}
-            mobileNumber={mobileNumber}
-            verifiedPhone={verifiedPhoneDisplay}
-            workspaceBadge={personaAdaptation.focusBadge}
-            business={currentBusiness}
-            appLockPin={appLockPin}
-            vaultMode={vaultMode}
-            isGuestMode={isGuestMode}
-            showBackButton={false}
-            showGalla={capabilities.showGalla}
-            showStock={capabilities.showStock}
-            showGstBills={capabilities.showGstBills}
-            showStaffAudit={capabilities.focus !== 'personal'}
-            autoLockSeconds={autoLockSeconds}
-            privacyCurtainEnabled={privacyCurtainEnabled}
-            webAuthnSupported={webAuthnSupported}
-            passkeyEnabled={passkeyEnabled}
-            sunlightMode={sunlightMode}
-            onToggleSunlightMode={toggleSunlightMode}
-            onOpenCloudSync={openCloudSyncSheet}
-            onOpenWorkspaces={() => {
-              setPersonaOnboardingStep(3);
-              setPersonaOnboardingOpen(true);
-            }}
-            onOpenBusinessProfile={() => setSecondaryRoute('business-profile')}
-            onOpenGalla={() => {
-              if (!capabilities.showGalla) return;
-              setSecondaryRoute('galla');
-            }}
-            onOpenStock={() => {
-              if (!capabilities.showStock) return;
-              setSecondaryRoute(null);
-              setMainTab('stock');
-            }}
-            onOpenBills={() => {
-              if (!capabilities.showGstBills) return;
-              setSecondaryRoute(null);
-              setMainTab('bills');
-            }}
-            onOpenStaffAudit={() => setSecondaryRoute('staff-audit')}
-            onOpenAccountSummary={() => {
-              setSecondaryRoute(null);
-              setMainTab('account-summary');
-              mainScrollRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-            }}
-            onOpenMultiDevice={() => setSecondaryRoute('multi-device')}
-            onOpenHelp={() => setSecondaryRoute('help-support')}
-            onChangeAppearance={handleSetAppearance}
-            onSelectAccentTheme={(theme) => void handleSelectAccentTheme(theme)}
-            onChangeAutoLockSeconds={changeAutoLockSeconds}
-            onTogglePrivacyCurtain={togglePrivacyCurtain}
-            onTogglePasskey={togglePasskey}
-            onGetRecoveryKey={getRecoveryKeyBase64}
-            onSaveMobile={async (phone) => {
-              persistPrelogin({ mobileNumber: phone });
-              if (isGuestMode) {
-                updateGuestVault((prev) =>
-                  applyUpdateBusiness(
-                    { ...prev, profile: { ...prev.profile, mobileNumber: phone } },
-                    currentBusiness.id,
-                    { phone }
-                  )
-                );
-                return;
-              }
-              if (!user) return;
-              const updated = await upsertUserProfile(user.uid, { mobileNumber: phone });
-              setProfile(updated);
-              await updateBusiness(currentBusiness.id, { phone }, cloudDek);
-            }}
-            onSaveUpiId={async (upiId) => {
-              if (isGuestMode) {
-                updateGuestVault((prev) =>
-                  applyUpdateBusiness(prev, currentBusiness.id, { upiId })
-                );
-                return;
-              }
-              await updateBusiness(currentBusiness.id, { upiId }, cloudDek);
-            }}
-            onSavePin={async (pin) => {
-              if (isGuestMode) {
-                const hashedPin = pin ? await hashPinForUid(pin, GUEST_OWNER_ID) : '';
-                updateGuestVault((prev) => ({
-                  ...prev,
-                  profile: { ...prev.profile, appLockPin: hashedPin },
-                }));
-                setPinUnlocked(true);
-                return;
-              }
-              if (!user) return;
-              const hashedPin = pin ? await hashPinForUid(pin, user.uid) : '';
-              const updated = await upsertUserProfile(user.uid, { appLockPin: hashedPin });
-              setProfile(updated);
-              setPinUnlocked(true);
-            }}
-            onConfigureVaultMode={handleConfigureVaultMode}
-            onExportCsv={handleExportCsv}
-            onExportJson={handleExportJson}
-            onRestoreJson={handleRestoreJson}
-            onClearAll={async () => {
-              if (isGuestMode) {
-                updateGuestVault((prev) => applyClearBusinessData(prev, currentBusiness.id));
-                setSelectedAccountId(null);
-                return;
-              }
-              if (!user) return;
-              await clearBusinessData(user.uid, currentBusiness.id);
-              setSelectedAccountId(null);
-            }}
-            onDeleteAccount={handleDeleteAccount}
-            onLogout={async () => {
-              const prevUid = user?.uid;
-              await signOut(auth);
-              if (prevUid && typeof window !== 'undefined') {
-                try {
-                  window.sessionStorage.removeItem(`ucred_vault_session_${prevUid}`);
-                } catch {
-                  // Ignore sessionStorage cleanup error
+                key={currentBusiness.id}
+                language={language}
+                appearance={appearance}
+                resolvedAppearance={resolvedAppearance}
+                accentTheme={accentTheme}
+                mobileNumber={mobileNumber}
+                verifiedPhone={verifiedPhoneDisplay}
+                backupAccountLabel={user?.email ? maskContactIdentifier(user.email) : ''}
+                isBackupSignedIn={Boolean(user)}
+                hasRemoteBackup={Boolean(remoteBackupMeta)}
+                backupBusy={backupBusy}
+                lastBackupLabel={formatLastBackupLabel(getLastBackupAt(), undefined, language)}
+                workspaceBadge={personaAdaptation.focusBadge}
+                business={currentBusiness}
+                appLockPin={appLockPin}
+                isGuestMode={true}
+                showBackButton={false}
+                showGalla={capabilities.showGalla}
+                showStock={capabilities.showStock}
+                showGstBills={capabilities.showGstBills}
+                showStaffAudit={capabilities.focus !== 'personal'}
+                autoLockSeconds={autoLockSeconds}
+                privacyCurtainEnabled={privacyCurtainEnabled}
+                webAuthnSupported={webAuthnSupported}
+                passkeyEnabled={passkeyEnabled}
+                sunlightMode={sunlightMode}
+                onToggleSunlightMode={toggleSunlightMode}
+                onChangeLanguage={(lang) => void handleSelectLanguage(lang)}
+                onOpenCloudSync={openCloudSyncSheet}
+                onBackupNow={() => void handleManualBackupNow()}
+                onRestoreBackup={() => void handleManualRestoreNow()}
+                onDeleteRemoteBackup={
+                  remoteBackupMeta ? () => void handleRequestDeleteRemoteBackup() : undefined
                 }
-              }
-              setCloudDek(null);
-              cloudDekBytesRef.current = null;
-              setDekResolvedForUid(null);
-              setSecondaryRoute(null);
-              setSelectedAccountId(null);
-              setMainTab('ledger');
-            }}
-          />
+                onOpenWorkspaces={() => {
+                  setPersonaOnboardingStep(3);
+                  setPersonaOnboardingOpen(true);
+                }}
+                onOpenBusinessProfile={() => setSecondaryRoute('business-profile')}
+                onOpenGalla={() => {
+                  if (!capabilities.showGalla) return;
+                  setSecondaryRoute('galla');
+                }}
+                onOpenStock={() => {
+                  if (!capabilities.showStock) return;
+                  setSecondaryRoute(null);
+                  setMainTab('stock');
+                }}
+                onOpenBills={() => {
+                  if (!capabilities.showGstBills) return;
+                  setSecondaryRoute(null);
+                  setMainTab('bills');
+                }}
+                onOpenStaffAudit={() => setSecondaryRoute('staff-audit')}
+                onOpenAccountSummary={() => {
+                  setSecondaryRoute(null);
+                  setMainTab('account-summary');
+                  mainScrollRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+                }}
+                onOpenMultiDevice={() => setSecondaryRoute('multi-device')}
+                onOpenHelp={() => setSecondaryRoute('help-support')}
+                onOpenLegal={(tab) => {
+                  setLegalModalTab(tab || 'terms');
+                  setLegalModalOpen(true);
+                }}
+                onChangeAppearance={handleSetAppearance}
+                onSelectAccentTheme={(theme) => void handleSelectAccentTheme(theme)}
+                onChangeAutoLockSeconds={changeAutoLockSeconds}
+                onTogglePrivacyCurtain={togglePrivacyCurtain}
+                onTogglePasskey={togglePasskey}
+                onGetRecoveryKey={getRecoveryKeyBase64}
+                onSaveMobile={async (phone) => {
+                  persistPrelogin({ mobileNumber: phone });
+                  updateGuestVault((prev) =>
+                    applyUpdateBusiness(
+                      { ...prev, profile: { ...prev.profile, mobileNumber: phone } },
+                      currentBusiness.id,
+                      { phone }
+                    )
+                  );
+                }}
+                onSaveUpiId={async (upiId) => {
+                  updateGuestVault((prev) =>
+                    applyUpdateBusiness(prev, currentBusiness.id, { upiId })
+                  );
+                }}
+                onSavePin={async (pin) => {
+                  const hashedPin = pin ? await hashPinForUid(pin, GUEST_OWNER_ID) : '';
+                  updateGuestVault((prev) => ({
+                    ...prev,
+                    profile: { ...prev.profile, appLockPin: hashedPin },
+                  }));
+                  setPinUnlocked(true);
+                }}
+                onExportCsv={handleExportCsv}
+                onExportJson={handleExportJson}
+                onRestoreJson={handleRestoreJson}
+                onClearAll={async () => {
+                  updateGuestVault((prev) => applyClearBusinessData(prev, currentBusiness.id));
+                  setSelectedAccountId(null);
+                }}
+                onDeleteAccount={handleDeleteAccount}
+                onLogout={async () => {
+                  clearMemoryGoogleAccessToken();
+                  setHasDriveAccessToken(false);
+                  setRemoteBackupMeta(null);
+                  autoBackupReadyUidRef.current = null;
+                  await signOut(auth).catch(() => {});
+                  setSecondaryRoute(null);
+                  setSelectedAccountId(null);
+                  setMainTab('ledger');
+                }}
+              />
             </motion.div>
           )}
         </div>
@@ -3628,7 +2816,7 @@ function BolBahiAppInner() {
       {/* Z-Axis Foreground Party Statement Sheet (Shared layoutId Morph from PartyLedgerCard) */}
       <AnimatePresence>
         {selectedAccount && (
-          <div className="absolute inset-0 z-30 p-3 pt-4 pb-3 flex flex-col items-center">
+          <div className="absolute inset-0 z-30 px-2 sm:px-4 pt-[max(8px,var(--safe-top))] pb-[max(8px,var(--safe-bottom))] flex flex-col items-center">
             <div className="w-full max-w-[560px] flex-1 min-h-0 flex flex-col">
               <PartyStatementView
               key={selectedAccount.id}
@@ -3645,44 +2833,7 @@ function BolBahiAppInner() {
                 capabilities.focus === 'personal' ? undefined : () => setParchiScannerOpen(true)
               }
               onAddTransaction={async (payload) => {
-                if (isGuestMode) {
-                  const res = applyAddTransactionAtomic(guestVaultRef.current, {
-                    businessId: currentBusiness.id,
-                    existingAccount: selectedAccount,
-                    customerName: selectedAccount.name,
-                    kind: selectedAccount.kind,
-                    personaContext: selectedAccount.personaContext || personaAdaptation.activeFocus,
-                    direction: payload.direction,
-                    amount: payload.amount,
-                    note: payload.note,
-                    billDate: payload.billDate,
-                    billImage: payload.billImage,
-                    createdByName: activeOperator.name,
-                    createdByRole: activeOperator.role,
-                    syncToGalla: capabilities.showGalla ? payload.syncToGalla : null,
-                  });
-                  const finalVault = applyRecordActivityLog(res.vault, {
-                    businessId: currentBusiness.id,
-                    actorName: activeOperator.name,
-                    actorRole: activeOperator.role,
-                    actionType: 'ledger',
-                    summary: `${payload.direction === 'given' ? 'Credit' : 'Received'} ₹${payload.amount} for ${selectedAccount.name}`,
-                    targetName: selectedAccount.name,
-                    amount: payload.amount,
-                  });
-                  commitGuestVault(finalVault);
-                  showActionToast({
-                    kind: 'added',
-                    tx: res.tx,
-                    account: res.account,
-                    newBalance: res.newBalance,
-                    accountCreated: false,
-                  });
-                  return;
-                }
-                if (!user) return;
-                const res = await addTransactionAtomic({
-                  ownerId: user.uid,
+                const res = applyAddTransactionAtomic(guestVaultRef.current, {
                   businessId: currentBusiness.id,
                   existingAccount: selectedAccount,
                   customerName: selectedAccount.name,
@@ -3696,38 +2847,29 @@ function BolBahiAppInner() {
                   createdByName: activeOperator.name,
                   createdByRole: activeOperator.role,
                   syncToGalla: capabilities.showGalla ? payload.syncToGalla : null,
-                  dek: cloudDek,
                 });
+                const finalVault = applyRecordActivityLog(res.vault, {
+                  businessId: currentBusiness.id,
+                  actorName: activeOperator.name,
+                  actorRole: activeOperator.role,
+                  actionType: 'ledger',
+                  summary: `${payload.direction === 'given' ? 'Credit' : 'Received'} ₹${payload.amount} for ${selectedAccount.name}`,
+                  targetName: selectedAccount.name,
+                  amount: payload.amount,
+                });
+                commitGuestVault(finalVault);
                 showActionToast({
                   kind: 'added',
                   tx: res.tx,
-                  account: { ...selectedAccount, balance: res.newBalance },
+                  account: res.account,
                   newBalance: res.newBalance,
                   accountCreated: false,
                 });
-                logActivity(
-                  'ledger',
-                  `${payload.direction === 'given' ? 'Credit' : 'Received'} ₹${payload.amount} for ${selectedAccount.name}`,
-                  selectedAccount.name,
-                  payload.amount
-                );
               }}
               onUpdateTransaction={async (tx, patch) => {
-                if (isGuestMode) {
-                  updateGuestVault((prev) =>
-                    applyUpdateTransactionAtomic(prev, { tx, account: selectedAccount, patch })
-                  );
-                } else {
-                  await updateTransactionAtomic({
-                    tx,
-                    account: selectedAccount,
-                    allForAccount: activeTransactions.filter(
-                      (item) => item.accountId === selectedAccount.id
-                    ),
-                    patch,
-                    dek: cloudDek,
-                  });
-                }
+                updateGuestVault((prev) =>
+                  applyUpdateTransactionAtomic(prev, { tx, account: selectedAccount, patch })
+                );
                 logActivity(
                   'ledger',
                   `Edited ₹${patch.amount} entry for ${selectedAccount.name}`,
@@ -3736,21 +2878,9 @@ function BolBahiAppInner() {
                 );
               }}
               onDeleteTransaction={async (tx) => {
-                if (isGuestMode) {
-                  updateGuestVault((prev) =>
-                    applyDeleteTransactionAtomic(prev, { tx, account: selectedAccount })
-                  );
-                } else {
-                  const remaining = activeTransactions.filter(
-                    (item) => item.accountId === selectedAccount.id && item.id !== tx.id
-                  );
-                  await deleteTransactionAtomic({
-                    tx,
-                    account: selectedAccount,
-                    remainingForAccount: remaining,
-                    dek: cloudDek,
-                  });
-                }
+                updateGuestVault((prev) =>
+                  applyDeleteTransactionAtomic(prev, { tx, account: selectedAccount })
+                );
                 showActionToast({
                   kind: 'deleted',
                   tx,
@@ -3764,11 +2894,7 @@ function BolBahiAppInner() {
                 );
               }}
               onUpdateAccount={async (patch) => {
-                if (isGuestMode) {
-                  updateGuestVault((prev) => applyUpdateAccountMeta(prev, selectedAccount.id, patch));
-                } else {
-                  await updateAccountMeta(selectedAccount.id, patch, cloudDek);
-                }
+                updateGuestVault((prev) => applyUpdateAccountMeta(prev, selectedAccount.id, patch));
                 logActivity(
                   'account',
                   `Updated party details for ${selectedAccount.name}`,
@@ -3779,16 +2905,9 @@ function BolBahiAppInner() {
                 await handleMergeAccount(selectedAccount.id, targetAccountId);
               }}
               onDeleteAccount={async () => {
-                if (isGuestMode) {
-                  updateGuestVault((prev) =>
-                    applyDeleteAccountWithTransactions(prev, selectedAccount.id)
-                  );
-                } else {
-                  const accTxs = activeTransactions.filter(
-                    (tx) => tx.accountId === selectedAccount.id
-                  );
-                  await deleteAccountWithTransactions(selectedAccount.id, accTxs);
-                }
+                updateGuestVault((prev) =>
+                  applyDeleteAccountWithTransactions(prev, selectedAccount.id)
+                );
                 logActivity('account', `Deleted party ${selectedAccount.name}`, selectedAccount.name);
                 setSelectedAccountId(null);
               }}
@@ -3819,7 +2938,7 @@ function BolBahiAppInner() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 26, scale: 0.98, transition: { duration: 0.18, ease: 'easeOut' } }}
             transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-            className="absolute inset-0 z-30 p-3 pt-4 pb-3 flex flex-col items-center"
+            className="absolute inset-0 z-30 px-2 sm:px-4 pt-[max(8px,var(--safe-top))] pb-[max(8px,var(--safe-bottom))] flex flex-col items-center"
           >
             <div className="w-full max-w-[680px] flex-1 min-h-0 rounded-[32px] liquid-glass-elevated overflow-y-auto no-scrollbar px-4 pt-3 pb-8">
               <div className="w-10 h-1 rounded-full bg-[var(--ink-muted)]/30 mx-auto mb-3" />
@@ -3834,34 +2953,19 @@ function BolBahiAppInner() {
                   hideBalance={hideBalance}
                   onToggleHideBalance={() => setHideBalance((v) => !v)}
                   onAddEntry={async (payload) => {
-                    if (isGuestMode) {
-                      updateGuestVault(
-                        (prev) =>
-                          applyAddCashbookEntry(prev, {
-                            businessId: currentBusiness.id,
-                            entryType: payload.entryType,
-                            mode: payload.mode,
-                            category: payload.category,
-                            amount: payload.amount,
-                            note: payload.note,
-                            entryDate: payload.entryDate,
-                            actorName: activeOperator.name,
-                          }).vault
-                      );
-                    } else if (user) {
-                      await addCashbookEntry({
-                        ownerId: user.uid,
-                        businessId: currentBusiness.id,
-                        entryType: payload.entryType,
-                        mode: payload.mode,
-                        category: payload.category,
-                        amount: payload.amount,
-                        note: payload.note,
-                        entryDate: payload.entryDate,
-                        actorName: activeOperator.name,
-                        dek: cloudDek,
-                      });
-                    }
+                    updateGuestVault(
+                      (prev) =>
+                        applyAddCashbookEntry(prev, {
+                          businessId: currentBusiness.id,
+                          entryType: payload.entryType,
+                          mode: payload.mode,
+                          category: payload.category,
+                          amount: payload.amount,
+                          note: payload.note,
+                          entryDate: payload.entryDate,
+                          actorName: activeOperator.name,
+                        }).vault
+                    );
                     logActivity(
                       'galla',
                       `Cashbook ${payload.entryType} ₹${payload.amount} (${payload.category})`,
@@ -3870,11 +2974,7 @@ function BolBahiAppInner() {
                     );
                   }}
                   onDeleteEntry={async (entryId) => {
-                    if (isGuestMode) {
-                      updateGuestVault((prev) => applyDeleteCashbookEntry(prev, entryId));
-                    } else {
-                      await deleteCashbookEntry(entryId);
-                    }
+                    updateGuestVault((prev) => applyDeleteCashbookEntry(prev, entryId));
                     logActivity('galla', 'Deleted cashbook entry');
                   }}
                   onBack={() => setSecondaryRoute(null)}
@@ -3892,22 +2992,13 @@ function BolBahiAppInner() {
                     logActivity('staff', `Counter switched to ${op.name} (${op.role})`, op.name);
                   }}
                   onSaveStaff={async (payload) => {
-                    if (isGuestMode) {
-                      updateGuestVault(
-                        (prev) =>
-                          applySaveStaffMember(prev, {
-                            businessId: currentBusiness.id,
-                            ...payload,
-                          }).vault
-                      );
-                    } else if (user) {
-                      await saveStaffMember({
-                        ownerId: user.uid,
-                        businessId: currentBusiness.id,
-                        dek: cloudDek,
-                        ...payload,
-                      });
-                    }
+                    updateGuestVault(
+                      (prev) =>
+                        applySaveStaffMember(prev, {
+                          businessId: currentBusiness.id,
+                          ...payload,
+                        }).vault
+                    );
                     logActivity(
                       'staff',
                       `${payload.existingId ? 'Updated' : 'Added'} staff ${payload.name} (${payload.role})`,
@@ -3916,11 +3007,7 @@ function BolBahiAppInner() {
                   }}
                   onDeleteStaff={async (staffId) => {
                     const st = activeStaffMembers.find((s) => s.id === staffId);
-                    if (isGuestMode) {
-                      updateGuestVault((prev) => applyDeleteStaffMember(prev, staffId));
-                    } else {
-                      await deleteStaffMember(staffId);
-                    }
+                    updateGuestVault((prev) => applyDeleteStaffMember(prev, staffId));
                     if (activeOperator.staffId === staffId) {
                       setActiveOperator({ staffId: 'owner', name: 'Shop Owner', role: 'owner' });
                     }
@@ -3933,16 +3020,21 @@ function BolBahiAppInner() {
               {effectiveSecondaryRoute === 'settings' && (
                 <SettingsView
                   key={currentBusiness.id}
+                  language={language}
                   appearance={appearance}
                   resolvedAppearance={resolvedAppearance}
                   accentTheme={accentTheme}
                   mobileNumber={mobileNumber}
                   verifiedPhone={verifiedPhoneDisplay}
+                  backupAccountLabel={user?.email ? maskContactIdentifier(user.email) : ''}
+                  isBackupSignedIn={Boolean(user)}
+                  hasRemoteBackup={Boolean(remoteBackupMeta)}
+                  backupBusy={backupBusy}
+                  lastBackupLabel={formatLastBackupLabel(getLastBackupAt(), undefined, language)}
                   workspaceBadge={personaAdaptation.focusBadge}
                   business={currentBusiness}
                   appLockPin={appLockPin}
-                  vaultMode={vaultMode}
-                  isGuestMode={isGuestMode}
+                  isGuestMode={true}
                   showBackButton
                   showGalla={capabilities.showGalla}
                   showStock={capabilities.showStock}
@@ -3952,7 +3044,15 @@ function BolBahiAppInner() {
                   privacyCurtainEnabled={privacyCurtainEnabled}
                   webAuthnSupported={webAuthnSupported}
                   passkeyEnabled={passkeyEnabled}
+                  sunlightMode={sunlightMode}
+                  onToggleSunlightMode={toggleSunlightMode}
+                  onChangeLanguage={(lang) => void handleSelectLanguage(lang)}
                   onOpenCloudSync={openCloudSyncSheet}
+                  onBackupNow={() => void handleManualBackupNow()}
+                  onRestoreBackup={() => void handleManualRestoreNow()}
+                  onDeleteRemoteBackup={
+                    remoteBackupMeta ? () => void handleRequestDeleteRemoteBackup() : undefined
+                  }
                   onOpenWorkspaces={() => {
                     setSecondaryRoute(null);
                     setPersonaOnboardingStep(3);
@@ -3994,74 +3094,41 @@ function BolBahiAppInner() {
                   onGetRecoveryKey={getRecoveryKeyBase64}
                   onSaveMobile={async (phone) => {
                     persistPrelogin({ mobileNumber: phone });
-                    if (isGuestMode) {
-                      updateGuestVault((prev) =>
-                        applyUpdateBusiness(
-                          { ...prev, profile: { ...prev.profile, mobileNumber: phone } },
-                          currentBusiness.id,
-                          { phone }
-                        )
-                      );
-                      return;
-                    }
-                    if (!user) return;
-                    const updated = await upsertUserProfile(user.uid, { mobileNumber: phone });
-                    setProfile(updated);
-                    await updateBusiness(currentBusiness.id, { phone }, cloudDek);
+                    updateGuestVault((prev) =>
+                      applyUpdateBusiness(
+                        { ...prev, profile: { ...prev.profile, mobileNumber: phone } },
+                        currentBusiness.id,
+                        { phone }
+                      )
+                    );
                   }}
                   onSaveUpiId={async (upiId) => {
-                    if (isGuestMode) {
-                      updateGuestVault((prev) =>
-                        applyUpdateBusiness(prev, currentBusiness.id, { upiId })
-                      );
-                      return;
-                    }
-                    await updateBusiness(currentBusiness.id, { upiId }, cloudDek);
+                    updateGuestVault((prev) =>
+                      applyUpdateBusiness(prev, currentBusiness.id, { upiId })
+                    );
                   }}
                   onSavePin={async (pin) => {
-                    if (isGuestMode) {
-                      const hashedPin = pin ? await hashPinForUid(pin, GUEST_OWNER_ID) : '';
-                      updateGuestVault((prev) => ({
-                        ...prev,
-                        profile: { ...prev.profile, appLockPin: hashedPin },
-                      }));
-                      setPinUnlocked(true);
-                      return;
-                    }
-                    if (!user) return;
-                    const hashedPin = pin ? await hashPinForUid(pin, user.uid) : '';
-                    const updated = await upsertUserProfile(user.uid, { appLockPin: hashedPin });
-                    setProfile(updated);
+                    const hashedPin = pin ? await hashPinForUid(pin, GUEST_OWNER_ID) : '';
+                    updateGuestVault((prev) => ({
+                      ...prev,
+                      profile: { ...prev.profile, appLockPin: hashedPin },
+                    }));
                     setPinUnlocked(true);
                   }}
-                  onConfigureVaultMode={handleConfigureVaultMode}
                   onExportCsv={handleExportCsv}
                   onExportJson={handleExportJson}
                   onRestoreJson={handleRestoreJson}
                   onClearAll={async () => {
-                    if (isGuestMode) {
-                      updateGuestVault((prev) => applyClearBusinessData(prev, currentBusiness.id));
-                      setSelectedAccountId(null);
-                      return;
-                    }
-                    if (!user) return;
-                    await clearBusinessData(user.uid, currentBusiness.id);
+                    updateGuestVault((prev) => applyClearBusinessData(prev, currentBusiness.id));
                     setSelectedAccountId(null);
                   }}
                   onDeleteAccount={handleDeleteAccount}
                   onLogout={async () => {
-                    const prevUid = user?.uid;
-                    await signOut(auth);
-                    if (prevUid && typeof window !== 'undefined') {
-                      try {
-                        window.sessionStorage.removeItem(`ucred_vault_session_${prevUid}`);
-                      } catch {
-                        // Ignore sessionStorage cleanup error
-                      }
-                    }
-                    setCloudDek(null);
-                    cloudDekBytesRef.current = null;
-                    setDekResolvedForUid(null);
+                    clearMemoryGoogleAccessToken();
+                    setHasDriveAccessToken(false);
+                    setRemoteBackupMeta(null);
+                    autoBackupReadyUidRef.current = null;
+                    await signOut(auth).catch(() => {});
                     setSecondaryRoute(null);
                     setSelectedAccountId(null);
                   }}
@@ -4072,40 +3139,23 @@ function BolBahiAppInner() {
                 <BusinessProfileView
                   key={currentBusiness.id}
                   business={currentBusiness}
+                  language={language}
                   isPersonal={capabilities.focus === 'personal'}
                   isAgriculture={capabilities.focus === 'mandi'}
                   canDeleteBusiness={activeBusinesses.length > 1}
                   onBack={() => setSecondaryRoute(null)}
                   onSave={async (patch) => {
-                    if (isGuestMode) {
-                      updateGuestVault((prev) =>
-                        applyUpdateBusiness(prev, currentBusiness.id, patch)
-                      );
-                    } else {
-                      await updateBusiness(currentBusiness.id, patch, cloudDek);
-                    }
+                    updateGuestVault((prev) =>
+                      applyUpdateBusiness(prev, currentBusiness.id, patch)
+                    );
                     logActivity(
                       'account',
-                      'Updated business profile',
+                      'Updated profile',
                       patch.name || currentBusiness.name
                     );
                   }}
                   onDeleteBusiness={async () => {
-                    if (isGuestMode) {
-                      updateGuestVault((prev) => applyDeleteBusinessCascade(prev, currentBusiness.id));
-                      setSelectedAccountId(null);
-                      setSecondaryRoute(null);
-                      return;
-                    }
-                    if (!user) return;
-                    const fallback = activeBusinesses.find((b) => b.id !== currentBusiness.id);
-                    await deleteBusinessCascade(user.uid, currentBusiness.id);
-                    if (fallback) {
-                      const updated = await upsertUserProfile(user.uid, {
-                        activeBusinessId: fallback.id,
-                      });
-                      setProfile(updated);
-                    }
+                    updateGuestVault((prev) => applyDeleteBusinessCascade(prev, currentBusiness.id));
                     setSelectedAccountId(null);
                     setSecondaryRoute(null);
                   }}
@@ -4116,27 +3166,32 @@ function BolBahiAppInner() {
                 <MultiDeviceView
                   verifiedPhone={verifiedPhoneDisplay}
                   mobileNumber={mobileNumber}
-                  isGuestMode={isGuestMode}
+                  isBackupSignedIn={Boolean(user)}
+                  lastBackupLabel={formatLastBackupLabel(getLastBackupAt(), undefined, language)}
+                  language={language}
                   onOpenCloudSync={openCloudSyncSheet}
+                  onBackupNow={() => void handleManualBackupNow()}
+                  onRestoreBackup={() => void handleManualRestoreNow()}
                   onBack={() => setSecondaryRoute(null)}
                 />
               )}
 
               {effectiveSecondaryRoute === 'help-support' && (
-                <HelpSupportView onBack={() => setSecondaryRoute(null)} />
+                <HelpSupportView language={language} onBack={() => setSecondaryRoute(null)} />
               )}
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Pinned Flex Bottom Navigation Dock (Hidden immediately on keyboard open or search mode) */}
+      {/* Pinned Flex Bottom Navigation Dock */}
       {!hasForegroundOverlay && !personaOnboardingOpen && (
         <BottomSpatialDock
           activeDestination={activeDockDestination}
           voiceModalOpen={voiceModalOpen}
           isDockVisible={!searchOpen && !isKeyboardOpen}
           capabilities={capabilities}
+          language={language}
           onSelectHome={() => {
             setSecondaryRoute(null);
             setSelectedAccountId(null);
@@ -4181,10 +3236,11 @@ function BolBahiAppInner() {
         />
       )}
 
-       {/* Optional Google & Gmail Sign-In Cloud Sync Modal */}
+      {/* Optional Gmail Backup Sign-In Modal */}
       <CloudSyncModal
         open={syncSheetOpen}
         onClose={() => setSyncSheetOpen(false)}
+        language={language}
         authBusy={authBusy}
         authError={authError}
         syncSuccessMsg={syncSuccessMsg}
@@ -4212,6 +3268,7 @@ function BolBahiAppInner() {
       <NotificationsDrawer
         open={notifOpen}
         items={notifications}
+        language={language}
         onClose={() => setNotifOpen(false)}
         onToggleRead={(id) => updateNotifPref(id, { read: true })}
         onToggleFav={(id) => updateNotifPref(id, { fav: !notifPrefs[id]?.fav })}
@@ -4236,7 +3293,7 @@ function BolBahiAppInner() {
         }}
       />
 
-      {/* Business Switcher, Daily Summary, OTP Reauth & Cloud Vault Unlock */}
+      {/* Switcher & Daily Summary Modals */}
       <SecondaryModals
         bizSwitcherOpen={bizSwitcherOpen}
         onCloseBizSwitcher={() => setBizSwitcherOpen(false)}
@@ -4270,27 +3327,6 @@ function BolBahiAppInner() {
           setSelectedAccountId(null);
           setMainTab('stock');
         }}
-        reauthOtpTarget={reauthOtpTarget}
-        onCloseReauthOtp={() => setReauthOtpTarget(null)}
-        reauthBusy={reauthBusy}
-        reauthOtpSent={reauthOtpSent}
-        phoneNumberDisplay={user?.phoneNumber || 'your mobile number'}
-        reauthOtpCode={reauthOtpCode}
-        onChangeReauthOtpCode={setReauthOtpCode}
-        reauthError={reauthError}
-        onResendOtpReauth={(target) => void startOtpReauthFlow(target)}
-        onConfirmOtpReauth={() => void handleConfirmOtpReauth()}
-        cloudVaultUnlockOpen={Boolean(user && cloudVaultUnlockOpen)}
-        vaultUnlockBusy={vaultUnlockBusy}
-        onCloseCloudVaultUnlock={() => setCloudVaultUnlockOpen(false)}
-        vaultUnlockPin={vaultUnlockPin}
-        onChangeVaultUnlockPin={setVaultUnlockPin}
-        vaultUnlockError={vaultUnlockError}
-        onUseGuestMode={async () => {
-          await signOut(auth);
-          setCloudVaultUnlockOpen(false);
-        }}
-        onUnlockCloudVault={() => void handleUnlockCloudVault()}
       />
 
       {/* Aperture Iris Spatial Voice & Hands-Free Counter Modal */}
@@ -4348,27 +3384,25 @@ function BolBahiAppInner() {
         }}
       />
 
-      {/* First-Time Greeting, Optional Multi-Auth & Workspace Setup (Zero Forced Login) */}
+      {/* First-Time Greeting, Language, Optional Gmail Backup & Workspace Setup */}
       {personaOnboardingOpen && (
         <PersonaOnboardingSheet
           initialPrefs={personaPrefs}
           initialStep={personaOnboardingStep}
-          isSignedIn={!isGuestMode}
+          language={language}
+          onChangeLanguage={(lang) => void handleSelectLanguage(lang)}
+          isSignedIn={Boolean(user)}
           verifiedIdentity={verifiedPhoneDisplay}
           authBusy={authBusy}
           authError={authError}
           emailLinkSentTo={emailLinkSentTo}
           onGoogleSignIn={handleGoogleSignIn}
           onSendEmailLink={handleSendEmailLink}
-          onOpenPhoneSignIn={() => {
-            openCloudSyncSheet();
-            setShowPhoneOtpInSync(true);
-          }}
           onComplete={(nextPrefs) => {
             const saved = savePersonaPrefs(nextPrefs);
             setPersonaPrefs(saved);
             setPersonaOnboardingOpen(false);
-            const nextCaps = getPersonaCapabilities(saved.activeFocus);
+            const nextCaps = getPersonaCapabilities(saved.activeFocus, language);
             if (!nextCaps.showGstBills && mainTab === 'bills') setMainTab('ledger');
             if (!nextCaps.showStock && mainTab === 'stock') setMainTab('ledger');
             if (nextCaps.focus !== 'personal' && mainTab === 'interest') setMainTab('ledger');
@@ -4396,54 +3430,7 @@ function BolBahiAppInner() {
                 a.name.trim().toLowerCase() === payload.customerName.trim().toLowerCase() ||
                 (payload.phone && a.phone === payload.phone)
             );
-          if (isGuestMode) {
-            const res = applyAddTransactionAtomic(guestVaultRef.current, {
-              businessId: currentBusiness.id,
-              existingAccount: match || null,
-              customerName: payload.customerName,
-              kind: match?.kind || 'customer',
-              personaContext: match?.personaContext || personaAdaptation.activeFocus,
-              direction: payload.direction,
-              amount: payload.amount,
-              note: payload.note || 'Receipt Scan',
-              billDate: payload.billDate,
-              billImage: payload.billImage,
-              createdByName: activeOperator.name,
-              createdByRole: activeOperator.role,
-            });
-            let nextVault = res.vault;
-            if (!match && payload.phone) {
-              nextVault = applyUpdateAccountMeta(nextVault, res.accountId, {
-                phone: payload.phone,
-              });
-            }
-            const logged = applyRecordActivityLog(nextVault, {
-              businessId: currentBusiness.id,
-              actorName: activeOperator.name,
-              actorRole: activeOperator.role,
-              actionType: 'ledger',
-              summary: `Scanned Receipt ₹${payload.amount} for ${payload.customerName}`,
-              targetName: payload.customerName,
-              amount: payload.amount,
-            });
-            commitGuestVault(logged);
-            showActionToast({
-              kind: 'added',
-              tx: res.tx,
-              account: res.account,
-              newBalance: res.newBalance,
-              accountCreated: res.accountCreated,
-            });
-            setParchiScannerOpen(false);
-            setSecondaryRoute(null);
-            setMainTab('ledger');
-            setSelectedAccountId(res.accountId);
-            return;
-          }
-
-          if (!user) return;
-          const res = await addTransactionAtomic({
-            ownerId: user.uid,
+          const res = applyAddTransactionAtomic(guestVaultRef.current, {
             businessId: currentBusiness.id,
             existingAccount: match || null,
             customerName: payload.customerName,
@@ -4456,39 +3443,30 @@ function BolBahiAppInner() {
             billImage: payload.billImage,
             createdByName: activeOperator.name,
             createdByRole: activeOperator.role,
-            dek: cloudDek,
           });
+          let nextVault = res.vault;
           if (!match && payload.phone) {
-            await updateAccountMeta(res.accountId, { phone: payload.phone }, cloudDek).catch(() => {});
+            nextVault = applyUpdateAccountMeta(nextVault, res.accountId, {
+              phone: payload.phone,
+            });
           }
-          const accSnapshot: LedgerAccount = match
-            ? { ...match, balance: res.newBalance }
-            : {
-                id: res.accountId,
-                ownerId: user.uid,
-                businessId: currentBusiness.id,
-                kind: 'customer',
-                personaContext: personaAdaptation.activeFocus,
-                name: payload.customerName,
-                phone: payload.phone || '',
-                dueDate: '',
-                balance: res.newBalance,
-                lastNote: res.tx.note,
-                lastActivityAt: res.tx.billDate,
-              };
+          const logged = applyRecordActivityLog(nextVault, {
+            businessId: currentBusiness.id,
+            actorName: activeOperator.name,
+            actorRole: activeOperator.role,
+            actionType: 'ledger',
+            summary: `Scanned Receipt ₹${payload.amount} for ${payload.customerName}`,
+            targetName: payload.customerName,
+            amount: payload.amount,
+          });
+          commitGuestVault(logged);
           showActionToast({
             kind: 'added',
             tx: res.tx,
-            account: accSnapshot,
+            account: res.account,
             newBalance: res.newBalance,
             accountCreated: res.accountCreated,
           });
-          logActivity(
-            'ledger',
-            `Scanned Receipt ₹${payload.amount} for ${payload.customerName}`,
-            payload.customerName,
-            payload.amount
-          );
           setParchiScannerOpen(false);
           setSecondaryRoute(null);
           setMainTab('ledger');
@@ -4513,71 +3491,168 @@ function BolBahiAppInner() {
           capabilities.showStock
             ? async (scannedItems) => {
                 if (scannedItems.length === 0) return;
-                if (isGuestMode) {
-                  updateGuestVault((prev) => {
-                    let nextVault = prev;
-                    for (const item of scannedItems) {
-                      const existing = nextVault.stockItems.find(
-                        (s) =>
-                          s.businessId === currentBusiness.id &&
-                          s.name.trim().toLowerCase() === item.name.trim().toLowerCase()
-                      );
-                      nextVault = applySaveStockItem(nextVault, {
-                        businessId: currentBusiness.id,
-                        existingId: existing?.id,
-                        name: existing?.name || item.name,
-                        unit: existing?.unit || item.unit || 'pcs',
-                        salePrice: existing?.salePrice || item.price,
-                        purchasePrice: item.price > 0 ? item.price : existing?.purchasePrice || 0,
-                        quantity: (existing?.quantity || 0) + item.quantity,
-                        lowStockThreshold: existing?.lowStockThreshold ?? 5,
-                      }).vault;
-                    }
-                    return applyRecordActivityLog(nextVault, {
+                updateGuestVault((prev) => {
+                  let nextVault = prev;
+                  for (const item of scannedItems) {
+                    const existing = nextVault.stockItems.find(
+                      (s) =>
+                        s.businessId === currentBusiness.id &&
+                        s.name.trim().toLowerCase() === item.name.trim().toLowerCase()
+                    );
+                    nextVault = applySaveStockItem(nextVault, {
                       businessId: currentBusiness.id,
-                      actorName: activeOperator.name,
-                      actorRole: activeOperator.role,
-                      actionType: 'stock',
-                      summary: `Restocked ${scannedItems.length} item${scannedItems.length === 1 ? '' : 's'} from scanned receipt`,
-                      targetName: scannedItems[0]?.name || 'Stock',
-                    });
-                  });
-                  return;
-                }
-                if (!user) return;
-                for (const item of scannedItems) {
-                  const existing = activeStockItems.find(
-                    (s) => s.name.trim().toLowerCase() === item.name.trim().toLowerCase()
-                  );
-                  await saveStockItem({
-                    ownerId: user.uid,
+                      existingId: existing?.id,
+                      name: existing?.name || item.name,
+                      unit: existing?.unit || item.unit || 'pcs',
+                      salePrice: existing?.salePrice || item.price,
+                      purchasePrice: item.price > 0 ? item.price : existing?.purchasePrice || 0,
+                      quantity: (existing?.quantity || 0) + item.quantity,
+                      lowStockThreshold: existing?.lowStockThreshold ?? 5,
+                    }).vault;
+                  }
+                  return applyRecordActivityLog(nextVault, {
                     businessId: currentBusiness.id,
-                    existingId: existing?.id,
-                    name: existing?.name || item.name,
-                    unit: existing?.unit || item.unit || 'pcs',
-                    salePrice: existing?.salePrice || item.price,
-                    purchasePrice: item.price > 0 ? item.price : existing?.purchasePrice || 0,
-                    quantity: (existing?.quantity || 0) + item.quantity,
-                    lowStockThreshold: existing?.lowStockThreshold ?? 5,
-                    dek: cloudDek,
+                    actorName: activeOperator.name,
+                    actorRole: activeOperator.role,
+                    actionType: 'stock',
+                    summary: `Restocked ${scannedItems.length} item${scannedItems.length === 1 ? '' : 's'} from scanned receipt`,
+                    targetName: scannedItems[0]?.name || 'Stock',
                   });
-                }
-                logActivity(
-                  'stock',
-                  `Restocked ${scannedItems.length} item${scannedItems.length === 1 ? '' : 's'} from scanned receipt`,
-                  scannedItems[0]?.name
-                );
+                });
               }
             : undefined
         }
       />
 
-      {/* Single Persistent reCAPTCHA Anchor */}
-      <div
-        id="ucred-recaptcha-container"
-        className="fixed bottom-0 left-0 opacity-0 pointer-events-none"
-        aria-hidden="true"
-      />
+      {/* Backup Confirmation Dialog (Overwrite / Merge vs Replace / Delete) */}
+      {backupConfirmModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={language === 'hi' ? 'बैकअप पुष्टि' : 'Backup Confirmation'}
+          className="fixed inset-0 z-[75] bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-accent)] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h2 className="font-display text-base font-extrabold text-[var(--ink)]">
+                  {backupConfirmModal.kind === 'signin-conflict'
+                    ? language === 'hi'
+                      ? 'पुराना बैकअप मिला'
+                      : 'Backup Found'
+                    : backupConfirmModal.kind === 'overwrite-remote'
+                      ? language === 'hi'
+                        ? 'पुराना बैकअप बदलें?'
+                        : 'Update Saved Backup?'
+                      : backupConfirmModal.kind === 'restore-replace'
+                        ? language === 'hi'
+                          ? 'बैकअप वापस लाएं?'
+                          : 'Restore Backup?'
+                        : language === 'hi'
+                          ? 'बैकअप हटाएं?'
+                          : 'Delete Saved Backup?'}
+                </h2>
+                <p className="text-xs text-[var(--ink-muted)] mt-1 leading-relaxed">
+                  {backupConfirmModal.kind === 'signin-conflict'
+                    ? language === 'hi'
+                      ? `आपके फोन में (${countBackupRecords(backupConfirmModal.localSnapshot).total}) और Gmail बैकअप में (${countBackupRecords(backupConfirmModal.remoteSnapshot).total}) एंट्री मिली हैं।`
+                      : `Found ${countBackupRecords(backupConfirmModal.localSnapshot).total} records on this phone and ${countBackupRecords(backupConfirmModal.remoteSnapshot).total} records in your Gmail backup.`
+                    : backupConfirmModal.kind === 'overwrite-remote'
+                      ? language === 'hi'
+                        ? 'क्या आप अपने Gmail खाते में मौजूद पुराने बैकअप को नए डेटा से अपडेट करना चाहते हैं?'
+                        : 'Replace the existing backup in your Gmail account with your current phone data?'
+                      : backupConfirmModal.kind === 'restore-replace'
+                        ? language === 'hi'
+                          ? `बैकअप में ${countBackupRecords(backupConfirmModal.remoteSnapshot).total} एंट्री हैं। मौजूदा डेटा के साथ जोड़ें या बदलें?`
+                          : `This backup has ${countBackupRecords(backupConfirmModal.remoteSnapshot).total} records. Merge with current data or replace it?`
+                        : language === 'hi'
+                          ? 'क्या आप Gmail खाते से सेव किया गया बैकअप हटाना चाहते हैं? फोन का डेटा सुरक्षित रहेगा।'
+                          : 'Remove the saved backup from your Gmail account? Data on this phone will stay intact.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {backupConfirmModal.kind === 'signin-conflict' && (
+                <>
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() => void handleConfirmBackupModal('merge')}
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-extrabold"
+                  >
+                    {language === 'hi' ? 'दोनों जोड़ें (Merge)' : 'Merge Both (Recommended)'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() => void handleConfirmBackupModal('use-remote')}
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-bold text-[var(--ink)]"
+                  >
+                    {language === 'hi' ? 'पुराना बैकअप लाएं' : 'Use Gmail Backup'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() => void handleConfirmBackupModal('use-local')}
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-bold text-[var(--ink)]"
+                  >
+                    {language === 'hi' ? 'फोन वाला डेटा रखें' : 'Keep Phone Data'}
+                  </button>
+                </>
+              )}
+
+              {backupConfirmModal.kind === 'restore-replace' && (
+                <>
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() => void handleConfirmBackupModal('merge')}
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-extrabold"
+                  >
+                    {language === 'hi' ? 'मौजूदा में जोड़ें (Merge)' : 'Merge with Current Data'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() => void handleConfirmBackupModal('use-remote')}
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-bold text-[var(--ink)]"
+                  >
+                    {language === 'hi' ? 'पूरी तरह बदलें' : 'Replace Phone Data'}
+                  </button>
+                </>
+              )}
+
+              {(backupConfirmModal.kind === 'overwrite-remote' ||
+                backupConfirmModal.kind === 'delete-remote') && (
+                <button
+                  type="button"
+                  disabled={backupBusy}
+                  onClick={() => void handleConfirmBackupModal('confirm')}
+                  className={`w-full min-h-[44px] rounded-2xl text-xs font-extrabold ${
+                    backupConfirmModal.kind === 'delete-remote'
+                      ? 'bg-[var(--credit-red)] text-white'
+                      : 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                  }`}
+                >
+                  {copy.confirm}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setBackupConfirmModal(null)}
+                className="w-full min-h-[42px] rounded-2xl text-xs font-bold text-[var(--ink-muted)] hover:text-[var(--ink)]"
+              >
+                {copy.cancel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Global Terms of Service & Privacy Policy Modal */}
       <TermsAndPrivacyModal
@@ -4592,7 +3667,7 @@ function BolBahiAppInner() {
           role="dialog"
           aria-modal="true"
           aria-label="Screen Protected"
-          className="fixed inset-0 z-[70] spatial-shell-bg backdrop-blur-xl flex flex-col items-center justify-center p-6"
+          className="fixed inset-0 z-[70] spatial-shell-bg flex flex-col items-center justify-center p-6"
         >
           <div className="w-full max-w-xs rounded-[28px] liquid-glass-elevated p-6 text-center space-y-4">
             <div className="mx-auto w-14 h-14 rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-accent)] flex items-center justify-center">
@@ -4636,7 +3711,7 @@ export const BolBahiApp: React.FC = () => {
     return (
       <div
         suppressHydrationWarning
-        className="w-full max-w-[480px] mx-auto min-h-[100dvh] h-[100dvh] overflow-hidden shadow-2xl spatial-shell-bg native-app-shell"
+        className="w-full lg:max-w-[1200px] mx-auto min-h-[100dvh] h-[100dvh] overflow-hidden lg:shadow-2xl spatial-shell-bg native-app-shell"
       />
     );
   }

@@ -41,7 +41,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
             <div className="w-full max-w-[380px] rounded-[28px] liquid-glass-elevated p-6 space-y-4 sheet-slide-up">
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-lg font-extrabold text-[var(--ink)]">

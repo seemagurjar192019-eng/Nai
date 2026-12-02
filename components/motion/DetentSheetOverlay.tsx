@@ -11,6 +11,7 @@ import {
   useTransform,
 } from 'framer-motion';
 import { Maximize2, Minimize2, X } from 'lucide-react';
+import { useNativeViewport } from '@/hooks/useNativeViewport';
 import { haptics } from '@/utils/haptics';
 import { APPLE_EASE, SNAPPY_SPRING, SPATIAL_SPRING } from './SpatialMotionEngine';
 
@@ -45,6 +46,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
     () => false
   );
   const prefersReducedMotion = useReducedMotion();
+  const { isKeyboardOpen, viewportHeight } = useNativeViewport();
   const dragControls = useDragControls();
   const [manualDetent, setManualDetent] = useState<SheetDetent | null>(null);
   const dragY = useMotionValue(0);
@@ -83,9 +85,14 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
 
   const sheetHeightClass = allowDetentToggle
     ? detent === 'full'
-      ? 'h-[90dvh]'
-      : 'h-[70dvh]'
-    : 'max-h-[90dvh]';
+      ? 'h-[88dvh]'
+      : 'max-h-[82dvh]'
+    : 'max-h-[88dvh]';
+
+  const keyboardAwareStyle =
+    isKeyboardOpen && viewportHeight
+      ? { maxHeight: `${Math.max(280, viewportHeight - 18)}px` }
+      : undefined;
 
   return createPortal(
     <AnimatePresence>
@@ -97,7 +104,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
           exit={{ opacity: 0, transition: { duration: 0.16, ease: APPLE_EASE } }}
           style={prefersReducedMotion ? undefined : { opacity: backdropFade }}
           onClick={handleClose}
-          className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-[2px] flex items-end justify-center p-0 sm:p-4 sm:items-center touch-none select-none"
+          className="fixed inset-0 z-[100] bg-black/60 flex items-end justify-center p-0 sm:p-4 sm:items-center select-none"
         >
           <motion.section
             role="dialog"
@@ -111,7 +118,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
                 : { y: '100%', opacity: 0.85, transition: { duration: 0.2, ease: APPLE_EASE } }
             }
             transition={SPATIAL_SPRING}
-            drag={prefersReducedMotion ? false : 'y'}
+            drag={prefersReducedMotion || isKeyboardOpen ? false : 'y'}
             dragControls={dragControls}
             dragListener={false}
             dragConstraints={{ top: 0, bottom: 0 }}
@@ -121,6 +128,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
             }}
             onDragEnd={(_, info) => {
               dragY.set(0);
+              if (isKeyboardOpen) return;
               if (info.offset.y > 120 || info.velocity.y > 460) {
                 haptics.swipe();
                 handleClose();
@@ -135,6 +143,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
               }
             }}
             onClick={(e) => e.stopPropagation()}
+            style={keyboardAwareStyle}
             className={`w-full ${maxWidthClass} ${sheetHeightClass} rounded-t-[30px] sm:rounded-[30px] liquid-glass-elevated flex flex-col overflow-hidden pb-safe will-change-transform touch-auto select-auto`}
           >
             <div

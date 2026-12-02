@@ -31,6 +31,7 @@ import {
   splitCgstSgst,
 } from '@/lib/i18n';
 import { useBackStack } from '@/hooks/useBackStack';
+import { openExternalNativeUrl } from '@/lib/native-permissions';
 import type {
   BillDocType,
   BillDocument,
@@ -331,15 +332,17 @@ export const BillsView: React.FC<BillsViewProps> = ({
                   <span>{convertingId === previewBill.id ? 'Converting...' : 'Convert'}</span>
                 </button>
               )}
-              <a
-                href={waUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  void openExternalNativeUrl(waUrl);
+                }}
                 className="min-h-[44px] px-3.5 rounded-full bg-[var(--debit-green)] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition"
               >
                 <MessageCircle className="w-4 h-4" />
                 <span>Share</span>
-              </a>
+              </button>
               <button
                 type="button"
                 onClick={handlePrintBill}
@@ -471,15 +474,17 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 </span>
               </button>
             )}
-            <a
-              href={waUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                void openExternalNativeUrl(waUrl);
+              }}
               className="min-h-[44px] px-3.5 rounded-full bg-[var(--debit-green)] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition"
             >
               <MessageCircle className="w-4 h-4" />
               <span>WhatsApp</span>
-            </a>
+            </button>
             <button
               type="button"
               onClick={handlePrintBill}

@@ -19,7 +19,10 @@ import {
   X,
 } from 'lucide-react';
 import { useBackStack } from '@/hooks/useBackStack';
-import { requestNativeMicrophonePermission } from '@/lib/native-permissions';
+import {
+  openExternalNativeUrl,
+  requestNativeMicrophonePermission,
+} from '@/lib/native-permissions';
 import {
   amountToHinglishWords,
   parseVoiceCommand,
@@ -169,7 +172,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
 }) => {
   const t = getUIStrings(language);
   const activeAdaptation = useMemo(
-    () => personaAdaptation || getPersonaAdaptation(['kirana'], 'kirana'),
+    () => personaAdaptation || getPersonaAdaptation(['personal'], 'personal'),
     [personaAdaptation]
   );
   const isPersonal = activeAdaptation.activeFocus === 'personal';
@@ -935,42 +938,36 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
           onClick={() => {
             if (!saving) onClose();
           }}
-          className={`fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex justify-center ${
-            stage === 'confirm' || stage === 'saved' ? 'items-center p-4' : 'items-end'
+          className={`fixed inset-0 z-50 bg-black/60 flex justify-center ${
+            stage === 'confirm' || stage === 'saved'
+              ? 'items-end sm:items-center pt-[max(12px,var(--safe-top))] pb-[max(8px,var(--safe-bottom))] px-2 sm:p-4'
+              : 'items-end pt-[max(12px,var(--safe-top))]'
           }`}
         >
           <motion.div
             key="voice-modal-sheet"
-            initial={
-              stage === 'confirm'
-                ? { opacity: 0, scale: 0.94, y: 16 }
-                : { clipPath: 'circle(24px at 50% 92%)', opacity: 0.72, scale: 0.96 }
-            }
-            animate={
-              stage === 'confirm'
-                ? { opacity: 1, scale: 1, y: 0 }
-                : { clipPath: 'circle(150% at 50% 50%)', opacity: 1, scale: 1 }
-            }
+            initial={{ opacity: 0, y: 28, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={
               stage === 'saved'
                 ? {
                     opacity: 0,
-                    scale: 0.35,
-                    y: 110,
-                    transition: { duration: 0.22, ease: APPLE_EASE },
+                    scale: 0.9,
+                    y: 40,
+                    transition: { duration: 0.18, ease: APPLE_EASE },
                   }
                 : {
-                    clipPath: 'circle(24px at 50% 92%)',
                     opacity: 0,
+                    y: 28,
                     scale: 0.96,
-                    transition: { duration: 0.22, ease: APPLE_EASE },
+                    transition: { duration: 0.18, ease: APPLE_EASE },
                   }
             }
             transition={SPRING_SHEET}
             onClick={(e) => e.stopPropagation()}
-            className={`relative w-full liquid-glass-elevated space-y-4 max-h-[90dvh] overflow-y-auto no-scrollbar overflow-hidden ${
+            className={`relative w-full liquid-glass-elevated space-y-4 max-h-[88dvh] overflow-y-auto no-scrollbar ${
               stage === 'confirm' || stage === 'saved'
-                ? 'p-5 max-w-[385px] rounded-[28px]'
+                ? 'p-5 max-w-[400px] rounded-[28px]'
                 : 'px-6 pt-4 pb-6 max-w-[430px] rounded-t-[32px] pb-safe'
             }`}
           >
@@ -1866,24 +1863,28 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         <ArrowRight className="w-4 h-4" />
                       </button>
                       {matchedAccount.balance > 0 && (
-                        <a
-                          href={buildWhatsAppUrl(
-                            matchedAccount.phone,
-                            buildReminderMessage({
-                              customerName: matchedAccount.name,
-                              amount: matchedAccount.balance,
-                              shopName: business.name,
-                              upiId: business.upiId,
-                              language,
-                            })
-                          )}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic.tap();
+                            void openExternalNativeUrl(
+                              buildWhatsAppUrl(
+                                matchedAccount.phone,
+                                buildReminderMessage({
+                                  customerName: matchedAccount.name,
+                                  amount: matchedAccount.balance,
+                                  shopName: business.name,
+                                  upiId: business.upiId,
+                                  language,
+                                })
+                              )
+                            );
+                          }}
                           className="flex-1 min-h-[44px] px-4 rounded-2xl bg-[var(--debit-green)] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 active:scale-95 transition"
                         >
                           <MessageCircle className="w-4 h-4" />
                           <span>WhatsApp</span>
-                        </a>
+                        </button>
                       )}
                     </div>
                   </div>

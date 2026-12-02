@@ -79,7 +79,7 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
   return (
     <>
       <AnimatePresence>
-        <div className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-md p-0 sm:p-4 select-none">
+        <div className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 select-none">
           <motion.div
             initial={{ opacity: 0, y: 32 }}
             animate={{ opacity: 1, y: 0 }}

@@ -1,7 +1,7 @@
 'use client';
 
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, type Auth } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -13,9 +13,22 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '@/firebase-applet-config.json';
 
+export const GOOGLE_DRIVE_APPDATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+
+export function createGoogleDriveProvider(): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  provider.addScope(GOOGLE_DRIVE_APPDATA_SCOPE);
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return provider;
+}
+
+const typedFirebaseConfig = firebaseConfig as typeof firebaseConfig & {
+  firestoreDatabaseId?: string;
+};
+
 let appInstance: FirebaseApp;
 if (getApps().length === 0) {
-  appInstance = initializeApp(firebaseConfig);
+  appInstance = initializeApp(typedFirebaseConfig);
 } else {
   appInstance = getApp();
 }
@@ -25,17 +38,25 @@ export const auth: Auth = getAuth(firebaseApp);
 
 let dbInstance: Firestore;
 try {
-  dbInstance = initializeFirestore(
-    firebaseApp,
-    {
-      localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager(),
-      }),
-    },
-    firebaseConfig.firestoreDatabaseId
-  );
+  dbInstance = typedFirebaseConfig.firestoreDatabaseId
+    ? initializeFirestore(
+        firebaseApp,
+        {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        },
+        typedFirebaseConfig.firestoreDatabaseId
+      )
+    : initializeFirestore(firebaseApp, {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      });
 } catch {
-  dbInstance = getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+  dbInstance = typedFirebaseConfig.firestoreDatabaseId
+    ? getFirestore(firebaseApp, typedFirebaseConfig.firestoreDatabaseId)
+    : getFirestore(firebaseApp);
 }
 
 export const db: Firestore = dbInstance;
