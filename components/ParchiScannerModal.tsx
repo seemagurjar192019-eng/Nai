@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { DetentSheetOverlay } from './motion/DetentSheetOverlay';
 import { useBackStack } from '@/hooks/useBackStack';
-import { captureBillPhoto } from '@/lib/native-permissions';
+import { captureBillPhoto, resolvePublicApiEndpoint } from '@/lib/native-permissions';
 import {
   compressImageToDataUrl,
   formatINR,
@@ -139,9 +139,19 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
 
   const runAiScan = async (imageForAi: string) => {
     setScanError('');
+    const apiEndpoint = resolvePublicApiEndpoint('/api/ucred/scan-parchi');
+    if (!apiEndpoint) {
+      setScanning(false);
+      setConfidence('low');
+      setItems((prev) =>
+        prev.length > 0 ? prev : [{ name: 'Receipt Item', qty: 1, rate: 0, gstRate: 0 }]
+      );
+      setHasScanResult(true);
+      return;
+    }
     setScanning(true);
     try {
-      const res = await fetch('/api/ucred/scan-parchi', {
+      const res = await fetch(apiEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imageDataUrl: imageForAi }),

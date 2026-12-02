@@ -84,6 +84,7 @@ import {
 import { openExternalNativeUrl } from '@/lib/native-permissions';
 import type { AccountKind, LanguageCode, LedgerAccount, TxDirection } from '@/types';
 import { haptics } from '@/utils/haptics';
+import { useBackStack } from '@/hooks/useBackStack';
 import { DetentSheetOverlay } from '../motion/DetentSheetOverlay';
 import { OdometerNumber } from '../motion/OdometerNumber';
 import { SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
@@ -228,6 +229,15 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
 
   // Confirm delete crop
   const [confirmDeleteCropId, setConfirmDeleteCropId] = useState<string | null>(null);
+
+  useBackStack(Boolean(selectedCropId), () => setSelectedCropId(null));
+  useBackStack(Boolean(previewPhotoUrl), () => setPreviewPhotoUrl(null));
+  useBackStack(showCropSheet, () => setShowCropSheet(false));
+  useBackStack(showExpenseSheet && !expSaving, () => setShowExpenseSheet(false));
+  useBackStack(showSaleSheet && !saleSaving, () => setShowSaleSheet(false));
+  useBackStack(Boolean(editingExpense), () => setEditingExpense(null));
+  useBackStack(Boolean(editingSale), () => setEditingSale(null));
+  useBackStack(Boolean(confirmDeleteCropId), () => setConfirmDeleteCropId(null));
 
   const refresh = useCallback(() => {
     setAgriState(loadAgriState());

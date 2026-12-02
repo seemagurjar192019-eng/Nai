@@ -102,6 +102,70 @@ export function verifyNativeOAuthState(incomingState: string | null | undefined)
   return false;
 }
 
+export interface NativeOAuthCallbackPayload {
+  idToken?: string;
+  accessToken?: string;
+  state?: string;
+  error?: string;
+}
+
+export function isPublicHttpsOrigin(rawUrl: string | null | undefined): boolean {
+  const clean = String(rawUrl || '').trim();
+  if (!clean || clean.includes('MY_APP_URL')) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host === '0.0.0.0' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function parseNativeOAuthCallbackUrl(rawUrl: string): NativeOAuthCallbackPayload {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return {};
+  const hashIdx = trimmed.indexOf('#');
+  const queryIdx = trimmed.indexOf('?');
+  const queryStr =
+    queryIdx !== -1
+      ? trimmed.slice(queryIdx + 1, hashIdx > queryIdx ? hashIdx : undefined)
+      : '';
+  const hashStr = hashIdx !== -1 ? trimmed.slice(hashIdx + 1) : '';
+
+  const queryParams = new URLSearchParams(queryStr);
+  const hashParams = new URLSearchParams(hashStr);
+  const pick = (...keys: string[]): string | undefined => {
+    for (const k of keys) {
+      const v = hashParams.get(k) || queryParams.get(k);
+      if (v && v.trim()) return v.trim();
+    }
+    return undefined;
+  };
+  return {
+    idToken: pick('id_token', 'idToken'),
+    accessToken: pick('access_token', 'accessToken'),
+    state: pick('state'),
+    error: pick('error_description', 'error'),
+  };
+}
+
 export interface UcredUnifiedBackupSnapshot {
   formatVersion: 1;
   exportedAt: string;

@@ -48,6 +48,7 @@ import { buildWhatsAppUrl, formatINR, formatINRCompact, getAppCopy } from '@/lib
 import { openExternalNativeUrl } from '@/lib/native-permissions';
 import type { LanguageCode } from '@/types';
 import { haptics } from '@/utils/haptics';
+import { useBackStack } from '@/hooks/useBackStack';
 import { DetentSheetOverlay } from '../motion/DetentSheetOverlay';
 import { SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
 
@@ -136,6 +137,16 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
 
   // Confirm delete worker
   const [confirmDeleteWorkerId, setConfirmDeleteWorkerId] = useState<string | null>(null);
+
+  useBackStack(Boolean(selectedWorkerId), () => setSelectedWorkerId(null));
+  useBackStack(showWorkerModal, () => setShowWorkerModal(false));
+  useBackStack(showAdvanceModal, () => setShowAdvanceModal(false));
+  useBackStack(showWorkModal, () => setShowWorkModal(false));
+  useBackStack(showSettleModal, () => setShowSettleModal(false));
+  useBackStack(showBulkAttendance, () => setShowBulkAttendance(false));
+  useBackStack(Boolean(assigningMiscEntry), () => setAssigningMiscEntry(null));
+  useBackStack(Boolean(editingMiscEntry), () => setEditingMiscEntry(null));
+  useBackStack(Boolean(confirmDeleteWorkerId), () => setConfirmDeleteWorkerId(null));
 
   const refresh = useCallback(() => {
     setAgriState(loadAgriState());

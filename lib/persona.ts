@@ -1,9 +1,11 @@
 import type { LanguageCode } from './types';
 
 export type PersonaCategoryId = 'personal' | 'kirana' | 'mandi' | 'wholesale';
+export type PersonaStatus = 'active' | 'coming_soon';
 
 export interface PersonaOptionMeta {
   id: PersonaCategoryId;
+  status: PersonaStatus;
   title: string;
   subtitle: string;
   badge: string;
@@ -31,26 +33,26 @@ export interface PersonaAdaptation {
 }
 
 export const PERSONA_STORAGE_KEY = 'ucred_persona_prefs_v1';
+export const DEFAULT_STARTER_PROFILE_NAME = 'Personal';
 
+/**
+ * Single source of truth for all workspaces (active workspaces first, upcoming workspaces after).
+ * Flipping `status` to 'active' or adding a new entry here propagates cleanly across onboarding,
+ * header pills, settings, and feature gating.
+ */
 export const PERSONA_OPTIONS: PersonaOptionMeta[] = [
   {
     id: 'personal',
-    title: 'Personal Ledger',
+    status: 'active',
+    title: 'Personal',
     subtitle: 'Friends, rent, household staff & daily personal expenses',
     badge: 'Personal',
     accentHex: '#0EA5E9',
     tintBg: '#E0F2FE',
   },
   {
-    id: 'kirana',
-    title: 'Retail & Kirana Store',
-    subtitle: 'Daily customer credit, receipt scanner & live cashbook',
-    badge: 'Retail Store',
-    accentHex: '#4F46E5',
-    tintBg: '#EEF2FF',
-  },
-  {
     id: 'mandi',
+    status: 'active',
     title: 'Agriculture & Farming',
     subtitle: 'Crops, labour, inputs & harvest profit',
     badge: 'Agriculture',
@@ -58,7 +60,17 @@ export const PERSONA_OPTIONS: PersonaOptionMeta[] = [
     tintBg: '#DCFCE7',
   },
   {
+    id: 'kirana',
+    status: 'coming_soon',
+    title: 'Retail & Kirana Store',
+    subtitle: 'Daily customer credit, receipt scanner & live cashbook',
+    badge: 'Retail Store',
+    accentHex: '#4F46E5',
+    tintBg: '#EEF2FF',
+  },
+  {
     id: 'wholesale',
+    status: 'coming_soon',
     title: 'Wholesale & Distribution',
     subtitle: 'Bulk GST billing, credit limits, stock & route collections',
     badge: 'Wholesale',
@@ -67,12 +79,68 @@ export const PERSONA_OPTIONS: PersonaOptionMeta[] = [
   },
 ];
 
-const VALID_IDS = new Set<PersonaCategoryId>(['personal', 'kirana', 'mandi', 'wholesale']);
-export const COMING_SOON_PERSONAS = new Set<PersonaCategoryId>(['kirana', 'wholesale']);
-export const ACTIVE_PERSONA_IDS: PersonaCategoryId[] = ['personal', 'mandi'];
+const VALID_IDS = new Set<PersonaCategoryId>(PERSONA_OPTIONS.map((o) => o.id));
+export const COMING_SOON_PERSONAS = new Set<PersonaCategoryId>(
+  PERSONA_OPTIONS.filter((o) => o.status === 'coming_soon').map((o) => o.id)
+);
+export const ACTIVE_PERSONA_IDS: PersonaCategoryId[] = PERSONA_OPTIONS.filter(
+  (o) => o.status === 'active'
+).map((o) => o.id);
+
+export function getOrderedPersonaOptions(): PersonaOptionMeta[] {
+  const active = PERSONA_OPTIONS.filter((o) => o.status === 'active');
+  const upcoming = PERSONA_OPTIONS.filter((o) => o.status === 'coming_soon');
+  return [...active, ...upcoming];
+}
 
 export function isPersonaComingSoon(id: PersonaCategoryId): boolean {
   return COMING_SOON_PERSONAS.has(id);
+}
+
+const GENERIC_PROFILE_NAMES = new Set([
+  '',
+  'my store',
+  'my shop',
+  'personal',
+  'personal profile',
+  'personal ledger',
+  'farm profile',
+  'my farm',
+  'agriculture & farming',
+  'your account',
+  'your shop',
+  'पर्सनल',
+  'पर्सनल खाता',
+  'मेरा खेत',
+  'मेरी दुकान',
+  'मेरा खाता',
+]);
+
+export function isGenericProfileName(name?: string | null): boolean {
+  return GENERIC_PROFILE_NAMES.has(String(name || '').trim().toLowerCase());
+}
+
+export function resolveWorkspaceDisplayName(
+  rawName: string | undefined | null,
+  focus: PersonaCategoryId,
+  language: LanguageCode = 'en'
+): string {
+  const trimmed = String(rawName || '').trim();
+  if (trimmed && !isGenericProfileName(trimmed)) {
+    return trimmed;
+  }
+  const isHi = language === 'hi';
+  switch (focus) {
+    case 'personal':
+      return isHi ? 'पर्सनल' : 'Personal';
+    case 'mandi':
+      return isHi ? 'मेरा खेत' : 'My Farm';
+    case 'wholesale':
+      return isHi ? 'थोक खाता' : 'Wholesale Ledger';
+    case 'kirana':
+    default:
+      return isHi ? 'मेरी दुकान' : 'My Store';
+  }
 }
 
 export function normalizePersonaPrefs(raw: Partial<PersonaPrefs> | null | undefined): PersonaPrefs {

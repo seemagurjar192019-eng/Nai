@@ -5,6 +5,7 @@ import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Capacitor } from '@capacitor/core';
+import { parseNativeOAuthCallbackUrl } from '@/lib/drive-backup';
 
 export function CapacitorInitializer() {
   useEffect(() => {
@@ -46,15 +47,39 @@ export function CapacitorInitializer() {
       }
     });
 
-    const urlOpenListener = App.addListener('appUrlOpen', ({ url }) => {
+    const dispatchNativeUrl = (url: string) => {
       if (!url) return;
       if (url.startsWith('com.ucred.app://oauth-callback')) {
         Browser.close().catch(() => {});
-        window.dispatchEvent(new CustomEvent('ucred:native-oauth-callback', { detail: { url } }));
+        const parsed = parseNativeOAuthCallbackUrl(url);
+        const payload = { ...parsed, url };
+        try {
+          (window as unknown as Record<string, unknown>).__ucredPendingNativeOAuth = payload;
+        } catch {
+          // Ignore window write error
+        }
+        window.dispatchEvent(
+          new CustomEvent('ucred:native-oauth-callback', { detail: payload })
+        );
         return;
       }
+      try {
+        (window as unknown as Record<string, unknown>).__ucredPendingEmailLinkUrl = url;
+      } catch {
+        // Ignore window write error
+      }
       window.dispatchEvent(new CustomEvent('ucred:email-link-url', { detail: { url } }));
+    };
+
+    const urlOpenListener = App.addListener('appUrlOpen', ({ url }) => {
+      dispatchNativeUrl(url);
     });
+
+    void App.getLaunchUrl()
+      .then((res) => {
+        if (res?.url) dispatchNativeUrl(res.url);
+      })
+      .catch(() => {});
 
     // Auto-scroll focused inputs into view above on-screen keyboard
     const handleFocusIn = (e: FocusEvent) => {

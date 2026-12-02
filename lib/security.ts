@@ -126,13 +126,27 @@ const backupCashbookSchema = z
   })
   .passthrough();
 
-export const validatedBackupSchema = z.object({
-  accounts: z.array(backupAccountSchema).max(2000).optional().default([]),
-  transactions: z.array(backupTxSchema).max(5000).optional().default([]),
-  bills: z.array(backupBillSchema).max(2000).optional().default([]),
-  stockItems: z.array(backupStockSchema).max(2000).optional().default([]),
-  cashbookEntries: z.array(backupCashbookSchema).max(3000).optional().default([]),
-});
+export const validatedBackupSchema = z
+  .object({
+    accounts: z.array(backupAccountSchema).max(2000).optional().default([]),
+    transactions: z.array(backupTxSchema).max(5000).optional().default([]),
+    bills: z.array(backupBillSchema).max(2000).optional().default([]),
+    stockItems: z.array(backupStockSchema).max(2000).optional().default([]),
+    cashbookEntries: z.array(backupCashbookSchema).max(3000).optional().default([]),
+    interestLoans: z.array(z.record(z.string(), z.unknown())).max(2000).optional(),
+    agriState: z
+      .object({
+        version: z.number().optional(),
+        crops: z.array(z.record(z.string(), z.unknown())).max(2000).optional().default([]),
+        expenses: z.array(z.record(z.string(), z.unknown())).max(5000).optional().default([]),
+        sales: z.array(z.record(z.string(), z.unknown())).max(5000).optional().default([]),
+        workers: z.array(z.record(z.string(), z.unknown())).max(2000).optional().default([]),
+        workerEntries: z.array(z.record(z.string(), z.unknown())).max(5000).optional().default([]),
+      })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
 
 export type ValidatedBackupPayload = z.infer<typeof validatedBackupSchema>;
 
@@ -153,12 +167,21 @@ export function validateSafeBackupJson(rawTextOrObject: string | unknown): Valid
     throw new Error(parsed.error.issues[0]?.message || 'Backup schema validation failed.');
   }
   const d = parsed.data;
+  const agriCount =
+    (d.agriState?.crops?.length || 0) +
+    (d.agriState?.expenses?.length || 0) +
+    (d.agriState?.sales?.length || 0) +
+    (d.agriState?.workers?.length || 0) +
+    (d.agriState?.workerEntries?.length || 0);
+  const interestCount = d.interestLoans?.length || 0;
   if (
     d.accounts.length === 0 &&
     d.transactions.length === 0 &&
     d.bills.length === 0 &&
     d.stockItems.length === 0 &&
-    d.cashbookEntries.length === 0
+    d.cashbookEntries.length === 0 &&
+    interestCount === 0 &&
+    agriCount === 0
   ) {
     throw new Error('Backup contains zero importable records.');
   }

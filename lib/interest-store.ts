@@ -607,7 +607,7 @@ export function generateInterestWhatsAppText(
     `--------------------------------\n` +
     `Total Amount Due: ₹${m.totalDue.toLocaleString('en-IN')}\n` +
     `--------------------------------\n` +
-    `Generated via Ucred Personal Ledger`
+    `Generated via Ucred`
   );
 }
 
@@ -633,7 +633,7 @@ export function generatePersonCombinedWhatsAppText(
     `Total Live Interest: ₹${group.totalLiveInterest.toLocaleString('en-IN')}\n` +
     `Grand Total Due: ₹${group.totalDue.toLocaleString('en-IN')}\n` +
     `--------------------------------\n` +
-    `Generated via Ucred Personal Ledger`
+    `Generated via Ucred`
   );
 }
 

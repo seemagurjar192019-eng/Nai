@@ -26,6 +26,8 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Configure Static Export & Build Web App
+        env:
+          NEXT_PUBLIC_APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL || secrets.NEXT_PUBLIC_APP_URL || '' }}
         run: |
           set -e
           cleanup() {

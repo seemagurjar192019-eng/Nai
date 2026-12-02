@@ -223,49 +223,83 @@ export async function saveAndShareDocument(options: {
         encoding: isBase64 ? undefined : Encoding.UTF8,
       });
 
-      await Share.share({
-        title,
-        text,
-        url: saved.uri,
-        dialogTitle: `Share ${title}`,
-      });
-
-      return { success: true };
+      try {
+        await Share.share({
+          title,
+          text: text || fileName,
+          url: saved.uri,
+          dialogTitle: `Share ${title}`,
+        });
+        return { success: true };
+      } catch (shareErr: unknown) {
+        const shareMsg = shareErr instanceof Error ? shareErr.message : String(shareErr);
+        if (shareMsg.toLowerCase().includes('cancel')) {
+          return { success: true };
+        }
+        // Fallback: persist copy in Documents/Ucred if share sheet cannot open
+        await Filesystem.writeFile({
+          path: `Ucred/${fileName}`,
+          data: content,
+          directory: Directory.Documents,
+          encoding: isBase64 ? undefined : Encoding.UTF8,
+          recursive: true,
+        });
+        return { success: true };
+      }
     } catch (err: unknown) {
-      // If share was cancelled by user, treat as non-fatal
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.toLowerCase().includes('cancel')) {
         return { success: true };
       }
-      return { success: false, error: msg || 'Failed to save or share document via native system.' };
+      return { success: false, error: msg || 'Failed to save or share file on device.' };
     }
   }
 
-  // Web Fallback
+  // Web / Mobile Browser / Embedded Preview: always deliver the actual file, never text-only share
   try {
-    if (navigator.share && !isBase64) {
-      await navigator.share({ title, text: text || content });
-      return { success: true };
-    }
-
     const blob = isBase64
       ? base64ToBlob(content, mimeType)
       : new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    }, 1500);
-    return { success: true };
+
+    // Primary: standard anchor download (works on desktop, Android Chrome, and download-enabled frames)
+    try {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        if (a.parentNode) a.parentNode.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 15_000);
+      return { success: true };
+    } catch {
+      // Fall through to File Web Share API if anchor download throws
+    }
+
+    if (typeof navigator !== 'undefined' && typeof File !== 'undefined' && navigator.share) {
+      const file = new File([blob], fileName, { type: mimeType });
+      const navWithFiles = navigator as Navigator & {
+        canShare?: (data: ShareData) => boolean;
+      };
+      if (navWithFiles.canShare?.({ files: [file] })) {
+        await navigator.share({ title, text: text || fileName, files: [file] });
+        return { success: true };
+      }
+    }
+
+    return { success: false, error: 'File download is not supported in this browser view.' };
   } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.toLowerCase().includes('abort') || msg.toLowerCase().includes('cancel')) {
+      return { success: true };
+    }
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Web download/sharing failed.',
+      error: msg || 'File export failed.',
     };
   }
 }
@@ -327,4 +361,113 @@ export async function openExternalNativeUrl(rawUrl: string): Promise<void> {
     }
   }
 }
+
+/**
+ * Resolves an internal API endpoint path safely for both web and static Capacitor APKs.
+ * On native APKs without a public HTTPS NEXT_PUBLIC_APP_URL configured, returns null so callers
+ * skip dead http://localhost/api/... network requests and jump straight to offline/manual UX.
+ */
+export function resolvePublicApiEndpoint(apiPath: string): string | null {
+  const normalizedPath = apiPath.startsWith('/') ? apiPath : `/${apiPath}`;
+  if (!Capacitor.isNativePlatform()) {
+    return normalizedPath;
+  }
+  const envUrl = String(process.env.NEXT_PUBLIC_APP_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (!envUrl || envUrl.includes('MY_APP_URL')) return null;
+  try {
+    const parsed = new URL(envUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      parsed.protocol === 'https:' &&
+      host &&
+      host !== 'localhost' &&
+      host !== '127.0.0.1' &&
+      !host.endsWith('.local')
+    ) {
+      return `${envUrl}${normalizedPath}`;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Shares plain text cleanly using native Capacitor Share sheet on APK/iOS or Web Share / WhatsApp fallback.
+ */
+export async function shareTextNatively(options: {
+  title?: string;
+  text: string;
+  fallbackUrl?: string;
+}): Promise<boolean> {
+  const { title = 'Ucred', text, fallbackUrl } = options;
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await Share.share({
+        title,
+        text,
+        dialogTitle: title,
+      });
+      return true;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err || '');
+      if (msg.toLowerCase().includes('cancel')) return true;
+      if (fallbackUrl) {
+        await openExternalNativeUrl(fallbackUrl);
+        return true;
+      }
+      return false;
+    }
+  }
+  if (typeof navigator !== 'undefined' && navigator.share) {
+    try {
+      await navigator.share({ title, text });
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (fallbackUrl) {
+    await openExternalNativeUrl(fallbackUrl);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Copies text to clipboard safely across modern browsers and restricted Android WebViews.
+ */
+export async function copyTextNatively(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback
+    }
+  }
+  if (typeof document !== 'undefined') {
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      textarea.style.pointerEvents = 'none';
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      if (ok) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 

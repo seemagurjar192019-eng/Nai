@@ -28,6 +28,7 @@ import type {
   StaffRole,
 } from '@/lib/types';
 import { haptics } from '@/utils/haptics';
+import { useBackStack } from '@/hooks/useBackStack';
 import { DetentSheetOverlay } from './motion/DetentSheetOverlay';
 import { SNAPPY_SPRING } from './motion/SpatialMotionEngine';
 
@@ -77,6 +78,9 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
   const [pendingSwitch, setPendingSwitch] = useState<StaffMember | null>(null);
   const [switchPinInput, setSwitchPinInput] = useState('');
   const [switchPinError, setSwitchPinError] = useState('');
+
+  useBackStack(showAddStaff && !saving, () => setShowAddStaff(false));
+  useBackStack(Boolean(pendingSwitch), () => setPendingSwitch(null));
 
   const actorOptions = useMemo(() => {
     const names = new Set<string>(['Shop Owner']);
@@ -357,7 +361,7 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
             </select>
           </div>
 
-          <div className="relative grid grid-cols-6 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1">
+          <div className="relative flex items-center gap-1 overflow-x-auto no-scrollbar rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1">
             {(
               [
                 { id: 'all', label: 'All' },
@@ -377,7 +381,7 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
                     haptics.tap();
                     setActionFilter(f.id);
                   }}
-                  className={`relative min-h-[38px] px-1 rounded-full text-[11px] font-semibold z-10 transition-colors ${
+                  className={`relative flex-1 min-w-[52px] min-h-[38px] px-2 rounded-full text-[11px] font-semibold whitespace-nowrap z-10 transition-colors ${
                     active ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
                   }`}
                 >

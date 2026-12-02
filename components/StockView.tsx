@@ -271,13 +271,13 @@ export const StockView: React.FC<StockViewProps> = ({
                   animate={{ opacity: 1, y: 0 }}
                   exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
                   transition={{ ...SEG_SPRING, delay: calculateStaggerDelay(idx) }}
-                  className="px-4 py-3.5 min-h-[64px] flex items-center justify-between gap-2.5 hover:bg-[var(--surface-subtle)]/50 transition-colors will-change-transform"
+                  className="px-4 py-3.5 min-h-[64px] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-[var(--surface-subtle)]/50 transition-colors will-change-transform"
                 >
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <p className="font-semibold text-sm text-[var(--ink)] leading-snug truncate">
                       {item.name}
                     </p>
-                    <p className="text-xs font-tabular font-medium text-[var(--ink-muted)]">
+                    <p className="text-xs font-tabular font-medium text-[var(--ink-muted)] truncate">
                       Sale: {formatINR(item.salePrice)} / {item.unit}
                       {item.purchasePrice ? ` · Cost: ${formatINR(item.purchasePrice)}` : ''}
                     </p>
@@ -289,7 +289,7 @@ export const StockView: React.FC<StockViewProps> = ({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center justify-end gap-1.5 shrink-0">
                     <div className="inline-flex items-center rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-0.5">
                       <button
                         type="button"
@@ -299,7 +299,7 @@ export const StockView: React.FC<StockViewProps> = ({
                       >
                         <Minus className="w-3.5 h-3.5" />
                       </button>
-                      <span className="min-w-[44px] px-1 text-center font-semibold font-tabular text-xs text-[var(--ink)]">
+                      <span className="min-w-[44px] px-1.5 text-center font-semibold font-tabular text-xs text-[var(--ink)] whitespace-nowrap">
                         {item.quantity} {item.unit}
                       </span>
                       <button

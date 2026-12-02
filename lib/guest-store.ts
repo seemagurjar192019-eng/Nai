@@ -23,6 +23,7 @@ import type {
   TxDirection,
 } from './types';
 import { getLocalDateKey } from './i18n';
+import { DEFAULT_STARTER_PROFILE_NAME, isGenericProfileName } from './persona';
 import { decryptString, encryptString, isEncryptedEnvelope } from './e2ee';
 import { validateSafeBackupJson } from './security';
 import {
@@ -67,15 +68,15 @@ function clampStr(val: string | undefined | null, maxLen: number): string {
   return String(val || '').trim().slice(0, maxLen);
 }
 
-export function createStarterGuestBusiness(name = 'My Store'): Business {
+export function createStarterGuestBusiness(name = DEFAULT_STARTER_PROFILE_NAME): Business {
   return {
     id: DEFAULT_GUEST_BUSINESS_ID,
     ownerId: GUEST_OWNER_ID,
-    name: clampStr(name, 120) || 'My Store',
+    name: clampStr(name, 120) || DEFAULT_STARTER_PROFILE_NAME,
     phone: '',
     gstNumber: '',
-    businessType: 'Retail Store',
-    category: 'General Store',
+    businessType: 'Personal',
+    category: 'Personal',
     address: '',
     email: '',
     about: '',
@@ -95,7 +96,7 @@ function normalizeAppearance(
 export function createInitialGuestVault(
   prelogin?: Partial<Pick<GuestProfileState, 'language' | 'appearance' | 'mobileNumber'>>
 ): GuestVaultState {
-  const starter = createStarterGuestBusiness('My Store');
+  const starter = createStarterGuestBusiness(DEFAULT_STARTER_PROFILE_NAME);
   return {
     version: 1,
     profile: {
@@ -137,7 +138,7 @@ export function loadGuestVault(
     const businesses =
       Array.isArray(parsed.businesses) && parsed.businesses.length > 0
         ? parsed.businesses
-        : [createStarterGuestBusiness('My Store')];
+        : [createStarterGuestBusiness(DEFAULT_STARTER_PROFILE_NAME)];
     const activeId =
       parsed.profile?.activeBusinessId &&
       businesses.some((b) => b.id === parsed.profile?.activeBusinessId)
@@ -188,7 +189,7 @@ function normalizeGuestVault(
   const businesses =
     Array.isArray(parsed?.businesses) && parsed.businesses.length > 0
       ? parsed.businesses
-      : [createStarterGuestBusiness('My Store')];
+      : [createStarterGuestBusiness(DEFAULT_STARTER_PROFILE_NAME)];
   const activeId =
     parsed?.profile?.activeBusinessId &&
     businesses.some((b) => b.id === parsed.profile?.activeBusinessId)
@@ -357,6 +358,22 @@ export function clearGuestVault(): void {
   }
 }
 
+export async function clearGuestVaultAsync(): Promise<void> {
+  inMemoryFallbackVault = null;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(GUEST_VAULT_STORAGE_KEY);
+      window.localStorage.removeItem(GUEST_ENCRYPTED_VAULT_KEY);
+    } catch {
+      // Ignore removal error
+    }
+    await Promise.all([
+      idbDeleteVaultString(GUEST_VAULT_STORAGE_KEY),
+      idbDeleteVaultString(GUEST_ENCRYPTED_VAULT_KEY),
+    ]);
+  }
+}
+
 export function hasGuestRecordsToSync(vault: GuestVaultState | null | undefined): boolean {
   if (!vault) return false;
   if (
@@ -373,7 +390,7 @@ export function hasGuestRecordsToSync(vault: GuestVaultState | null | undefined)
   const firstBiz = vault.businesses[0];
   if (
     firstBiz &&
-    (firstBiz.name !== 'My Store' ||
+    (!isGenericProfileName(firstBiz.name) ||
       Boolean(firstBiz.upiId) ||
       Boolean(firstBiz.gstNumber) ||
       Boolean(firstBiz.address))
@@ -391,11 +408,11 @@ export function applyCreateBusiness(
   const created: Business = {
     id,
     ownerId: GUEST_OWNER_ID,
-    name: clampStr(input.name || 'My Shop', 120) || 'My Shop',
+    name: clampStr(input.name || DEFAULT_STARTER_PROFILE_NAME, 120) || DEFAULT_STARTER_PROFILE_NAME,
     phone: clampStr(input.phone, 20),
     gstNumber: '',
-    businessType: 'Retail Store',
-    category: clampStr(input.category, 60) || 'General Store',
+    businessType: 'Personal',
+    category: clampStr(input.category, 60) || 'Personal',
     address: '',
     email: '',
     about: '',
@@ -428,7 +445,9 @@ export function applyUpdateBusiness(
         ? b
         : {
             ...b,
-            ...(patch.name !== undefined ? { name: clampStr(patch.name, 120) || 'My Store' } : {}),
+            ...(patch.name !== undefined
+              ? { name: clampStr(patch.name, 120) || DEFAULT_STARTER_PROFILE_NAME }
+              : {}),
             ...(patch.phone !== undefined ? { phone: clampStr(patch.phone, 20) } : {}),
             ...(patch.gstNumber !== undefined ? { gstNumber: clampStr(patch.gstNumber, 24) } : {}),
             ...(patch.businessType !== undefined
@@ -464,7 +483,9 @@ export function applyDeleteBusinessCascade(
   const cleared = applyClearBusinessData(vault, businessId);
   const remainingBusinesses = cleared.businesses.filter((b) => b.id !== businessId);
   const finalBusinesses =
-    remainingBusinesses.length > 0 ? remainingBusinesses : [createStarterGuestBusiness('My Store')];
+    remainingBusinesses.length > 0
+      ? remainingBusinesses
+      : [createStarterGuestBusiness(DEFAULT_STARTER_PROFILE_NAME)];
   const nextActiveId =
     cleared.profile.activeBusinessId === businessId
       ? finalBusinesses[0].id

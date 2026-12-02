@@ -21,6 +21,10 @@ import {
   speakHinglish,
   stopSpeaking,
 } from '@/lib/i18n';
+import {
+  resolveWorkspaceDisplayName,
+  type PersonaCategoryId,
+} from '@/lib/persona';
 import type { Business, LanguageCode } from '@/lib/types';
 import { haptics } from '@/utils/haptics';
 import { SPATIAL_SPRING } from '../motion/SpatialMotionEngine';
@@ -37,6 +41,7 @@ export interface SecondaryModalsProps {
   creatingBiz: boolean;
   onCreateExtraBusiness: () => void;
   focusBadge: string;
+  activeFocus?: PersonaCategoryId;
   onOpenBusinessModes: () => void;
 
   // Daily Summary
@@ -66,6 +71,7 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
   creatingBiz,
   onCreateExtraBusiness,
   focusBadge,
+  activeFocus,
   onOpenBusinessModes,
   dailySummaryOpen,
   onCloseDailySummary,
@@ -80,13 +86,29 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
 
   const isHi = language === 'hi';
   const copy = getAppCopy(language);
+  const resolvedFocus: PersonaCategoryId =
+    activeFocus ||
+    (focusBadge.toLowerCase().includes('agri') ||
+    focusBadge.toLowerCase().includes('farming') ||
+    focusBadge === copy.agriculture
+      ? 'mandi'
+      : focusBadge.toLowerCase().includes('wholesale') || focusBadge === copy.wholesale
+        ? 'wholesale'
+        : focusBadge.toLowerCase().includes('store') || focusBadge === copy.store
+          ? 'kirana'
+          : 'personal');
+  const currentDisplayName = resolveWorkspaceDisplayName(
+    currentBusiness.name,
+    resolvedFocus,
+    language
+  );
 
   const summaryScript = buildDailyMunimScript({
     givenToday: dailyStats.givenToday,
     receivedToday: dailyStats.receivedToday,
     overdueCount: dailyStats.overdueCount,
     lowStockCount: dailyStats.lowStockCount,
-    shopName: currentBusiness.name,
+    shopName: currentDisplayName,
     language,
   });
 
@@ -176,6 +198,11 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                     <div className="space-y-2 max-h-60 overflow-y-auto no-scrollbar">
                       {activeBusinesses.map((biz) => {
                         const active = biz.id === currentBusiness.id;
+                        const bizDisplayName = resolveWorkspaceDisplayName(
+                          biz.name,
+                          resolvedFocus,
+                          language
+                        );
                         return (
                           <button
                             key={biz.id}
@@ -189,12 +216,12 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                           >
                             <div className="flex items-center gap-3 min-w-0">
                               <div
-                                style={{ backgroundColor: getAvatarColor(biz.name) }}
+                                style={{ backgroundColor: getAvatarColor(bizDisplayName) }}
                                 className="w-9 h-9 rounded-full text-white font-bold flex items-center justify-center shrink-0"
                               >
-                                {biz.name.charAt(0).toUpperCase()}
+                                {bizDisplayName.charAt(0).toUpperCase()}
                               </div>
-                              <span className="font-bold text-sm truncate">{biz.name}</span>
+                              <span className="font-bold text-sm truncate">{bizDisplayName}</span>
                             </div>
                             {active && <Check className="w-4 h-4 text-[var(--brand-accent)] shrink-0" />}
                           </button>
@@ -206,19 +233,19 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                       <p className="text-xs font-bold uppercase text-[var(--ink-muted)]">
                         {createNewLabel}
                       </p>
-                      <div className="flex gap-2">
+                      <div className="flex gap-2 min-w-0">
                         <input
                           type="text"
                           value={newBizName}
                           onChange={(e) => onChangeNewBizName(e.target.value)}
                           placeholder={createPlaceholder}
-                          className="flex-1 min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-bold outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
+                          className="flex-1 min-w-0 min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-bold outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
                         />
                         <button
                           type="button"
                           disabled={creatingBiz || !newBizName.trim()}
                           onClick={onCreateExtraBusiness}
-                          className="min-h-[46px] px-4 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50 active:scale-95 transition"
+                          className="min-h-[46px] px-4 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1 shrink-0 disabled:opacity-50 active:scale-95 transition"
                         >
                           <Plus className="w-4 h-4" />
                           <span>{isHi ? 'जोड़ें' : 'Create'}</span>
@@ -285,7 +312,7 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                       {isHi ? 'आज का हिसाब' : "Today's Summary"}
                     </h3>
                     <p className="text-xs text-[var(--ink-muted)] font-semibold">
-                      {currentBusiness.name} · {dailyStats.todayKey}
+                      {currentDisplayName} · {dailyStats.todayKey}
                     </p>
                   </div>
                 </div>
@@ -300,27 +327,27 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
               </div>
 
               <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-[20px] bg-[var(--credit-tint)] p-3 text-center">
-                  <p className="text-[11px] font-bold text-[var(--ink-muted)] uppercase">
+                <div className="min-w-0 rounded-[20px] bg-[var(--credit-tint)] p-2.5 sm:p-3 text-center">
+                  <p className="text-[11px] font-bold text-[var(--ink-muted)] uppercase truncate">
                     {copy.given}
                   </p>
-                  <p className="text-base font-extrabold text-[var(--credit-red)] font-tabular mt-0.5">
+                  <p className="text-sm sm:text-base font-extrabold text-[var(--credit-red)] font-tabular mt-0.5 truncate">
                     {formatINR(dailyStats.givenToday)}
                   </p>
                 </div>
-                <div className="rounded-[20px] bg-[var(--debit-tint)] p-3 text-center">
-                  <p className="text-[11px] font-bold text-[var(--ink-muted)] uppercase">
+                <div className="min-w-0 rounded-[20px] bg-[var(--debit-tint)] p-2.5 sm:p-3 text-center">
+                  <p className="text-[11px] font-bold text-[var(--ink-muted)] uppercase truncate">
                     {copy.received}
                   </p>
-                  <p className="text-base font-extrabold text-[var(--debit-green)] font-tabular mt-0.5">
+                  <p className="text-sm sm:text-base font-extrabold text-[var(--debit-green)] font-tabular mt-0.5 truncate">
                     {formatINR(dailyStats.receivedToday)}
                   </p>
                 </div>
-                <div className="rounded-[20px] bg-[var(--brand-tint)] p-3 text-center">
-                  <p className="text-[11px] font-bold text-[var(--ink-muted)] uppercase">
+                <div className="min-w-0 rounded-[20px] bg-[var(--brand-tint)] p-2.5 sm:p-3 text-center">
+                  <p className="text-[11px] font-bold text-[var(--ink-muted)] uppercase truncate">
                     {copy.galla}
                   </p>
-                  <p className="text-base font-extrabold text-[var(--brand-accent)] font-tabular mt-0.5">
+                  <p className="text-sm sm:text-base font-extrabold text-[var(--brand-accent)] font-tabular mt-0.5 truncate">
                     {formatINR(cashDrawerBalance)}
                   </p>
                 </div>

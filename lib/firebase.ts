@@ -12,6 +12,7 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '@/firebase-applet-config.json';
+import { isPublicHttpsOrigin } from './drive-backup';
 
 export const GOOGLE_DRIVE_APPDATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 
@@ -25,6 +26,41 @@ export function createGoogleDriveProvider(): GoogleAuthProvider {
 const typedFirebaseConfig = firebaseConfig as typeof firebaseConfig & {
   firestoreDatabaseId?: string;
 };
+
+export function resolveFirebaseContinueUrl(
+  envUrl: string | undefined = process.env.NEXT_PUBLIC_APP_URL,
+  windowOrigin: string | undefined =
+    typeof window !== 'undefined' ? window.location.origin : undefined
+): string {
+  const cleanEnv = String(envUrl || '').trim().replace(/\/+$/, '');
+  if (isPublicHttpsOrigin(cleanEnv)) return `${cleanEnv}/`;
+  const cleanOrigin = String(windowOrigin || '').trim().replace(/\/+$/, '');
+  if (isPublicHttpsOrigin(cleanOrigin)) return `${cleanOrigin}/`;
+  return `https://${typedFirebaseConfig.authDomain}/`;
+}
+
+export function resolvePublicOAuthBridgeOrigins(
+  envUrl: string | undefined = process.env.NEXT_PUBLIC_APP_URL,
+  windowOrigin: string | undefined =
+    typeof window !== 'undefined' ? window.location.origin : undefined
+): string[] {
+  const candidates: string[] = [];
+  const add = (val: string | undefined | null) => {
+    const clean = String(val || '').trim().replace(/\/+$/, '');
+    if (isPublicHttpsOrigin(clean) && !candidates.includes(clean)) {
+      candidates.push(clean);
+    }
+  };
+  add(envUrl);
+  add(windowOrigin);
+  if (typedFirebaseConfig.projectId) {
+    add(`https://${typedFirebaseConfig.projectId}.web.app`);
+  }
+  if (typedFirebaseConfig.authDomain) {
+    add(`https://${typedFirebaseConfig.authDomain}`);
+  }
+  return candidates;
+}
 
 let appInstance: FirebaseApp;
 if (getApps().length === 0) {

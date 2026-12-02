@@ -1,9 +1,16 @@
 node_modules/
 .next/
 .next-dev/
+out/
+android/
+ios/
+capacitor.config.json
 coverage/
 .DS_Store
 *.log
+*.apk
+*.ipa
+*.tsbuildinfo
 .env*
 !.env.example
 .playwright-cli/

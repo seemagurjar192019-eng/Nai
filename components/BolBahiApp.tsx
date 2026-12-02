@@ -33,6 +33,8 @@ import {
 import {
   auth,
   createGoogleDriveProvider,
+  resolveFirebaseContinueUrl,
+  resolvePublicOAuthBridgeOrigins,
 } from '@/lib/firebase';
 import {
   DriveAuthError,
@@ -47,7 +49,9 @@ import {
   findAppDataBackupFile,
   getMemoryGoogleAccessToken,
   hasLocalBackupRecords,
+  isPublicHttpsOrigin,
   mergeUnifiedDeviceSnapshots,
+  parseNativeOAuthCallbackUrl,
   setMemoryGoogleAccessToken,
   uploadEncryptedAppDataBackup,
   verifyNativeOAuthState,
@@ -92,6 +96,7 @@ import {
   applyUpdateBusiness,
   applyUpdateTransactionAtomic,
   clearGuestVault,
+  clearGuestVaultAsync,
   createInitialGuestVault,
   hasGuestRecordsToSync,
   loadEncryptedGuestVault,
@@ -152,6 +157,7 @@ import {
   getPersonaCapabilities,
   isPersonaComingSoon,
   loadPersonaPrefs,
+  resolveWorkspaceDisplayName,
   savePersonaPrefs,
   type PersonaCategoryId,
   type PersonaPrefs,
@@ -196,6 +202,20 @@ const APPEARANCE_PREF_KEY = 'ucred_appearance_pref_v1';
 function normalizeAppearancePref(val: unknown): AppearanceMode {
   if (val === 'light' || val === 'dark' || val === 'system') return val;
   return 'system';
+}
+
+async function runWithTimeout<T>(promise: Promise<T>, ms = 3500): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race<T | null>([
+      promise,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function readPreloginPrefs(): {
@@ -784,7 +804,14 @@ function BolBahiAppInner() {
                 // Ignore storage cleanup error
               }
               window.history.replaceState(null, '', '/');
+              setSyncSuccessMsg(
+                language === 'hi' ? 'खाता जुड़ गया!' : 'Account connected!'
+              );
               setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
+              setTimeout(() => {
+                setSyncSheetOpen(false);
+                setSyncSuccessMsg('');
+              }, 1100);
             })
             .catch((err) => {
               setAuthError(
@@ -832,14 +859,22 @@ function BolBahiAppInner() {
       window.addEventListener('ucred:email-link-url', handleEmailLinkUrlEvent as EventListener);
 
       // Handle Native Capacitor Google OAuth Deep Link Callback (com.ucred.app://oauth-callback#...)
-      const handleNativeOAuthCallback = async (e: Event) => {
-        const detail = (e as CustomEvent<{
-          idToken?: string;
-          accessToken?: string;
-          state?: string;
-          error?: string;
-        }>).detail;
-        if (!detail) return;
+      type NativeCallbackDetail = {
+        idToken?: string;
+        accessToken?: string;
+        state?: string;
+        error?: string;
+        url?: string;
+      };
+      const processNativeOAuthDetail = async (rawDetail?: NativeCallbackDetail | null) => {
+        if (!rawDetail) return;
+        const parsedFromUrl = rawDetail.url ? parseNativeOAuthCallbackUrl(rawDetail.url) : {};
+        const detail = {
+          idToken: rawDetail.idToken || parsedFromUrl.idToken,
+          accessToken: rawDetail.accessToken || parsedFromUrl.accessToken,
+          state: rawDetail.state || parsedFromUrl.state,
+          error: rawDetail.error || parsedFromUrl.error,
+        };
         if (detail.error) {
           setAuthError(detail.error);
           setAuthBusy(false);
@@ -886,10 +921,39 @@ function BolBahiAppInner() {
           setAuthBusy(false);
         }
       };
+
+      const handleNativeOAuthCallback = (e: Event) => {
+        const detail = (e as CustomEvent<NativeCallbackDetail>).detail;
+        void processNativeOAuthDetail(detail);
+      };
       window.addEventListener(
         'ucred:native-oauth-callback',
         handleNativeOAuthCallback as EventListener
       );
+
+      // Consume any cold-start deep link cached before BolBahiApp mounted
+      const winRecord = window as unknown as Record<string, unknown>;
+      if (winRecord.__ucredPendingNativeOAuth) {
+        const pendingDetail = winRecord.__ucredPendingNativeOAuth as NativeCallbackDetail;
+        delete winRecord.__ucredPendingNativeOAuth;
+        void processNativeOAuthDetail(pendingDetail);
+      }
+      if (typeof winRecord.__ucredPendingEmailLinkUrl === 'string') {
+        const pendingEmailUrl = winRecord.__ucredPendingEmailLinkUrl;
+        delete winRecord.__ucredPendingEmailLinkUrl;
+        void handleEmailLinkUrlEvent(
+          new CustomEvent('ucred:email-link-url', { detail: { url: pendingEmailUrl } })
+        );
+      }
+
+      const browserFinishedListener = Capacitor.isNativePlatform()
+        ? Browser.addListener('browserFinished', () => {
+            if (authFlowBusyRef.current) {
+              authFlowBusyRef.current = false;
+              setAuthBusy(false);
+            }
+          })
+        : null;
 
       // Handle Web Google Redirect Result
       getRedirectResult(auth)
@@ -908,7 +972,18 @@ function BolBahiAppInner() {
             }, 1100);
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err || '');
+          if (msg && !msg.includes('no-auth-event')) {
+            setAuthError(
+              language === 'hi'
+                ? 'Google साइन-इन पूरा नहीं हो सका। कृपया दोबारा कोशिश करें।'
+                : 'Google Sign-In could not complete. Please try again.'
+            );
+          }
+          authFlowBusyRef.current = false;
+          setAuthBusy(false);
+        });
 
       return () => {
         window.removeEventListener('ucred:email-link-url', handleEmailLinkUrlEvent as EventListener);
@@ -916,6 +991,9 @@ function BolBahiAppInner() {
           'ucred:native-oauth-callback',
           handleNativeOAuthCallback as EventListener
         );
+        if (browserFinishedListener) {
+          void browserFinishedListener.then((l) => l.remove());
+        }
       };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1022,6 +1100,8 @@ function BolBahiAppInner() {
     handleRestoreJson,
   } = useLedgerBackup({
     currentBusiness,
+    guestVault,
+    personaPrefs,
     activeAccounts,
     activeTransactions,
     activeBills,
@@ -1032,16 +1112,18 @@ function BolBahiAppInner() {
     user: null,
     cloudDek: null,
     updateGuestVault,
+    onApplyUnifiedSnapshot: applyUnifiedSnapshot,
+    onNotifyBackupMutation: () => setBackupTick((t) => t + 1),
     logActivity,
   });
 
-  const handleExportCsv = useCallback(() => {
-    rawExportCsv();
+  const handleExportCsv = useCallback(async () => {
+    await rawExportCsv();
     setBackupTick((t) => t + 1);
   }, [rawExportCsv]);
 
-  const handleExportJson = useCallback(() => {
-    rawExportJson();
+  const handleExportJson = useCallback(async () => {
+    await rawExportJson();
     setBackupTick((t) => t + 1);
   }, [rawExportJson]);
 
@@ -1112,28 +1194,58 @@ function BolBahiAppInner() {
     setSyncSuccessMsg('');
     setAuthBusy(true);
     authFlowBusyRef.current = true;
+    let openedNativeBrowser = false;
     try {
       if (Capacitor.isNativePlatform()) {
         const envBase = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
-        const originBase =
-          typeof window !== 'undefined' && window.location.origin.startsWith('https://')
-            ? window.location.origin.replace(/\/+$/, '')
-            : '';
-        const bridgeBase = envBase || originBase;
+        let bridgeBase = isPublicHttpsOrigin(envBase) ? envBase : '';
+
+        if (!bridgeBase) {
+          const candidates = resolvePublicOAuthBridgeOrigins();
+          const probes = await Promise.allSettled(
+            candidates.map(async (candidate) => {
+              const controller = new AbortController();
+              const timer = window.setTimeout(() => controller.abort(), 2200);
+              try {
+                const res = await fetch(`${candidate}/oauth-bridge/`, {
+                  method: 'GET',
+                  cache: 'no-store',
+                  signal: controller.signal,
+                });
+                if (res.ok && !res.url.includes('404')) {
+                  return candidate;
+                }
+                throw new Error('Bridge not deployed');
+              } finally {
+                window.clearTimeout(timer);
+              }
+            })
+          );
+          const firstValid = probes.find(
+            (p): p is PromiseFulfilledResult<string> => p.status === 'fulfilled'
+          );
+          if (firstValid) {
+            bridgeBase = firstValid.value;
+          }
+        }
+
         if (!bridgeBase) {
           throw new Error(
             language === 'hi'
-              ? 'ऐप में Gmail बैकअप के लिए होस्टेड वेब URL (NEXT_PUBLIC_APP_URL) जरूरी है।'
-              : 'Gmail sign-in in APK requires NEXT_PUBLIC_APP_URL set to your hosted app URL.'
+              ? 'Google साइन-इन सर्वर अभी तैयार नहीं है। नीचे Email लिंक से जुड़ें या फोन पर ऑफलाइन उपयोग जारी रखें।'
+              : 'Google Sign-In bridge is not deployed yet. Use Email Link below or continue offline on your phone.'
           );
         }
+
         const state = createNativeOAuthState();
-        const bridgeUrl = `${bridgeBase}/oauth-bridge?state=${encodeURIComponent(state)}`;
+        const bridgeUrl = `${bridgeBase}/oauth-bridge/?state=${encodeURIComponent(state)}&auto=1`;
+        openedNativeBrowser = true;
         await Browser.open({ url: bridgeUrl });
         return;
       }
 
       const provider = createGoogleDriveProvider();
+      const isIframe = typeof window !== 'undefined' && window.self !== window.top;
       let cred;
       try {
         cred = await signInWithPopup(auth, provider);
@@ -1141,12 +1253,12 @@ function BolBahiAppInner() {
         const msg = String(
           popupErr instanceof Error ? popupErr.message : popupErr || ''
         );
-        if (
-          msg.includes('popup-blocked') ||
-          msg.includes('operation-not-supported-in-this-environment') ||
-          msg.includes('auth/unauthorized-domain') ||
-          msg.includes('cancelled-popup-request')
-        ) {
+        const shouldRedirect =
+          !isIframe &&
+          (msg.includes('popup-blocked') ||
+            msg.includes('operation-not-supported-in-this-environment') ||
+            msg.includes('cancelled-popup-request'));
+        if (shouldRedirect) {
           await signInWithRedirect(auth, provider);
           return;
         }
@@ -1164,6 +1276,7 @@ function BolBahiAppInner() {
         setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
       }, 1100);
     } catch (err) {
+      openedNativeBrowser = false;
       const code = err instanceof Error ? err.message : String(err || '');
       if (code.includes('popup-closed-by-user')) {
         setAuthError(language === 'hi' ? 'लॉगिन रद्द किया गया।' : 'Sign-in cancelled.');
@@ -1174,15 +1287,22 @@ function BolBahiAppInner() {
       ) {
         setAuthError(
           language === 'hi'
-            ? 'पॉपअप ब्लॉक है। Email लिंक या बिना लॉगिन के फोन में सेव जारी रखें।'
-            : 'Pop-up sign-in is blocked here. Use Email Link or continue saving directly on your phone.'
+            ? 'पॉपअप ब्लॉक है। नीचे Email लिंक से जुड़ें या सीधे फोन में सेव जारी रखें।'
+            : 'Pop-up sign-in was blocked. Allow pop-ups for this site or use Email Link below.'
         );
       } else {
-        setAuthError(code || 'Sign-in failed. Please try again.');
+        setAuthError(
+          code ||
+            (language === 'hi'
+              ? 'साइन-इन नहीं हो सका। कृपया दोबारा कोशिश करें।'
+              : 'Sign-in failed. Please try again.')
+        );
       }
     } finally {
-      authFlowBusyRef.current = false;
-      setAuthBusy(false);
+      if (!openedNativeBrowser) {
+        authFlowBusyRef.current = false;
+        setAuthBusy(false);
+      }
     }
   };
 
@@ -1355,7 +1475,7 @@ function BolBahiAppInner() {
     setAuthBusy(true);
     try {
       const actionCodeSettings = {
-        url: typeof window !== 'undefined' ? `${window.location.origin}/` : 'https://ucred.app/',
+        url: resolveFirebaseContinueUrl(),
         handleCodeInApp: true,
       };
       await sendSignInLinkToEmail(auth, cleanEmail, actionCodeSettings);
@@ -1369,9 +1489,18 @@ function BolBahiAppInner() {
     } catch (err) {
       const code = err instanceof Error ? err.message : String(err || '');
       if (code.includes('operation-not-allowed')) {
-        setAuthError('Email link sign-in is disabled in Firebase Console.');
+        setAuthError(
+          language === 'hi'
+            ? 'Email लिंक लॉगिन अभी उपलब्ध नहीं है। आपका डेटा फोन में सुरक्षित है।'
+            : 'Email link sign-in is currently unavailable. Your data stays safe on your phone.'
+        );
       } else {
-        setAuthError(code || 'Could not send verification link.');
+        setAuthError(
+          code ||
+            (language === 'hi'
+              ? 'Email लिंक नहीं भेजा जा सका।'
+              : 'Could not send verification link.')
+        );
       }
     } finally {
       setAuthBusy(false);
@@ -1381,7 +1510,11 @@ function BolBahiAppInner() {
   const handleConfirmCrossBrowserEmailLink = async () => {
     const cleanEmail = emailConfirmInput.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setAuthError('Enter the exact email address where you received the sign-in link.');
+      setAuthError(
+        language === 'hi'
+          ? 'वही Email पता लिखें जिस पर लिंक आया है।'
+          : 'Enter the exact email address where you received the sign-in link.'
+      );
       return;
     }
     setAuthError('');
@@ -1392,7 +1525,12 @@ function BolBahiAppInner() {
       window.history.replaceState(null, '', '/');
       setEmailConfirmPrompt(false);
       setEmailConfirmInput('');
+      setSyncSuccessMsg(language === 'hi' ? 'खाता जुड़ गया!' : 'Account connected!');
       setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
+      setTimeout(() => {
+        setSyncSheetOpen(false);
+        setSyncSuccessMsg('');
+      }, 1100);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Email link verification failed.');
     } finally {
@@ -1668,7 +1806,11 @@ function BolBahiAppInner() {
   }, [shellReady, capabilities.showGalla, capabilities.showGstBills, capabilities.showStock, capabilities.focus]);
 
   const openDailyMunimSummary = () => {
-    const shopName = currentBusiness?.name || 'My Store';
+    const shopName = resolveWorkspaceDisplayName(
+      currentBusiness?.name,
+      capabilities.focus,
+      language
+    );
     setDailySummaryOpen(true);
     speakHinglish(
       buildDailyMunimScript({
@@ -1937,27 +2079,73 @@ function BolBahiAppInner() {
     );
   };
 
+  const handleClearWorkspaceData = useCallback(async () => {
+    updateGuestVault((prev) => applyClearBusinessData(prev, currentBusiness.id));
+    if (capabilities.focus === 'mandi') {
+      const curAgri = loadAgriState();
+      const removedCropIds = new Set(
+        curAgri.crops.filter((c) => c.businessId === currentBusiness.id).map((c) => c.id)
+      );
+      const removedWorkerIds = new Set(
+        curAgri.workers.filter((w) => w.businessId === currentBusiness.id).map((w) => w.id)
+      );
+      saveAgriState({
+        version: 2,
+        crops: curAgri.crops.filter((c) => c.businessId !== currentBusiness.id),
+        expenses: curAgri.expenses.filter(
+          (e) => e.businessId !== currentBusiness.id && !removedCropIds.has(e.cropId)
+        ),
+        sales: curAgri.sales.filter(
+          (s) => s.businessId !== currentBusiness.id && !removedCropIds.has(s.cropId)
+        ),
+        workers: curAgri.workers.filter((w) => w.businessId !== currentBusiness.id),
+        workerEntries: curAgri.workerEntries.filter(
+          (we) =>
+            we.businessId !== currentBusiness.id &&
+            !(we.workerId && removedWorkerIds.has(we.workerId))
+        ),
+      });
+    } else if (capabilities.focus === 'personal') {
+      const curLoans = loadInterestLoans();
+      saveInterestLoans(
+        curLoans.filter(
+          (l) => l.businessId !== currentBusiness.id && l.businessId !== 'default'
+        )
+      );
+    }
+    setBackupDataVersion((v) => v + 1);
+    setSelectedAccountId(null);
+  }, [capabilities.focus, currentBusiness.id, updateGuestVault]);
+
   const handleDeleteAccount = async () => {
+    if (autoBackupTimerRef.current) {
+      clearTimeout(autoBackupTimerRef.current);
+      autoBackupTimerRef.current = null;
+    }
+    autoBackupReadyUidRef.current = null;
     const token = user ? getMemoryGoogleAccessToken(user.uid) : null;
     if (user && token && remoteBackupMeta?.id) {
-      try {
-        await deleteAppDataBackupFile(token, remoteBackupMeta.id);
-      } catch {
-        // Continue clearing local data even if remote delete fails
-      }
+      await runWithTimeout(
+        deleteAppDataBackupFile(token, remoteBackupMeta.id).catch(() => {}),
+        3500
+      );
     }
     if (user) {
-      try {
-        await deleteUser(user);
-      } catch {
-        await signOut(auth).catch(() => {});
-      }
+      await runWithTimeout(
+        deleteUser(user).catch(() => signOut(auth).catch(() => {})),
+        3500
+      );
     }
     clearMemoryGoogleAccessToken();
     setHasDriveAccessToken(false);
     setRemoteBackupMeta(null);
+
+    // Clear cached DEK references BEFORE wiping IndexedDB/keystore so fresh vault gets a fresh key
+    guestDekRef.current = null;
+    guestDekPromiseRef.current = null;
     await clearDeviceDekBytes(GUEST_OWNER_ID);
-    clearGuestVault();
+    await clearGuestVaultAsync();
+
     saveInterestLoans([]);
     saveAgriState({
       version: 2,
@@ -1971,6 +2159,12 @@ function BolBahiAppInner() {
     try {
       localStorage.removeItem('ucred_prelogin_prefs');
       localStorage.removeItem('ucred_notif_prefs');
+      localStorage.removeItem('ucred_email_link_pending');
+      localStorage.removeItem('ucred_appearance_pref_v1');
+      localStorage.removeItem('ucred_accent_theme_v1');
+      localStorage.removeItem('ucred_agri_state_v1');
+      localStorage.removeItem('ucred_agri_sunlight_v1');
+      localStorage.removeItem('ucred_last_backup_at');
     } catch {
       // Ignore storage removal errors
     }
@@ -1979,6 +2173,10 @@ function BolBahiAppInner() {
       appearance,
     });
     commitGuestVault(freshVault);
+    setNotifPrefs({});
+    setPinUnlocked(true);
+    setBackupTick((t) => t + 1);
+    setBackupDataVersion((v) => v + 1);
     setSecondaryRoute(null);
     setSelectedAccountId(null);
     setMainTab('ledger');
@@ -2088,7 +2286,11 @@ function BolBahiAppInner() {
                   direction: actionToast.tx.direction,
                   amount: actionToast.tx.amount,
                   newBalance: actionToast.newBalance,
-                  shopName: currentBusiness.name,
+                  shopName: resolveWorkspaceDisplayName(
+                    currentBusiness.name,
+                    capabilities.focus,
+                    language
+                  ),
                   upiId: currentBusiness.upiId,
                   language,
                 })
@@ -2212,7 +2414,7 @@ function BolBahiAppInner() {
         }}
         animate={{ opacity: hasForegroundOverlay ? 0.35 : 1 }}
         transition={{ duration: 0.18, ease: 'easeOut' }}
-        className={`flex-1 min-h-0 w-full overflow-y-auto overscroll-contain no-scrollbar px-4 lg:px-6 ${
+        className={`flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar px-4 lg:px-6 ${
           isKeyboardOpen || searchOpen ? 'pb-4' : 'pb-32'
         } ${
           hasForegroundOverlay || personaOnboardingOpen
@@ -2293,11 +2495,7 @@ function BolBahiAppInner() {
           capabilities.focus === 'mandi' && (
             <AgricultureHomeView
               businessId={currentBusiness.id}
-              farmName={
-                currentBusiness.name && currentBusiness.name !== 'My Store'
-                  ? currentBusiness.name
-                  : copy.agriculture
-              }
+              farmName={resolveWorkspaceDisplayName(currentBusiness.name, 'mandi', language)}
               language={language}
               accounts={scopedAccounts}
               searchQuery={searchQuery}
@@ -2400,11 +2598,7 @@ function BolBahiAppInner() {
               >
                 <AgricultureLabourView
                   businessId={currentBusiness.id}
-                  farmName={
-                    currentBusiness.name && currentBusiness.name !== 'My Store'
-                      ? currentBusiness.name
-                      : copy.agriculture
-                  }
+                  farmName={resolveWorkspaceDisplayName(currentBusiness.name, 'mandi', language)}
                   language={language}
                   searchQuery={searchQuery}
                   hideBalance={hideBalance}
@@ -2422,11 +2616,7 @@ function BolBahiAppInner() {
               {capabilities.focus === 'mandi' ? (
                 <AgricultureDealersView
                   accounts={scopedAccounts}
-                  farmName={
-                    currentBusiness.name && currentBusiness.name !== 'My Store'
-                      ? currentBusiness.name
-                      : copy.agriculture
-                  }
+                  farmName={resolveWorkspaceDisplayName(currentBusiness.name, 'mandi', language)}
                   language={language}
                   upiId={currentBusiness.upiId || ''}
                   searchQuery={searchQuery}
@@ -2792,10 +2982,7 @@ function BolBahiAppInner() {
                 onExportCsv={handleExportCsv}
                 onExportJson={handleExportJson}
                 onRestoreJson={handleRestoreJson}
-                onClearAll={async () => {
-                  updateGuestVault((prev) => applyClearBusinessData(prev, currentBusiness.id));
-                  setSelectedAccountId(null);
-                }}
+                onClearAll={handleClearWorkspaceData}
                 onDeleteAccount={handleDeleteAccount}
                 onLogout={async () => {
                   clearMemoryGoogleAccessToken();
@@ -3032,6 +3219,7 @@ function BolBahiAppInner() {
                   backupBusy={backupBusy}
                   lastBackupLabel={formatLastBackupLabel(getLastBackupAt(), undefined, language)}
                   workspaceBadge={personaAdaptation.focusBadge}
+                  activeFocus={capabilities.focus}
                   business={currentBusiness}
                   appLockPin={appLockPin}
                   isGuestMode={true}
@@ -3118,10 +3306,7 @@ function BolBahiAppInner() {
                   onExportCsv={handleExportCsv}
                   onExportJson={handleExportJson}
                   onRestoreJson={handleRestoreJson}
-                  onClearAll={async () => {
-                    updateGuestVault((prev) => applyClearBusinessData(prev, currentBusiness.id));
-                    setSelectedAccountId(null);
-                  }}
+                  onClearAll={handleClearWorkspaceData}
                   onDeleteAccount={handleDeleteAccount}
                   onLogout={async () => {
                     clearMemoryGoogleAccessToken();
@@ -3305,6 +3490,7 @@ function BolBahiAppInner() {
         creatingBiz={creatingBiz}
         onCreateExtraBusiness={() => void handleCreateExtraBusiness()}
         focusBadge={personaAdaptation.focusBadge}
+        activeFocus={capabilities.focus}
         onOpenBusinessModes={() => {
           setBizSwitcherOpen(false);
           setPersonaOnboardingStep(3);
@@ -3384,13 +3570,12 @@ function BolBahiAppInner() {
         }}
       />
 
-      {/* First-Time Greeting, Language, Optional Gmail Backup & Workspace Setup */}
+      {/* First-Time Greeting, Optional Gmail Backup & Workspace Setup */}
       {personaOnboardingOpen && (
         <PersonaOnboardingSheet
           initialPrefs={personaPrefs}
           initialStep={personaOnboardingStep}
           language={language}
-          onChangeLanguage={(lang) => void handleSelectLanguage(lang)}
           isSignedIn={Boolean(user)}
           verifiedIdentity={verifiedPhoneDisplay}
           authBusy={authBusy}
@@ -3678,7 +3863,8 @@ function BolBahiAppInner() {
                 Screen Protected
               </h2>
               <p className="text-xs text-[var(--ink-muted)] mt-1">
-                {currentBusiness.name} ledger balances are hidden while tab is inactive.
+                {resolveWorkspaceDisplayName(currentBusiness.name, capabilities.focus, language)}{' '}
+                ledger balances are hidden while tab is inactive.
               </p>
             </div>
             <button

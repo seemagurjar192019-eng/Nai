@@ -247,9 +247,9 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
 
       {/* Balances + Daily Profit Pulse (Unified Monochrome Ceramic Tiles) */}
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-        <div className="rounded-[22px] ios27-ceramic-tile p-4 space-y-1.5">
+        <div className="min-w-0 rounded-[22px] ios27-ceramic-tile p-4 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-[var(--ink-muted)] tracking-wide">
+            <span className="text-[11px] font-semibold text-[var(--ink-muted)] tracking-wide truncate">
               Cash Drawer
             </span>
             <span className="w-8 h-8 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
@@ -257,7 +257,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
             </span>
           </div>
           <p
-            className={`font-display text-xl font-extrabold font-tabular ${
+            className={`font-display text-lg sm:text-xl font-extrabold font-tabular truncate ${
               pulse.cashDrawerBalance >= 0
                 ? 'text-[var(--debit-green)]'
                 : 'text-[var(--credit-red)]'
@@ -270,25 +270,25 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
           </p>
         </div>
 
-        <div className="rounded-[22px] ios27-ceramic-tile p-4 space-y-1.5">
+        <div className="min-w-0 rounded-[22px] ios27-ceramic-tile p-4 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-[var(--ink-muted)] tracking-wide">
+            <span className="text-[11px] font-semibold text-[var(--ink-muted)] tracking-wide truncate">
               UPI &amp; Bank
             </span>
             <span className="w-8 h-8 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
               <Landmark className="w-4 h-4" />
             </span>
           </div>
-          <p className="font-display text-xl font-extrabold font-tabular text-[var(--ink)]">
+          <p className="font-display text-lg sm:text-xl font-extrabold font-tabular text-[var(--ink)] truncate">
             {hideBalance ? '₹••••' : formatINR(pulse.upiBankBalance)}
           </p>
-          <p className="text-[11px] font-medium text-[var(--ink-muted)] font-tabular leading-snug">
+          <p className="text-[11px] font-medium text-[var(--ink-muted)] font-tabular leading-snug truncate">
             In {hideBalance ? '₹••' : formatINR(pulse.todayInflow)} · Out{' '}
             {hideBalance ? '₹••' : formatINR(pulse.todayOutflow)}
           </p>
         </div>
 
-        <div className="col-span-2 lg:col-span-1 rounded-[22px] ios27-ceramic-tile p-4 flex lg:flex-col items-center lg:items-stretch justify-between gap-3">
+        <div className="col-span-2 lg:col-span-1 min-w-0 rounded-[22px] ios27-ceramic-tile p-4 flex lg:flex-col items-center lg:items-stretch justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <div className="flex items-center gap-2">
               <span className="w-8 h-8 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
@@ -298,7 +298,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
                   <TrendingDown className="w-4 h-4" />
                 )}
               </span>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)] truncate">
                 Today&apos;s Profit Pulse
               </span>
             </div>
@@ -307,7 +307,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
             </p>
           </div>
           <p
-            className={`font-display text-2xl font-extrabold font-tabular shrink-0 ${
+            className={`font-display text-xl sm:text-2xl font-extrabold font-tabular shrink-0 ${
               profitPositive ? 'text-[var(--debit-green)]' : 'text-[var(--credit-red)]'
             }`}
           >
@@ -320,7 +320,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
 
       {/* Unified Pill Segmented Scope & Mode Controls */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative grid grid-cols-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 min-w-[165px]">
+        <div className="relative grid grid-cols-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 w-full sm:w-auto sm:min-w-[165px]">
           {(
             [
               { id: 'today', label: 'Today' },
@@ -353,7 +353,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
           })}
         </div>
 
-        <div className="relative grid grid-cols-4 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 flex-1 min-w-[230px]">
+        <div className="relative grid grid-cols-4 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 w-full sm:flex-1 sm:min-w-[220px]">
           {(
             [
               { id: 'all', label: 'All' },

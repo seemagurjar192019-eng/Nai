@@ -55,7 +55,12 @@ import {
   verifyGstinChecksum,
   verifyStoredPin,
 } from '@/lib/i18n';
-import { openExternalNativeUrl } from '@/lib/native-permissions';
+import { copyTextNatively, openExternalNativeUrl } from '@/lib/native-permissions';
+import {
+  isGenericProfileName,
+  resolveWorkspaceDisplayName,
+  type PersonaCategoryId,
+} from '@/lib/persona';
 import { useBackStack } from '@/hooks/useBackStack';
 import {
   getLastBackupAt,
@@ -148,6 +153,7 @@ interface SettingsViewProps {
   backupBusy?: boolean;
   lastBackupLabel?: string;
   workspaceBadge?: string;
+  activeFocus?: PersonaCategoryId;
   business: Business;
   appLockPin: string;
   isGuestMode?: boolean;
@@ -184,8 +190,8 @@ interface SettingsViewProps {
   onTogglePrivacyCurtain?: (enabled: boolean) => void;
   onTogglePasskey?: (enable: boolean) => Promise<boolean>;
   onGetRecoveryKey?: () => Promise<string>;
-  onExportCsv: () => void;
-  onExportJson: () => void;
+  onExportCsv: () => Promise<void> | void;
+  onExportJson: () => Promise<void> | void;
   onRestoreJson: (file: File, options?: { mode?: 'merge' | 'replace' }) => Promise<void>;
   onClearAll: () => Promise<void>;
   onDeleteAccount: () => Promise<void>;
@@ -207,6 +213,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   backupBusy = false,
   lastBackupLabel: propLastBackupLabel,
   workspaceBadge,
+  activeFocus,
   business,
   appLockPin,
   showBackButton = true,
@@ -283,42 +290,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     appearance === 'dark' || (appearance === 'system' && resolvedAppearance === 'dark');
   const feedbackActive = soundEnabled || hapticsEnabled;
 
-  const isPersonal = workspaceBadge === 'Personal' || workspaceBadge === copy.personal;
-  const isAgriculture =
-    workspaceBadge === 'Agriculture' || workspaceBadge === copy.agriculture;
-  const isDefaultStoreName =
-    !business.name ||
-    business.name.trim() === 'My Store' ||
-    business.name.trim() === 'Personal Profile' ||
-    business.name.trim() === 'Farm Profile';
-  const displayShopName = isPersonal
-    ? isDefaultStoreName
-      ? isHi
-        ? 'पर्सनल खाता'
-        : 'Personal Ledger'
-      : business.name.trim()
-    : isAgriculture
-      ? isDefaultStoreName
-        ? isHi
-          ? 'मेरा खेत'
-          : 'My Farm'
-        : business.name.trim()
-      : isDefaultStoreName
-        ? isHi
-          ? 'मेरा खाता'
-          : 'Your Account'
-        : business.name.trim();
-  const shopConfirmTarget = (
-    isPersonal && isDefaultStoreName
-      ? isHi
-        ? 'पर्सनल खाता'
-        : 'Personal Ledger'
-      : isAgriculture && isDefaultStoreName
-        ? isHi
-          ? 'मेरा खेत'
-          : 'My Farm'
-        : business.name || 'My Store'
-  ).trim();
+  const resolvedFocus: PersonaCategoryId =
+    activeFocus ||
+    (workspaceBadge === 'Agriculture' || workspaceBadge === copy.agriculture
+      ? 'mandi'
+      : workspaceBadge === 'Wholesale' || workspaceBadge === copy.wholesale
+        ? 'wholesale'
+        : workspaceBadge === 'Store' || workspaceBadge === 'Retail Store' || workspaceBadge === copy.store
+          ? 'kirana'
+          : 'personal');
+  const isPersonal = resolvedFocus === 'personal';
+  const isAgriculture = resolvedFocus === 'mandi';
+  const isDefaultStoreName = isGenericProfileName(business.name);
+  const displayShopName = resolveWorkspaceDisplayName(business.name, resolvedFocus, language);
   const maskedIdentity = backupAccountLabel || maskContactIdentifier(verifiedPhone);
   const maskedShopMobile = maskContactIdentifier(mobileNumber);
   const lastBackupLabel =
@@ -435,7 +419,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
-      {/* Identity, Language (English / हिंदी ONLY), Theme & Feedback Card */}
+      {/* Identity, Theme & Feedback Card */}
       <section className="ios27-inset-group rounded-[24px] p-3.5 space-y-3">
         <button
           type="button"
@@ -476,12 +460,81 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </span>
         </button>
 
-        {/* Language Row — Strictly English and हिंदी only */}
-        {onChangeLanguage && (
-          <div className="pt-2.5 border-t border-[var(--glass-border)] flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-xs font-bold text-[var(--ink)]">
-              <Globe className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
-              <span>{copy.languageLabel}</span>
+        {/* Compact Light/Dark Switch + Single Sound & Haptics Toggle */}
+        <div className="pt-2.5 border-t border-[var(--glass-border)] flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="group"
+            aria-label={copy.themeLabel}
+            className="grid grid-cols-2 rounded-xl bg-[var(--surface-subtle)] p-0.5 border border-[var(--glass-border)] shrink-0"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                void onChangeAppearance('light');
+                flash(isHi ? 'लाइट थीम' : 'Light theme');
+              }}
+              className={`min-h-[36px] px-2.5 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
+                !isDarkActive
+                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                  : 'text-[var(--ink-muted)]'
+              }`}
+            >
+              <Sun className="w-3.5 h-3.5 shrink-0" />
+              <span>{copy.light}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                void onChangeAppearance('dark');
+                flash(isHi ? 'डार्क थीम' : 'Dark theme');
+              }}
+              className={`min-h-[36px] px-2.5 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
+                isDarkActive
+                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
+                  : 'text-[var(--ink-muted)]'
+              }`}
+            >
+              <Moon className="w-3.5 h-3.5 shrink-0" />
+              <span>{copy.dark}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={feedbackActive}
+            onClick={toggleSoundAndHaptics}
+            className={`min-h-[38px] px-2.5 rounded-xl border text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 ${
+              feedbackActive
+                ? 'bg-[var(--surface)] border-[var(--glass-border)] text-[var(--ink)] shadow-xs'
+                : 'bg-[var(--surface-subtle)] border-transparent text-[var(--ink-muted)]'
+            }`}
+          >
+            <Volume2 className="w-3.5 h-3.5 shrink-0" />
+            <span>{isHi ? 'आवाज़' : 'Sound & Haptics'}</span>
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                feedbackActive ? 'bg-[var(--debit-green)]' : 'bg-[var(--ink-muted)]/40'
+              }`}
+            />
+          </button>
+        </div>
+      </section>
+
+      {/* Dedicated Language Section — Strictly English and हिंदी only */}
+      {onChangeLanguage && (
+        <div>
+          <InsetSectionLabel>{copy.languageLabel}</InsetSectionLabel>
+          <section className="ios27-inset-group rounded-[24px] p-3.5 flex items-center justify-between gap-3">
+            <span className="flex items-center gap-3 min-w-0">
+              <span className="w-8 h-8 rounded-[9px] bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
+                <Globe className="w-4 h-4" />
+              </span>
+              <span className="text-sm font-semibold text-[var(--ink)] truncate">
+                {isHi ? 'ऐप की भाषा' : 'App Language'}
+              </span>
             </span>
             <div
               role="group"
@@ -515,71 +568,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 );
               })}
             </div>
-          </div>
-        )}
-
-        {/* Compact Light/Dark Switch + Single Sound & Haptics Toggle */}
-        <div className="pt-2.5 border-t border-[var(--glass-border)] flex items-center justify-between gap-2">
-          <div
-            role="group"
-            aria-label={copy.themeLabel}
-            className="grid grid-cols-2 rounded-xl bg-[var(--surface-subtle)] p-0.5 border border-[var(--glass-border)] shrink-0"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                haptics.tap();
-                void onChangeAppearance('light');
-                flash(isHi ? 'लाइट थीम' : 'Light theme');
-              }}
-              className={`min-h-[36px] px-2.5 sm:px-3 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition ${
-                !isDarkActive
-                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
-                  : 'text-[var(--ink-muted)]'
-              }`}
-            >
-              <Sun className="w-3.5 h-3.5 shrink-0" />
-              <span>{copy.light}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                haptics.tap();
-                void onChangeAppearance('dark');
-                flash(isHi ? 'डार्क थीम' : 'Dark theme');
-              }}
-              className={`min-h-[36px] px-2.5 sm:px-3 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition ${
-                isDarkActive
-                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
-                  : 'text-[var(--ink-muted)]'
-              }`}
-            >
-              <Moon className="w-3.5 h-3.5 shrink-0" />
-              <span>{copy.dark}</span>
-            </button>
-          </div>
-
-          <button
-            type="button"
-            role="switch"
-            aria-checked={feedbackActive}
-            onClick={toggleSoundAndHaptics}
-            className={`min-h-[38px] px-2.5 sm:px-3 rounded-xl border text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition active:scale-95 ${
-              feedbackActive
-                ? 'bg-[var(--surface)] border-[var(--glass-border)] text-[var(--ink)] shadow-xs'
-                : 'bg-[var(--surface-subtle)] border-transparent text-[var(--ink-muted)]'
-            }`}
-          >
-            <Volume2 className="w-3.5 h-3.5 shrink-0" />
-            <span>{isHi ? 'आवाज़' : 'Sound & Haptics'}</span>
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
-                feedbackActive ? 'bg-[var(--debit-green)]' : 'bg-[var(--ink-muted)]/40'
-              }`}
-            />
-          </button>
+          </section>
         </div>
-      </section>
+      )}
 
       {/* Group 1: Account / Personal / Farm */}
       <div>
@@ -837,20 +828,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <button
             type="button"
+            disabled={busyAction === 'export-csv'}
             onClick={() => {
               haptics.tap();
-              onExportCsv();
-              setLastBackupAtIso(recordLastBackupAt());
-              flash(isHi ? 'CSV सेव हो गई' : 'CSV exported');
+              void runSafely(
+                'export-csv',
+                async () => {
+                  await onExportCsv();
+                  setLastBackupAtIso(recordLastBackupAt());
+                },
+                isHi ? 'CSV सेव हो गई' : 'CSV exported'
+              );
             }}
-            className="w-full min-h-[54px] px-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--surface-subtle)]/50 transition"
+            className="w-full min-h-[54px] px-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--surface-subtle)]/50 transition disabled:opacity-60"
           >
             <span className="flex items-center gap-3 min-w-0">
               <span className="w-8 h-8 rounded-[9px] bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
                 <FileSpreadsheet className="w-4 h-4" />
               </span>
               <span className="text-sm font-semibold text-[var(--ink)] truncate">
-                {isHi ? 'CSV रिपोर्ट' : 'Export CSV'}
+                {busyAction === 'export-csv'
+                  ? isHi
+                    ? 'CSV बन रही है...'
+                    : 'Exporting CSV...'
+                  : isHi
+                    ? 'CSV रिपोर्ट'
+                    : 'Export CSV'}
               </span>
             </span>
             <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
@@ -1045,8 +1048,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     haptics.tap();
                     const key = recoveryKeyValue || (await onGetRecoveryKey());
                     setRecoveryKeyValue(key);
-                    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-                      await navigator.clipboard.writeText(key).catch(() => {});
+                    const copied = await copyTextNatively(key);
+                    if (copied) {
                       setRecoveryCopied(true);
                       setTimeout(() => setRecoveryCopied(false), 2500);
                     }
@@ -1367,17 +1370,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
             <button
               type="button"
+              disabled={busyAction === 'export-json'}
               onClick={() => {
                 haptics.tap();
-                onExportJson();
-                setLastBackupAtIso(recordLastBackupAt());
-                flash(isHi ? 'बैकअप फाइल सेव हो गई' : 'Backup file saved');
-                setActiveSheet(null);
+                void runSafely(
+                  'export-json',
+                  async () => {
+                    await onExportJson();
+                    setLastBackupAtIso(recordLastBackupAt());
+                  },
+                  isHi ? 'बैकअप फाइल सेव हो गई' : 'Backup file saved',
+                  true
+                );
               }}
-              className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] text-[var(--ink)] font-extrabold text-xs inline-flex items-center justify-center gap-2"
+              className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] text-[var(--ink)] font-extrabold text-xs inline-flex items-center justify-center gap-2 disabled:opacity-60"
             >
               <Download className="w-4 h-4" />
-              <span>{isHi ? 'बैकअप फाइल सेव करें' : 'Export Backup File'}</span>
+              <span>
+                {busyAction === 'export-json'
+                  ? isHi
+                    ? 'बैकअप बन रहा है...'
+                    : 'Saving Backup...'
+                  : isHi
+                    ? 'बैकअप फाइल सेव करें'
+                    : 'Export Backup File'}
+              </span>
             </button>
 
             <div className="grid grid-cols-2 gap-1.5 rounded-2xl liquid-glass p-1">
@@ -1394,7 +1411,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     haptics.tap();
                     setRestoreMode(m.id);
                   }}
-                  className={`min-h-[40px] rounded-xl text-xs font-extrabold transition ${
+                  className={`min-h-[40px] px-2 rounded-xl text-[11px] sm:text-xs leading-tight text-center font-extrabold transition ${
                     restoreMode === m.id
                       ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs border border-[var(--glass-border)]'
                       : 'text-[var(--ink-muted)]'
@@ -1425,7 +1442,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <input
               ref={restoreRef}
               type="file"
-              accept="application/json"
+              accept=".json,application/json,text/plain"
               onChange={async (e) => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
@@ -1464,14 +1481,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <label className="block text-xs font-bold text-[var(--ink-muted)]">
               {isPersonal ? 'Your Mobile Number' : isAgriculture ? 'Farmer Mobile Number' : 'Shop Mobile Number'}
             </label>
-            <div className="flex gap-2">
+            <div className="flex gap-2 min-w-0">
               <input
                 type="tel"
                 maxLength={10}
                 value={phoneInput}
                 onChange={(e) => setPhoneInput(e.target.value.replace(/\D/g, '').slice(0, 10))}
                 placeholder="Enter 10-digit mobile"
-                className="flex-1 min-h-[46px] rounded-xl bg-[var(--surface-subtle)] px-3.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
+                className="flex-1 min-w-0 min-h-[46px] rounded-xl bg-[var(--surface-subtle)] px-3.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
               />
               <button
                 type="button"
@@ -1487,7 +1504,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     'Mobile number updated'
                   );
                 }}
-                className="min-h-[46px] px-4 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold"
+                className="min-h-[46px] px-4 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold shrink-0"
               >
                 Save
               </button>
@@ -1498,13 +1515,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <label className="block text-xs font-bold text-[var(--ink-muted)]">
               {isPersonal || isAgriculture ? 'UPI ID (VPA)' : 'Shop UPI ID (VPA)'}
             </label>
-            <div className="flex gap-2">
+            <div className="flex gap-2 min-w-0">
               <input
                 type="text"
                 value={upiInput}
                 onChange={(e) => setUpiInput(e.target.value)}
                 placeholder={isPersonal || isAgriculture ? 'yourname@okicici' : 'shopname@okicici'}
-                className="flex-1 min-h-[46px] rounded-xl bg-[var(--surface-subtle)] px-3.5 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
+                className="flex-1 min-w-0 min-h-[46px] rounded-xl bg-[var(--surface-subtle)] px-3.5 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
               />
               <button
                 type="button"
@@ -1517,7 +1534,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }
                   void runSafely('upi', () => onSaveUpiId(clean), 'UPI ID saved', true);
                 }}
-                className="min-h-[46px] px-4 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1"
+                className="min-h-[46px] px-4 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1 shrink-0"
               >
                 <QrCode className="w-3.5 h-3.5" />
                 <span>Save UPI</span>
@@ -1608,34 +1625,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <DetentSheetOverlay
         open={activeSheet === 'clear-data'}
         onClose={() => {
+          if (busyAction === 'clear') return;
           setDangerConfirmInput('');
           setActiveSheet(null);
         }}
-        title={isPersonal ? 'Reset Personal Data' : isAgriculture ? 'Reset Farm Data' : 'Reset Shop Data'}
+        title={
+          isHi
+            ? isPersonal
+              ? 'पर्सनल डेटा साफ करें'
+              : isAgriculture
+                ? 'खेत डेटा साफ करें'
+                : 'खाता डेटा साफ करें'
+            : isPersonal
+              ? 'Reset Personal Data'
+              : isAgriculture
+                ? 'Reset Farm Data'
+                : 'Reset Account Data'
+        }
         subtitle={displayShopName}
         initialDetent="peek"
         allowDetentToggle={false}
       >
         <div className="space-y-4">
           <div className="rounded-2xl bg-[var(--credit-tint)] p-4 text-xs font-bold text-[var(--credit-red)] leading-relaxed">
-            {isAgriculture
-              ? 'This will permanently erase all dealers, buyers, and synced entries for '
-              : isPersonal
-                ? 'This will permanently erase all contacts and entries for '
-                : 'This will permanently erase all parties, entries, bills, cashbook, staff logs, and stock items for '}
-            <span className="underline">{shopConfirmTarget}</span>. Export a JSON backup first.
+            {isHi
+              ? `${displayShopName} के सभी रिकॉर्ड और एंट्री हमेशा के लिए साफ हो जाएंगे।`
+              : isAgriculture
+                ? `This will permanently erase all crops, labour, dealers, buyers, and entries for ${displayShopName}. Export a backup first.`
+                : isPersonal
+                  ? `This will permanently erase all contacts, entries, and interest records for ${displayShopName}. Export a backup first.`
+                  : `This will permanently erase all parties, entries, bills, cashbook, staff logs, and stock items for ${displayShopName}. Export a backup first.`}
           </div>
 
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-[var(--ink-muted)]">
-              Type <span className="text-[var(--ink)]">&quot;{shopConfirmTarget}&quot;</span> to confirm
+              {isHi ? (
+                <>
+                  पुष्टि के लिए <span className="text-[var(--ink)]">&quot;DELETE&quot;</span> लिखें
+                </>
+              ) : (
+                <>
+                  Type <span className="text-[var(--ink)]">&quot;DELETE&quot;</span> to confirm
+                </>
+              )}
             </label>
             <input
               type="text"
               value={dangerConfirmInput}
               onChange={(e) => setDangerConfirmInput(e.target.value)}
-              placeholder={shopConfirmTarget}
+              placeholder="DELETE"
               autoComplete="off"
+              autoCapitalize="characters"
               className="w-full min-h-[46px] rounded-xl bg-[var(--surface-subtle)] px-3.5 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--credit-red)]"
             />
           </div>
@@ -1645,7 +1685,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              disabled={busyAction === 'clear' || dangerConfirmInput.trim() !== shopConfirmTarget}
+              disabled={busyAction === 'clear' || dangerConfirmInput.trim().toUpperCase() !== 'DELETE'}
               onClick={() =>
                 void runSafely(
                   'clear',
@@ -1653,38 +1693,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     await onClearAll();
                     setDangerConfirmInput('');
                   },
-                  isAgriculture ? 'Farm data cleared' : isPersonal ? 'Personal data cleared' : 'All shop data cleared',
+                  isHi
+                    ? 'डेटा साफ हो गया'
+                    : isAgriculture
+                      ? 'Farm data cleared'
+                      : isPersonal
+                        ? 'Personal data cleared'
+                        : 'Account data cleared',
                   true
                 )
               }
               className="min-h-[48px] rounded-2xl bg-[var(--credit-red)] text-white text-xs font-extrabold disabled:opacity-40 transition"
             >
               {busyAction === 'clear'
-                ? 'Resetting...'
-                : isAgriculture
-                  ? 'Reset Farm Data'
-                  : isPersonal
-                    ? 'Reset Personal Data'
-                    : 'Reset Shop Data'}
+                ? isHi
+                  ? 'साफ हो रहा...'
+                  : 'Resetting...'
+                : isHi
+                  ? 'डेटा साफ करें'
+                  : isAgriculture
+                    ? 'Reset Farm Data'
+                    : isPersonal
+                      ? 'Reset Personal Data'
+                      : 'Reset Account Data'}
             </button>
             <button
               type="button"
+              disabled={busyAction === 'clear'}
               onClick={() => {
                 setDangerConfirmInput('');
                 setActiveSheet(null);
               }}
-              className="min-h-[48px] rounded-2xl bg-[var(--surface-subtle)] text-xs font-bold text-[var(--ink)]"
+              className="min-h-[48px] rounded-2xl bg-[var(--surface-subtle)] text-xs font-bold text-[var(--ink)] disabled:opacity-40"
             >
-              Cancel
+              {copy.cancel}
             </button>
           </div>
         </div>
       </DetentSheetOverlay>
 
-      {/* Sheet 7: Confirm Delete All Data (Requires typing Profile Name) */}
+      {/* Sheet 7: Confirm Delete All Data */}
       <DetentSheetOverlay
         open={activeSheet === 'delete-account'}
         onClose={() => {
+          if (busyAction === 'delete-account') return;
           setDangerConfirmInput('');
           setActiveSheet(null);
         }}
@@ -1702,16 +1754,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-[var(--ink-muted)]">
-              {isHi ? 'पुष्टि के लिए लिखें: ' : 'Type '}
-              <span className="text-[var(--ink)]">&quot;{shopConfirmTarget}&quot;</span>
-              {isHi ? '' : ' to confirm'}
+              {isHi ? (
+                <>
+                  पुष्टि के लिए <span className="text-[var(--ink)]">&quot;DELETE&quot;</span> लिखें
+                </>
+              ) : (
+                <>
+                  Type <span className="text-[var(--ink)]">&quot;DELETE&quot;</span> to confirm
+                </>
+              )}
             </label>
             <input
               type="text"
               value={dangerConfirmInput}
               onChange={(e) => setDangerConfirmInput(e.target.value)}
-              placeholder={shopConfirmTarget}
+              placeholder="DELETE"
               autoComplete="off"
+              autoCapitalize="characters"
               className="w-full min-h-[46px] rounded-xl bg-[var(--surface-subtle)] px-3.5 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--credit-red)]"
             />
           </div>
@@ -1723,7 +1782,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               disabled={
                 busyAction === 'delete-account' ||
-                dangerConfirmInput.trim() !== shopConfirmTarget
+                dangerConfirmInput.trim().toUpperCase() !== 'DELETE'
               }
               onClick={() =>
                 void runSafely(
@@ -1748,11 +1807,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
             <button
               type="button"
+              disabled={busyAction === 'delete-account'}
               onClick={() => {
                 setDangerConfirmInput('');
                 setActiveSheet(null);
               }}
-              className="min-h-[48px] rounded-2xl bg-[var(--surface-subtle)] text-xs font-bold text-[var(--ink)]"
+              className="min-h-[48px] rounded-2xl bg-[var(--surface-subtle)] text-xs font-bold text-[var(--ink)] disabled:opacity-40"
             >
               {copy.cancel}
             </button>
@@ -1796,12 +1856,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
   onDeleteBusiness,
 }) => {
   void language;
-  const isDefaultStore =
-    !business.name ||
-    business.name.trim() === 'My Store' ||
-    business.name.trim() === 'My Shop' ||
-    business.name.trim() === 'Personal Profile' ||
-    business.name.trim() === 'Farm Profile';
+  const isDefaultStore = isGenericProfileName(business.name);
   const parsedFarmArea = parseFarmAreaFromCategory(business.category);
   const [name, setName] = useState(
     (isPersonal || isAgriculture) && isDefaultStore ? '' : business.name
@@ -1937,7 +1992,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
               <h2 className="font-display text-xl font-extrabold">{cardDisplayName}</h2>
               <p className="text-xs opacity-90">
                 {isPersonal
-                  ? about.trim() || 'Personal Ledger'
+                  ? about.trim() || (language === 'hi' ? 'पर्सनल' : 'Personal')
                   : isAgriculture
                     ? [farmAreaDisplay, address.trim()].filter(Boolean).join(' · ') || 'Agriculture & Farming'
                     : `${category || 'General Store'} · ${businessType || 'Retail'}`}
@@ -2028,7 +2083,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
                 Total Land Area
               </label>
-              <div className="flex gap-2">
+              <div className="flex gap-2 min-w-0">
                 <input
                   type="number"
                   min="0"
@@ -2036,7 +2091,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                   value={farmLandArea}
                   onChange={(e) => setFarmLandArea(e.target.value)}
                   placeholder="e.g. 12"
-                  className="flex-1 min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-tabular font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
+                  className="flex-1 min-w-0 min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-tabular font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
                 />
                 <div className="grid grid-cols-2 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 shrink-0">
                   {(['Bigha', 'Acre'] as const).map((unit) => (
@@ -2249,7 +2304,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
             <p className="font-display text-xl font-extrabold">{cardDisplayName}</p>
             <p className="text-xs opacity-90">
               {isPersonal
-                ? about || 'Personal Ledger'
+                ? about || (language === 'hi' ? 'पर्सनल' : 'Personal')
                 : isAgriculture
                   ? [farmAreaDisplay, about].filter(Boolean).join(' · ') || 'Agriculture & Farming'
                   : about || category}
@@ -2297,8 +2352,8 @@ interface AccountSummaryViewProps {
   isPersonal?: boolean;
   isAgriculture?: boolean;
   onBack: () => void;
-  onExportJson: () => void;
-  onExportCsv: () => void;
+  onExportJson: () => Promise<void> | void;
+  onExportCsv: () => Promise<void> | void;
 }
 
 export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
@@ -2313,6 +2368,38 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
   onExportCsv,
 }) => {
   const isHi = language === 'hi';
+  const [exportBusy, setExportBusy] = useState<'json' | 'csv' | null>(null);
+  const [exportFeedback, setExportFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
+  const runSummaryExport = async (kind: 'json' | 'csv') => {
+    haptics.tap();
+    setExportBusy(kind);
+    setExportFeedback(null);
+    try {
+      if (kind === 'json') await onExportJson();
+      else await onExportCsv();
+      setExportFeedback({
+        kind: 'ok',
+        text:
+          kind === 'json'
+            ? isHi
+              ? 'बैकअप फाइल सेव हो गई'
+              : 'Backup file saved'
+            : isHi
+              ? 'CSV सेव हो गई'
+              : 'CSV exported',
+      });
+    } catch (err) {
+      setExportFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : isHi ? 'एक्सपोर्ट नहीं हो सका' : 'Export failed.',
+      });
+    } finally {
+      setExportBusy(null);
+    }
+  };
   const isPersonalMode =
     isPersonal || (!isAgriculture && accounts.every((a) => !a.kind || a.kind === 'customer'));
   const customers = accounts.filter((a) => a.kind === 'customer');
@@ -2364,16 +2451,16 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
           </span>
         </div>
         <div className="grid grid-cols-2 gap-3 font-tabular">
-          <div className="rounded-2xl bg-[var(--debit-tint)] p-4 truncate">
-            <p className="text-xs font-bold text-[var(--debit-green)]">
+          <div className="min-w-0 rounded-2xl bg-[var(--debit-tint)] p-4">
+            <p className="text-xs font-bold text-[var(--debit-green)] truncate">
               {isHi ? 'लेने हैं' : isPersonalMode || isAgriculture ? 'You Will Get' : 'Receivable'}
             </p>
             <p className="text-base sm:text-xl font-extrabold text-[var(--debit-green)] mt-0.5 truncate whitespace-nowrap">
               {custDue >= 10000000 ? formatINRCompact(custDue) : formatINR(custDue)}
             </p>
           </div>
-          <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-4 truncate">
-            <p className="text-xs font-bold text-[var(--ink-muted)]">
+          <div className="min-w-0 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-4">
+            <p className="text-xs font-bold text-[var(--ink-muted)] truncate">
               {isHi ? 'जमा / एडवांस' : isPersonalMode || isAgriculture ? 'Advance Paid' : 'Advance'}
             </p>
             <p className="text-base sm:text-xl font-extrabold text-[var(--ink)] mt-0.5 truncate whitespace-nowrap">
@@ -2408,22 +2495,53 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
         </p>
       </div>
 
+      {exportFeedback && (
+        <p
+          role={exportFeedback.kind === 'err' ? 'alert' : 'status'}
+          className={`rounded-2xl px-4 py-2.5 text-xs font-bold text-center ${
+            exportFeedback.kind === 'err'
+              ? 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
+              : 'bg-[var(--debit-tint)] text-[var(--debit-green)]'
+          }`}
+        >
+          {exportFeedback.text}
+        </p>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <button
           type="button"
-          onClick={onExportJson}
-          className="min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-sm flex items-center justify-center gap-2 tactile-key-primary active:scale-95 transition"
+          disabled={Boolean(exportBusy)}
+          onClick={() => void runSummaryExport('json')}
+          className="min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-sm flex items-center justify-center gap-2 tactile-key-primary active:scale-95 transition disabled:opacity-60"
         >
           <Download className="w-4 h-4" />
-          <span>{isHi ? 'बैकअप फाइल सेव करें' : 'Export Backup File'}</span>
+          <span>
+            {exportBusy === 'json'
+              ? isHi
+                ? 'सेव हो रहा...'
+                : 'Saving...'
+              : isHi
+                ? 'बैकअप फाइल सेव करें'
+                : 'Export Backup File'}
+          </span>
         </button>
         <button
           type="button"
-          onClick={onExportCsv}
-          className="min-h-[48px] rounded-full liquid-glass font-semibold text-sm text-[var(--ink)] flex items-center justify-center gap-2 active:scale-95 transition"
+          disabled={Boolean(exportBusy)}
+          onClick={() => void runSummaryExport('csv')}
+          className="min-h-[48px] rounded-full liquid-glass font-semibold text-sm text-[var(--ink)] flex items-center justify-center gap-2 active:scale-95 transition disabled:opacity-60"
         >
           <FileSpreadsheet className="w-4 h-4 text-[var(--ink)]" />
-          <span>{isHi ? 'CSV रिपोर्ट' : 'Export CSV Statement'}</span>
+          <span>
+            {exportBusy === 'csv'
+              ? isHi
+                ? 'बन रही है...'
+                : 'Exporting...'
+              : isHi
+                ? 'CSV रिपोर्ट'
+                : 'Export CSV Statement'}
+          </span>
         </button>
       </div>
     </div>

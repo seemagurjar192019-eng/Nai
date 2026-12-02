@@ -29,6 +29,7 @@ import { openExternalNativeUrl } from '@/lib/native-permissions';
 import {
   PERSONA_OPTIONS,
   isPersonaComingSoon,
+  resolveWorkspaceDisplayName,
   type PersonaCapabilities,
   type PersonaCategoryId,
   type PersonaPrefs,
@@ -129,20 +130,11 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
 
   const absNet = Math.abs(netBalance);
   const netSign = netBalance < 0 ? '-' : '';
-  const isDefaultBizName =
-    !business.name ||
-    business.name.trim() === 'My Store' ||
-    business.name.trim() === 'My Shop' ||
-    business.name.trim() === 'Personal Profile' ||
-    business.name.trim() === 'Farm Profile' ||
-    business.name.trim() === 'Personal Ledger' ||
-    business.name.trim() === 'Agriculture & Farming';
-  const headerTitle =
-    capabilities.focus === 'personal' || capabilities.focus === 'mandi'
-      ? isDefaultBizName
-        ? localizeWorkspaceLabel(capabilities.focus, language)
-        : business.name
-      : business.name || localizeWorkspaceLabel(capabilities.focus, language);
+  const headerTitle = resolveWorkspaceDisplayName(
+    business.name,
+    capabilities.focus,
+    language
+  );
   const initialLetter = (headerTitle || 'U').charAt(0).toUpperCase();
 
   // Auto-focus search input cleanly when Search Mode opens

@@ -15,13 +15,19 @@ import {
   createInitialGuestVault,
   hasGuestRecordsToSync,
 } from './guest-store';
+import {
+  buildUnifiedDeviceBackup,
+  mergeUnifiedDeviceSnapshots,
+  parseUnifiedDeviceBackup,
+} from './drive-backup';
 import { buildWhatsAppUrl } from './i18n';
+import { validateSafeBackupJson } from './security';
 
 describe('Guest Mode Vault & Atomic Ledger Logic', () => {
-  it('bootstraps 1 clean starter shop with zero dummy accounts or transactions', () => {
+  it('bootstraps 1 clean starter profile with zero dummy accounts or transactions', () => {
     const vault = createInitialGuestVault({ language: 'hi', appearance: 'light' });
     assert.equal(vault.businesses.length, 1);
-    assert.equal(vault.businesses[0].name, 'My Store');
+    assert.equal(vault.businesses[0].name, 'Personal');
     assert.equal(vault.accounts.length, 0);
     assert.equal(vault.transactions.length, 0);
     assert.equal(hasGuestRecordsToSync(vault), false);
@@ -261,5 +267,84 @@ describe('Guest Mode Vault & Atomic Ledger Logic', () => {
       'https://wa.me/919876543210?text=Pay'
     );
     assert.equal(buildWhatsAppUrl('', 'Hi'), 'https://wa.me/?text=Hi');
+  });
+
+  it('validates backups containing Interest Book or Agriculture records and merges unified snapshots', () => {
+    assert.throws(() => validateSafeBackupJson({ accounts: [], transactions: [] }));
+
+    const agriOnly = validateSafeBackupJson({
+      agriState: {
+        version: 2,
+        crops: [{ id: 'c1', businessId: 'guest_biz_1', name: 'Wheat' }],
+        expenses: [],
+        sales: [],
+        workers: [],
+        workerEntries: [],
+      },
+    });
+    assert.equal(agriOnly.agriState?.crops?.length, 1);
+
+    const interestOnly = validateSafeBackupJson({
+      interestLoans: [{ id: 'loan_1', personName: 'Vikram', principal: 5000 }],
+    });
+    assert.equal(interestOnly.interestLoans?.length, 1);
+
+    const vLocal = createInitialGuestVault();
+    const vRemote = createInitialGuestVault();
+    const snapLocal = buildUnifiedDeviceBackup({
+      uid: 'u1',
+      guestVault: vLocal,
+      interestLoans: [
+        {
+          id: 'loan_local',
+          businessId: vLocal.businesses[0].id,
+          personName: 'Asha',
+          direction: 'given',
+          principal: 2000,
+          currentPrincipal: 2000,
+          ratePct: 2,
+          ratePeriod: 'month',
+          interestType: 'simple',
+          startDate: '2026-01-01',
+          isPaused: false,
+          payments: [],
+          principalAdditions: [],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      agriState: { version: 2, crops: [], expenses: [], sales: [], workers: [], workerEntries: [] },
+      personaPrefs: { onboarded: true, categories: ['personal'], activeFocus: 'personal' },
+    });
+    const snapRemote = buildUnifiedDeviceBackup({
+      uid: 'u1',
+      guestVault: vRemote,
+      interestLoans: [],
+      agriState: {
+        version: 2,
+        crops: [
+          {
+            id: 'crop_remote',
+            businessId: vRemote.businesses[0].id,
+            name: 'Mustard',
+            area: 3,
+            areaUnit: 'Bigha',
+            createdAt: '2026-01-02T00:00:00.000Z',
+            updatedAt: '2026-01-02T00:00:00.000Z',
+          },
+        ],
+        expenses: [],
+        sales: [],
+        workers: [],
+        workerEntries: [],
+      },
+      personaPrefs: { onboarded: true, categories: ['personal', 'mandi'], activeFocus: 'personal' },
+    });
+
+    const parsedRemote = parseUnifiedDeviceBackup(JSON.parse(JSON.stringify(snapRemote)));
+    const merged = mergeUnifiedDeviceSnapshots(snapLocal, parsedRemote);
+    assert.equal(merged.interestLoans.length, 1);
+    assert.equal(merged.agriState.crops.length, 1);
+    assert.ok(merged.personaPrefs.categories.includes('mandi'));
   });
 });

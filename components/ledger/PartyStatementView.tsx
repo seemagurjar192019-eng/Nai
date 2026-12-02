@@ -47,7 +47,11 @@ import {
   getUIStrings,
   isValidIndianMobile,
 } from '@/lib/i18n';
-import { getPersonaCapabilities, type PersonaCapabilities } from '@/lib/persona';
+import {
+  getPersonaCapabilities,
+  resolveWorkspaceDisplayName,
+  type PersonaCapabilities,
+} from '@/lib/persona';
 import { findRecentDuplicateTransaction } from '@/lib/duplicate-guard';
 import {
   calculateMonthlySimpleInterest,
@@ -55,9 +59,11 @@ import {
 } from '@/lib/vyaaj-interest';
 import { useBackStack } from '@/hooks/useBackStack';
 import { useNativeViewport } from '@/hooks/useNativeViewport';
+import { Capacitor } from '@capacitor/core';
 import {
   openExternalNativeUrl,
   requestNativeMicrophonePermission,
+  saveAndShareDocument,
 } from '@/lib/native-permissions';
 import type {
   Business,
@@ -496,17 +502,23 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
     }
   };
 
+  const workspaceDisplayName = resolveWorkspaceDisplayName(
+    business.name,
+    capabilities.focus,
+    language
+  );
+
   const reminderMsg = buildReminderMessage({
     customerName: account.name,
     amount: account.balance,
-    shopName: business.name,
+    shopName: workspaceDisplayName,
     upiId: business.upiId,
     language,
   });
 
   const upiUri = buildUpiUri(
     business.upiId || 'merchant@upi',
-    business.name,
+    workspaceDisplayName,
     account.balance > 0 ? account.balance : undefined
   );
 
@@ -942,7 +954,32 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               type="button"
               onClick={() => {
                 haptics.tap();
-                window.print();
+                if (Capacitor.isNativePlatform()) {
+                  const escapeHtml = (val: string) =>
+                    String(val || '')
+                      .replace(/&/g, '&amp;')
+                      .replace(/</g, '&lt;')
+                      .replace(/>/g, '&gt;')
+                      .replace(/"/g, '&quot;');
+                  const rows = [...transactions]
+                    .sort((a, b) => a.billDate.localeCompare(b.billDate))
+                    .map(
+                      (t) =>
+                        `<tr><td>${escapeHtml(formatDateHeading(t.billDate))}</td><td>${t.direction === 'given' ? 'Given / Udhaar' : 'Received'}</td><td style="text-align:right">${escapeHtml(formatINR(t.amount))}</td><td>${escapeHtml(t.note || '-')}</td></tr>`
+                    )
+                    .join('');
+                  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(account.name)} Statement</title><style>body{font-family:-apple-system,sans-serif;padding:20px;color:#0f172a;max-width:680px;margin:0 auto}h1{margin:0 0 4px;font-size:20px}p{margin:2px 0;font-size:13px;color:#475569}table{width:100%;border-collapse:collapse;margin:16px 0;font-size:13px}th,td{padding:8px 6px;border-bottom:1px solid #e2e8f0;text-align:left}th{font-size:11px;text-transform:uppercase;color:#64748b}</style></head><body><h1>${escapeHtml(business.name)}</h1><p><strong>Party:</strong> ${escapeHtml(account.name)}${account.phone ? ` (+91 ${escapeHtml(account.phone)})` : ''}</p><p><strong>Net Balance:</strong> ${escapeHtml(formatINR(Math.abs(account.balance)))} (${account.balance >= 0 ? 'To Receive' : 'To Pay'})</p><table><thead><tr><th>Date</th><th>Type</th><th style="text-align:right">Amount</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table></body></html>`;
+                  const slug = account.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'party';
+                  void saveAndShareDocument({
+                    fileName: `ucred-${slug}-statement.html`,
+                    content: html,
+                    mimeType: 'text/html',
+                    title: `${account.name} Statement`,
+                    text: `Ledger statement for ${account.name}`,
+                  });
+                } else {
+                  window.print();
+                }
               }}
               aria-label="Print PDF Statement"
               title="Print / Save PDF Statement"
@@ -1096,13 +1133,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             Party Ledger Statement
           </p>
           <h1 className="text-2xl font-bold text-slate-900">
-            {business.name && business.name !== 'My Store'
-              ? business.name
-              : capabilities.focus === 'personal'
-                ? 'Personal Ledger'
-                : capabilities.focus === 'mandi'
-                  ? 'Agriculture & Farming'
-                  : 'Your Shop'}
+            {resolveWorkspaceDisplayName(business.name, capabilities.focus)}
           </h1>
           {(business.gstNumber || business.phone || business.address) && (
             <p className="text-xs text-slate-600">
@@ -1132,13 +1163,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             <QRCodeSVG
               value={buildUpiUri(
                 business.upiId,
-                business.name && business.name !== 'My Store'
-                  ? business.name
-                  : capabilities.focus === 'personal'
-                    ? 'Personal Ledger'
-                    : capabilities.focus === 'mandi'
-                      ? 'Agriculture & Farming'
-                      : 'Your Shop',
+                resolveWorkspaceDisplayName(business.name, capabilities.focus),
                 absBal
               )}
               size={84}
@@ -1187,7 +1212,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                     direction: tx.direction,
                     amount: tx.amount,
                     newBalance: runningBalance,
-                    shopName: business.name,
+                    shopName: workspaceDisplayName,
                     upiId: business.upiId,
                     language,
                   })

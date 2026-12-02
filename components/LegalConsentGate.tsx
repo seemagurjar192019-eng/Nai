@@ -97,7 +97,7 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
                   Welcome to Ucred
                 </h1>
                 <p className="text-xs text-[var(--ink-muted)] max-w-xs mx-auto leading-relaxed">
-                  Voice Ledger, Receipt Scanner &amp; Cashbook OS for Indian Shopkeepers
+                  Private Voice Ledger, Interest Book &amp; Farm Records
                 </p>
               </div>
             </div>

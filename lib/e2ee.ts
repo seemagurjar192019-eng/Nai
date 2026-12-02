@@ -265,6 +265,24 @@ const IDB_NAME = 'ucred_e2ee_keystore_v1';
 const IDB_STORE = 'keys';
 const LOCAL_DEK_FALLBACK_KEY = 'ucred_device_dek_v1';
 
+const IDB_TIMEOUT_MS = 2500;
+
+function withIdbTimeout<T>(promise: Promise<T>, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), IDB_TIMEOUT_MS);
+    promise
+      .then((val) => {
+        if (timer) clearTimeout(timer);
+        resolve(val);
+      })
+      .catch(() => {
+        if (timer) clearTimeout(timer);
+        resolve(fallback);
+      });
+  });
+}
+
 function openKeyDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined' || !('indexedDB' in window)) {
@@ -280,54 +298,93 @@ function openKeyDb(): Promise<IDBDatabase> {
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error('Failed to open keystore'));
+    req.onblocked = () => reject(new Error('Keystore database blocked'));
   });
 }
 
 async function idbGet(slot: string): Promise<Uint8Array | null> {
-  try {
-    const db = await openKeyDb();
-    return await new Promise<Uint8Array | null>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const store = tx.objectStore(IDB_STORE);
-      const req = store.get(slot);
-      req.onsuccess = () => {
-        const val = req.result;
-        resolve(val instanceof Uint8Array ? val : null);
-      };
-      req.onerror = () => reject(req.error);
-    });
-  } catch {
-    return null;
-  }
+  return withIdbTimeout(
+    (async () => {
+      let db: IDBDatabase | null = null;
+      try {
+        db = await openKeyDb();
+        return await new Promise<Uint8Array | null>((resolve, reject) => {
+          const tx = db!.transaction(IDB_STORE, 'readonly');
+          const store = tx.objectStore(IDB_STORE);
+          const req = store.get(slot);
+          req.onsuccess = () => {
+            const val = req.result;
+            resolve(val instanceof Uint8Array ? val : null);
+          };
+          req.onerror = () => reject(req.error);
+        });
+      } catch {
+        return null;
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          // ignore close error
+        }
+      }
+    })(),
+    null
+  );
 }
 
 async function idbSet(slot: string, value: Uint8Array): Promise<boolean> {
-  try {
-    const db = await openKeyDb();
-    return await new Promise<boolean>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      const store = tx.objectStore(IDB_STORE);
-      const req = store.put(value, slot);
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => reject(req.error);
-    });
-  } catch {
-    return false;
-  }
+  return withIdbTimeout(
+    (async () => {
+      let db: IDBDatabase | null = null;
+      try {
+        db = await openKeyDb();
+        return await new Promise<boolean>((resolve, reject) => {
+          const tx = db!.transaction(IDB_STORE, 'readwrite');
+          const store = tx.objectStore(IDB_STORE);
+          store.put(value, slot);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => resolve(false);
+        });
+      } catch {
+        return false;
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          // ignore close error
+        }
+      }
+    })(),
+    false
+  );
 }
 
 async function idbDelete(slot: string): Promise<void> {
-  try {
-    const db = await openKeyDb();
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).delete(slot);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  } catch {
-    // Ignore IDB delete error
-  }
+  await withIdbTimeout(
+    (async () => {
+      let db: IDBDatabase | null = null;
+      try {
+        db = await openKeyDb();
+        await new Promise<void>((resolve) => {
+          const tx = db!.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).delete(slot);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        });
+      } catch {
+        // Ignore IDB delete error
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          // ignore close error
+        }
+      }
+    })(),
+    undefined
+  );
 }
 
 export async function getOrCreateDeviceDekBytes(scope = 'guest'): Promise<Uint8Array> {

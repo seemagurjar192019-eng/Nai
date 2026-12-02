@@ -30,8 +30,9 @@ import {
   isValidIndianMobile,
   splitCgstSgst,
 } from '@/lib/i18n';
+import { Capacitor } from '@capacitor/core';
 import { useBackStack } from '@/hooks/useBackStack';
-import { openExternalNativeUrl } from '@/lib/native-permissions';
+import { openExternalNativeUrl, saveAndShareDocument } from '@/lib/native-permissions';
 import type {
   BillDocType,
   BillDocument,
@@ -151,7 +152,32 @@ export const BillsView: React.FC<BillsViewProps> = ({
   });
   useBackStack(Boolean(previewBill), () => setPreviewBill(null));
 
-  const handlePrintBill = () => {
+  const escapeHtml = (val: string) =>
+    String(val || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const handlePrintBill = async () => {
+    if (Capacitor.isNativePlatform() && previewBill) {
+      const split = splitCgstSgst(previewBill.totalGst);
+      const rowsHtml = previewBill.items
+        .map(
+          (it) =>
+            `<tr><td>${escapeHtml(it.name)}</td><td style="text-align:right">${it.qty}</td><td style="text-align:right">${escapeHtml(formatINR(it.rate))}</td><td style="text-align:right">${it.gstRate}%</td><td style="text-align:right"><strong>${escapeHtml(formatINR(it.qty * it.rate * (1 + it.gstRate / 100)))}</strong></td></tr>`
+        )
+        .join('');
+      const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(previewBill.billNumber)}</title><style>body{font-family:-apple-system,sans-serif;padding:20px;color:#0f172a;max-width:680px;margin:0 auto}h1{margin:0 0 4px;font-size:20px}p{margin:2px 0;font-size:13px;color:#475569}table{width:100%;border-collapse:collapse;margin:16px 0;font-size:13px}th,td{padding:8px 6px;border-bottom:1px solid #e2e8f0;text-align:left}th{font-size:11px;text-transform:uppercase;color:#64748b}.tot{max-width:260px;margin-left:auto;font-size:13px}.row{display:flex;justify-content:space-between;padding:3px 0}.grand{font-size:16px;font-weight:800;border-top:2px solid #0f172a;padding-top:6px;margin-top:6px}</style></head><body><h1>${escapeHtml(business.name)}</h1>${business.gstNumber ? `<p>GSTIN: ${escapeHtml(business.gstNumber)}</p>` : ''}${business.phone ? `<p>Phone: +91 ${escapeHtml(business.phone)}</p>` : ''}<hr style="border:none;border-top:1px solid #e2e8f0;margin:12px 0"><p><strong>${previewBill.docType === 'bill' ? 'Invoice' : 'Quote'}:</strong> ${escapeHtml(previewBill.billNumber)} · ${escapeHtml(formatDateTime(previewBill.billDate))}</p><p><strong>Bill To:</strong> ${escapeHtml(previewBill.customerName)}${previewBill.customerPhone ? ` (+91 ${escapeHtml(previewBill.customerPhone)})` : ''}</p><table><thead><tr><th>Item</th><th style="text-align:right">Qty</th><th style="text-align:right">Rate</th><th style="text-align:right">GST</th><th style="text-align:right">Total</th></tr></thead><tbody>${rowsHtml}</tbody></table><div class="tot"><div class="row"><span>Subtotal</span><span>${escapeHtml(formatINR(previewBill.subtotal))}</span></div><div class="row"><span>CGST (50%)</span><span>${escapeHtml(formatINR(split.cgst))}</span></div><div class="row"><span>SGST (50%)</span><span>${escapeHtml(formatINR(split.sgst))}</span></div>${Number(previewBill.discountAmount) > 0 ? `<div class="row"><span>Discount</span><span>-${escapeHtml(formatINR(Number(previewBill.discountAmount)))}</span></div>` : ''}<div class="row grand"><span>Grand Total</span><span>${escapeHtml(formatINR(previewBill.totalAmount))}</span></div></div>${previewBill.notes ? `<p style="margin-top:16px">Note: ${escapeHtml(previewBill.notes)}</p>` : ''}</body></html>`;
+      await saveAndShareDocument({
+        fileName: `${previewBill.billNumber || 'ucred-bill'}.html`,
+        content: html,
+        mimeType: 'text/html',
+        title: previewBill.billNumber || 'Ucred Bill',
+        text: `${previewBill.billNumber} - ${previewBill.customerName}`,
+      });
+      return;
+    }
     document.body.classList.add('printing-bill');
     window.print();
     setTimeout(() => {
@@ -498,21 +524,21 @@ export const BillsView: React.FC<BillsViewProps> = ({
 
         <div className="print-area rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-sm overflow-hidden">
           <div
-            className={`p-5 flex items-start justify-between gap-4 ${
+            className={`p-4 sm:p-5 flex flex-wrap items-start justify-between gap-3 ${
               isColored ? 'bg-[var(--brand)] text-[var(--brand-fg)]' : 'border-b border-slate-200'
             }`}
           >
-            <div>
+            <div className="min-w-0">
               <p className="text-xs font-bold uppercase tracking-wider opacity-80">
                 {previewBill.docType === 'bill' ? 'Tax / Retail Bill' : 'Price Quote'}
               </p>
-              <h2 className="font-display text-xl font-extrabold">{business.name}</h2>
+              <h2 className="font-display text-xl font-extrabold break-words">{business.name}</h2>
               {business.gstNumber && (
-                <p className="text-xs opacity-90">GSTIN: {business.gstNumber}</p>
+                <p className="text-xs opacity-90 break-all">GSTIN: {business.gstNumber}</p>
               )}
               {business.phone && <p className="text-xs opacity-90">Phone: +91 {business.phone}</p>}
             </div>
-            <div className="text-right font-tabular">
+            <div className="text-left sm:text-right font-tabular shrink-0">
               <p className="text-sm font-extrabold">{previewBill.billNumber}</p>
               <p className="text-xs opacity-80">{formatDateTime(previewBill.billDate)}</p>
               {previewBill.docType === 'bill' && previewBill.paymentStatus && (
@@ -530,48 +556,50 @@ export const BillsView: React.FC<BillsViewProps> = ({
           </div>
 
           <div className="p-4 space-y-4">
-            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-              <div>
+            <div className="flex justify-between items-center gap-3 border-b border-slate-100 pb-3">
+              <div className="min-w-0">
                 <p className="text-[11px] font-bold uppercase text-slate-500">Bill To</p>
-                <p className="text-base font-extrabold">{previewBill.customerName}</p>
+                <p className="text-base font-extrabold truncate">{previewBill.customerName}</p>
                 {previewBill.customerPhone && (
                   <p className="text-xs font-tabular text-slate-500">+91 {previewBill.customerPhone}</p>
                 )}
               </div>
               {business.upiId && (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <QRCodeSVG value={upi} size={64} />
                 </div>
               )}
             </div>
 
-            <table className="w-full text-xs text-left">
-              <thead>
-                <tr className="border-b border-slate-200 text-[10px] text-slate-500 uppercase">
-                  <th className="py-2">Item</th>
-                  <th className="py-2 text-right">Qty</th>
-                  <th className="py-2 text-right">Rate</th>
-                  <th className="py-2 text-right">GST%</th>
-                  <th className="py-2 text-right">Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-tabular">
-                {previewBill.items.map((it, idx) => (
-                  <tr key={idx}>
-                    <td className="py-2 font-sans font-semibold">{it.name}</td>
-                    <td className="py-2 text-right">{it.qty}</td>
-                    <td className="py-2 text-right">{formatINR(it.rate)}</td>
-                    <td className="py-2 text-right">{it.gstRate}%</td>
-                    <td className="py-2 text-right font-bold">
-                      {formatINR(it.qty * it.rate * (1 + it.gstRate / 100))}
-                    </td>
+            <div className="w-full overflow-x-auto no-scrollbar">
+              <table className="w-full text-xs text-left min-w-[280px]">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[10px] text-slate-500 uppercase">
+                    <th className="py-2 pr-2">Item</th>
+                    <th className="py-2 px-1 text-right">Qty</th>
+                    <th className="py-2 px-1 text-right">Rate</th>
+                    <th className="py-2 px-1 text-right">GST%</th>
+                    <th className="py-2 pl-1 text-right">Total</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-tabular">
+                  {previewBill.items.map((it, idx) => (
+                    <tr key={idx}>
+                      <td className="py-2 pr-2 font-sans font-semibold break-words">{it.name}</td>
+                      <td className="py-2 px-1 text-right whitespace-nowrap">{it.qty}</td>
+                      <td className="py-2 px-1 text-right whitespace-nowrap">{formatINR(it.rate)}</td>
+                      <td className="py-2 px-1 text-right whitespace-nowrap">{it.gstRate}%</td>
+                      <td className="py-2 pl-1 text-right font-bold whitespace-nowrap">
+                        {formatINR(it.qty * it.rate * (1 + it.gstRate / 100))}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
             <div className="border-t border-slate-200 pt-3 flex justify-end">
-              <div className="w-56 space-y-1 text-xs font-tabular">
+              <div className="w-full max-w-[240px] space-y-1 text-xs font-tabular">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Subtotal</span>
                   <span>{formatINR(previewBill.subtotal)}</span>
@@ -966,7 +994,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                     }
                     e.target.value = '';
                   }}
-                  className="flex-1 bg-transparent text-xs font-bold text-[var(--ink)] outline-none"
+                  className="flex-1 min-w-0 bg-transparent text-xs font-bold text-[var(--ink)] outline-none"
                 >
                   <option value="">
                     + Add from Stock Inventory ({stockItems.length} items)...
@@ -983,55 +1011,84 @@ export const BillsView: React.FC<BillsViewProps> = ({
             {items.map((it, idx) => (
               <div
                 key={idx}
-                className="grid grid-cols-12 gap-1.5 items-center rounded-2xl bg-[var(--surface-subtle)] p-2"
+                className="space-y-2 rounded-2xl bg-[var(--surface-subtle)] p-2.5"
               >
-                <input
-                  type="text"
-                  value={it.name}
-                  onChange={(e) => {
-                    const next = [...items];
-                    next[idx] = { ...it, name: e.target.value, stockItemId: undefined };
-                    setItems(next);
-                  }}
-                  placeholder="Item name"
-                  className="col-span-5 min-h-[40px] rounded-xl bg-[var(--surface)] px-2.5 text-xs font-semibold text-[var(--ink)] outline-none shadow-xs"
-                />
-                <input
-                  type="number"
-                  min="1"
-                  value={it.qty || ''}
-                  onChange={(e) => {
-                    const next = [...items];
-                    next[idx] = { ...it, qty: Number(e.target.value) || 0 };
-                    setItems(next);
-                  }}
-                  placeholder="Qty"
-                  className="col-span-2 min-h-[40px] rounded-xl bg-[var(--surface)] px-2 text-xs font-tabular text-[var(--ink)] outline-none shadow-xs"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  value={it.rate || ''}
-                  onChange={(e) => {
-                    const next = [...items];
-                    next[idx] = { ...it, rate: Number(e.target.value) || 0 };
-                    setItems(next);
-                  }}
-                  placeholder="₹ Rate"
-                  className="col-span-3 min-h-[40px] rounded-xl bg-[var(--surface)] px-2 text-xs font-tabular text-[var(--ink)] outline-none shadow-xs"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  value={it.gstRate}
-                  onChange={(e) => {
-                    const next = [...items];
-                    next[idx] = { ...it, gstRate: Number(e.target.value) || 0 };
-                    setItems(next);
-                  }}
-                  placeholder="GST%"
-                  className="col-span-2 min-h-[40px] rounded-xl bg-[var(--surface)] px-2 text-xs font-tabular text-[var(--ink)] outline-none shadow-xs"
-                />
+                <div className="flex items-center gap-2 min-w-0">
+                  <input
+                    type="text"
+                    value={it.name}
+                    onChange={(e) => {
+                      const next = [...items];
+                      next[idx] = { ...it, name: e.target.value, stockItemId: undefined };
+                      setItems(next);
+                    }}
+                    placeholder="Item name"
+                    className="flex-1 min-w-0 min-h-[40px] rounded-xl bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] outline-none shadow-xs"
+                  />
+                  {items.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label="Remove item"
+                      className="min-w-[40px] min-h-[40px] rounded-xl bg-[var(--surface)] text-[var(--credit-red)] flex items-center justify-center shrink-0 active:scale-95 transition"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="min-w-0">
+                    <span className="block text-[10px] font-bold text-[var(--ink-muted)] mb-0.5 px-1">
+                      Qty
+                    </span>
+                    <input
+                      type="number"
+                      min="1"
+                      value={it.qty || ''}
+                      onChange={(e) => {
+                        const next = [...items];
+                        next[idx] = { ...it, qty: Number(e.target.value) || 0 };
+                        setItems(next);
+                      }}
+                      placeholder="Qty"
+                      className="w-full min-w-0 min-h-[40px] rounded-xl bg-[var(--surface)] px-2.5 text-xs font-tabular text-[var(--ink)] outline-none shadow-xs"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="block text-[10px] font-bold text-[var(--ink-muted)] mb-0.5 px-1">
+                      Rate ₹
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={it.rate || ''}
+                      onChange={(e) => {
+                        const next = [...items];
+                        next[idx] = { ...it, rate: Number(e.target.value) || 0 };
+                        setItems(next);
+                      }}
+                      placeholder="Rate"
+                      className="w-full min-w-0 min-h-[40px] rounded-xl bg-[var(--surface)] px-2.5 text-xs font-tabular text-[var(--ink)] outline-none shadow-xs"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="block text-[10px] font-bold text-[var(--ink-muted)] mb-0.5 px-1">
+                      GST %
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      value={it.gstRate}
+                      onChange={(e) => {
+                        const next = [...items];
+                        next[idx] = { ...it, gstRate: Number(e.target.value) || 0 };
+                        setItems(next);
+                      }}
+                      placeholder="GST%"
+                      className="w-full min-w-0 min-h-[40px] rounded-xl bg-[var(--surface)] px-2.5 text-xs font-tabular text-[var(--ink)] outline-none shadow-xs"
+                    />
+                  </div>
+                </div>
               </div>
             ))}
           </div>

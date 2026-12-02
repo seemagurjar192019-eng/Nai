@@ -22,7 +22,7 @@ import { UCRED_LOGO_PATH, maskContactIdentifier } from '@/lib/i18n';
 import type { LanguageCode } from '@/lib/types';
 import {
   ACTIVE_PERSONA_IDS,
-  PERSONA_OPTIONS,
+  getOrderedPersonaOptions,
   isPersonaComingSoon,
   type PersonaCategoryId,
   type PersonaPrefs,
@@ -34,7 +34,6 @@ interface PersonaOnboardingSheetProps {
   initialPrefs: PersonaPrefs;
   initialStep?: 1 | 2 | 3;
   language?: LanguageCode;
-  onChangeLanguage?: (lang: LanguageCode) => void;
   isSignedIn?: boolean;
   verifiedIdentity?: string;
   authBusy?: boolean;
@@ -107,7 +106,6 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
   initialPrefs,
   initialStep = 1,
   language = 'en',
-  onChangeLanguage,
   isSignedIn = false,
   verifiedIdentity,
   authBusy = false,
@@ -123,18 +121,6 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
   const [direction, setDirection] = useState<1 | -1>(1);
   const [showEmailForm, setShowEmailForm] = useState(false);
 
-  // Terms and Conditions agreement state (enforced across every entry/skip path)
-  const [agreedToTerms, setAgreedToTerms] = useState<boolean>(() => {
-    if (initialPrefs.onboarded || isSignedIn) return true;
-    if (typeof window !== 'undefined') {
-      try {
-        return Boolean(localStorage.getItem('ucred_legal_consent_v1'));
-      } catch {
-        return false;
-      }
-    }
-    return false;
-  });
   const [openLegalModal, setOpenLegalModal] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<'terms' | 'privacy'>('terms');
 
@@ -210,16 +196,6 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
   }, [allSelected, selectedCategories, isHi]);
 
   const finishOnboarding = () => {
-    if (!agreedToTerms && !isSignedIn) {
-      setLocalError(
-        isHi
-          ? 'आगे बढ़ने के लिए नियम और गोपनीयता नीति स्वीकार करें।'
-          : 'Please agree to Terms of Service & Privacy Policy to continue.'
-      );
-      haptics.tap();
-      if (step !== 2) goStep(2);
-      return;
-    }
     persistLegalConsent();
     haptics.success();
     const filtered = selectedCategories.filter((id) => !isPersonaComingSoon(id));
@@ -237,20 +213,17 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
   };
 
   const handleEmailSubmit = async () => {
-    if (!agreedToTerms && !isSignedIn) {
-      setLocalError('Please agree to Terms of Service & Privacy Policy to continue.');
-      haptics.tap();
-      return;
-    }
+    persistLegalConsent();
     const clean = emailInput.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
-      setLocalError('Please enter a valid email address.');
+      setLocalError(isHi ? 'सही ईमेल पता लिखें।' : 'Please enter a valid email address.');
       return;
     }
     setLocalError('');
     await onSendEmailLink?.(clean);
   };
 
+  const emailSectionOpen = showEmailForm || Boolean(emailLinkSentTo) || Boolean(authError);
   const combinedError = localError || authError;
 
   return (
@@ -295,26 +268,11 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
             type="button"
             onClick={() => {
               haptics.tap();
-              if (!agreedToTerms && !isSignedIn) {
-                setLocalError(
-                  isHi
-                    ? 'आगे बढ़ने के लिए नियम और गोपनीयता नीति स्वीकार करें।'
-                    : 'Please agree to Terms of Service & Privacy Policy to continue.'
-                );
-                if (step !== 2) {
-                  goStep(2);
-                }
-                return;
-              }
               finishOnboarding();
             }}
-            className={`min-h-[44px] px-4 rounded-full liquid-glass text-xs font-bold transition cursor-pointer ${
-              step >= 2 && !agreedToTerms && !isSignedIn
-                ? 'text-[var(--ink-muted)]/60'
-                : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-            }`}
+            className="min-h-[44px] px-4 rounded-full liquid-glass text-xs font-bold text-[var(--ink-muted)] hover:text-[var(--ink)] transition cursor-pointer"
           >
-            {isHi ? 'आगे बढ़ें' : step === 1 && !agreedToTerms && !isSignedIn ? 'Skip to Terms' : 'Skip'}
+            {isHi ? 'छोड़ें' : 'Skip'}
           </motion.button>
         </div>
 
@@ -329,37 +287,6 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
               transition={{ duration: 0.24, ease: STEP_EASE }}
               className="flex-1 flex flex-col items-center justify-center py-6 space-y-5 text-center"
             >
-              {/* Clean 2-language selector */}
-              {onChangeLanguage && (
-                <div className="inline-flex items-center gap-1 rounded-full liquid-glass p-1">
-                  {(
-                    [
-                      { id: 'en', label: 'English' },
-                      { id: 'hi', label: 'हिंदी' },
-                    ] as const
-                  ).map((opt) => {
-                    const active = language === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          haptics.tap();
-                          onChangeLanguage(opt.id);
-                        }}
-                        className={`min-h-[34px] px-4 rounded-full text-xs font-extrabold transition ${
-                          active
-                            ? 'bg-[var(--brand)] text-[var(--brand-fg)] shadow-xs'
-                            : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
               <div className="w-20 h-20 rounded-[28px] liquid-glass-elevated flex items-center justify-center shadow-xl p-3.5 mx-auto">
                 <Image
                   src={UCRED_LOGO_PATH}
@@ -477,62 +404,6 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                   </div>
                 ) : (
                   <>
-                    {/* Mandatory Terms & Conditions Checkbox */}
-                    <div className="rounded-2xl bg-[var(--app-bg)] p-3.5 border border-[var(--glass-border)] shadow-xs">
-                      <label className="flex items-start gap-3 cursor-pointer">
-                        <div className="pt-0.5 shrink-0">
-                          <input
-                            type="checkbox"
-                            checked={agreedToTerms}
-                            onChange={(e) => {
-                              haptics.tap();
-                              setAgreedToTerms(e.target.checked);
-                              setLocalError('');
-                            }}
-                            className="sr-only"
-                          />
-                          <div
-                            className={`w-5 h-5 rounded-md border flex items-center justify-center transition ${
-                              agreedToTerms
-                                ? 'bg-[var(--brand)] border-[var(--brand)] text-[var(--brand-fg)]'
-                                : 'border-[var(--ink-muted)]/40 bg-[var(--surface-subtle)]'
-                            }`}
-                          >
-                            {agreedToTerms && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                          </div>
-                        </div>
-                        <div className="text-xs text-[var(--ink)] leading-snug select-text">
-                          {isHi ? 'मैं Ucred की ' : "I agree to Ucred\u2019s "}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setLegalModalTab('terms');
-                              setOpenLegalModal(true);
-                            }}
-                            className="font-bold underline text-[var(--brand-accent)] hover:opacity-80"
-                          >
-                            {isHi ? 'सेवा शर्तें' : 'Terms of Service'}
-                          </button>{' '}
-                          {isHi ? 'और ' : 'and '}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setLegalModalTab('privacy');
-                              setOpenLegalModal(true);
-                            }}
-                            className="font-bold underline text-[var(--brand-accent)] hover:opacity-80"
-                          >
-                            {isHi ? 'गोपनीयता नीति' : 'Privacy Policy'}
-                          </button>
-                          {isHi ? ' से सहमत हूं।' : '.'}
-                        </div>
-                      </label>
-                    </div>
-
                     <motion.button
                       whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
                       transition={SPRING_TACTILE}
@@ -540,18 +411,11 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                       disabled={authBusy}
                       onClick={() => {
                         haptics.tap();
-                        if (!agreedToTerms) {
-                          setLocalError(
-                            isHi
-                              ? 'आगे बढ़ने के लिए नियम और गोपनीयता नीति स्वीकार करें।'
-                              : 'Please agree to Terms of Service & Privacy Policy to continue.'
-                          );
-                          return;
-                        }
+                        persistLegalConsent();
                         setLocalError('');
                         void onGoogleSignIn?.();
                       }}
-                      className="tactile-key-primary w-full min-h-[50px] px-4 rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-display font-extrabold text-sm flex items-center justify-center gap-2.5 disabled:opacity-60 cursor-pointer shadow-md"
+                      className="tactile-key-primary w-full min-h-[52px] px-4 rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-display font-extrabold text-sm flex items-center justify-center gap-2.5 disabled:opacity-60 cursor-pointer shadow-md"
                     >
                       <span className="w-5 h-5 rounded-full bg-white text-[#111111] font-black text-xs flex items-center justify-center">
                         G
@@ -567,7 +431,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                       </span>
                     </motion.button>
 
-                    {!showEmailForm ? (
+                    {!emailSectionOpen ? (
                       <motion.button
                         whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
                         transition={SPRING_TACTILE}
@@ -575,21 +439,14 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                         disabled={authBusy}
                         onClick={() => {
                           haptics.tap();
-                          if (!agreedToTerms) {
-                            setLocalError(
-                              isHi
-                                ? 'आगे बढ़ने के लिए नियम और गोपनीयता नीति स्वीकार करें।'
-                                : 'Please agree to Terms of Service & Privacy Policy to continue.'
-                            );
-                            return;
-                          }
+                          persistLegalConsent();
                           setLocalError('');
                           setShowEmailForm(true);
                         }}
-                        className="w-full min-h-[46px] px-4 rounded-2xl bg-[var(--surface-subtle)] text-[var(--ink)] font-display font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full min-h-[44px] px-4 rounded-2xl bg-[var(--surface-subtle)] text-[var(--ink)] font-display font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
                       >
                         <Mail className="w-4 h-4 text-[var(--ink)] shrink-0" />
-                        <span>{isHi ? 'Email लिंक से जुड़ें' : 'Sign in with Email Link'}</span>
+                        <span>{isHi ? 'Email लिंक से जुड़ें' : 'Use Email Link instead'}</span>
                       </motion.button>
                     ) : (
                       <div className="rounded-2xl bg-[var(--app-bg)] p-3 space-y-2 border border-[var(--glass-border)]">
@@ -601,7 +458,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                             </span>
                           </div>
                         ) : (
-                          <div className="flex gap-2">
+                          <div className="flex gap-2 min-w-0">
                             <input
                               type="email"
                               value={emailInput}
@@ -610,7 +467,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                                 if (e.key === 'Enter' && !authBusy) void handleEmailSubmit();
                               }}
                               placeholder="you@gmail.com"
-                              className="flex-1 min-h-[44px] rounded-xl bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
+                              className="flex-1 min-w-0 min-h-[44px] rounded-xl bg-[var(--surface)] px-3 text-sm font-semibold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
                             />
                             <button
                               type="button"
@@ -619,7 +476,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                                 haptics.tap();
                                 void handleEmailSubmit();
                               }}
-                              className="min-h-[44px] px-4 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-extrabold disabled:opacity-60"
+                              className="min-h-[44px] px-4 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-extrabold shrink-0 disabled:opacity-60"
                             >
                               {authBusy ? '...' : isHi ? 'भेजें' : 'Send'}
                             </button>
@@ -636,6 +493,32 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                         {combinedError}
                       </p>
                     )}
+
+                    <p className="text-[11px] text-center text-[var(--ink-muted)] leading-snug pt-0.5">
+                      {isHi ? 'आगे बढ़कर आप ' : 'By continuing, you agree to '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLegalModalTab('terms');
+                          setOpenLegalModal(true);
+                        }}
+                        className="font-bold underline text-[var(--ink)] hover:opacity-80"
+                      >
+                        {isHi ? 'शर्तें' : 'Terms'}
+                      </button>
+                      {isHi ? ' व ' : ' & '}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLegalModalTab('privacy');
+                          setOpenLegalModal(true);
+                        }}
+                        className="font-bold underline text-[var(--ink)] hover:opacity-80"
+                      >
+                        {isHi ? 'गोपनीयता नीति' : 'Privacy Policy'}
+                      </button>
+                      {isHi ? ' से सहमत हैं।' : '.'}
+                    </p>
                   </>
                 )}
               </div>
@@ -700,7 +583,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                 aria-label="Workspace selection"
                 className="ios27-inset-group rounded-[26px] divide-y divide-[var(--surface-border)] overflow-hidden"
               >
-                {PERSONA_OPTIONS.map((opt) => {
+                {getOrderedPersonaOptions().map((opt) => {
                   const Icon = PERSONA_ICONS[opt.id];
                   const comingSoon = isPersonaComingSoon(opt.id);
                   const isSelected = !comingSoon && selectedCategories.includes(opt.id);
@@ -833,22 +716,11 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                 type="button"
                 onClick={() => {
                   haptics.tap();
-                  if (!agreedToTerms) {
-                    setLocalError(
-                      isHi
-                        ? 'आगे बढ़ने के लिए नियम और गोपनीयता नीति स्वीकार करें।'
-                        : 'Please agree to Terms of Service & Privacy Policy to continue.'
-                    );
-                    return;
-                  }
+                  persistLegalConsent();
                   setLocalError('');
                   goStep(3);
                 }}
-                className={`w-full min-h-[48px] rounded-2xl text-xs font-bold transition cursor-pointer ${
-                  agreedToTerms
-                    ? 'text-[var(--ink)] hover:underline'
-                    : 'text-[var(--ink-muted)] opacity-70'
-                }`}
+                className="w-full min-h-[48px] rounded-2xl text-xs font-bold text-[var(--ink)] hover:underline transition cursor-pointer"
               >
                 {isHi ? 'बिना लॉगिन जारी रखें →' : 'Continue Without Account →'}
               </button>
@@ -861,7 +733,15 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
               onClick={finishOnboarding}
               className="tactile-key-primary w-full min-h-[54px] rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-display font-extrabold text-base flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>{isHi ? 'Ucred खोलें' : 'Open Ucred'}</span>
+              <span>
+                {initialPrefs.onboarded
+                  ? isHi
+                    ? 'सेव करें'
+                    : 'Save Workspaces'
+                  : isHi
+                    ? 'Ucred खोलें'
+                    : 'Open Ucred'}
+              </span>
               <ArrowRight className="w-5 h-5" />
             </motion.button>
           )}
@@ -874,7 +754,6 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
         onClose={() => setOpenLegalModal(false)}
         initialTab={legalModalTab}
         onAgreeAndContinue={() => {
-          setAgreedToTerms(true);
           setLocalError('');
           persistLegalConsent();
         }}

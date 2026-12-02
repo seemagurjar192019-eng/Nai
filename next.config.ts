@@ -31,6 +31,17 @@ export default function createNextConfig(phase: string): NextConfig {
       ],
     },
     transpilePackages: ['motion', 'framer-motion'],
+    async headers() {
+      return [
+        {
+          source: '/oauth-bridge/:path*',
+          headers: [
+            { key: 'Access-Control-Allow-Origin', value: '*' },
+            { key: 'Cache-Control', value: 'no-store' },
+          ],
+        },
+      ];
+    },
     webpack: (config, { dev }) => {
       // HMR is disabled via DISABLE_HMR env var; file watching stays disabled during edits.
       if (dev && process.env.DISABLE_HMR === 'true') {

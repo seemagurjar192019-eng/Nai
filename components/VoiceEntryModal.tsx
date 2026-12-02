@@ -354,7 +354,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
     setVoiceError('');
     setConfirmError('');
     try {
-      const res = await fetch('/api/ucred/voice-parse', {
+      const apiEndpoint = (await import('@/lib/native-permissions')).resolvePublicApiEndpoint(
+        '/api/ucred/voice-parse'
+      );
+      if (!apiEndpoint) {
+        throw new Error('Offline/APK mode: AI cloud parser unavailable. Edit fields below to save.');
+      }
+      const res = await fetch(apiEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1322,7 +1328,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             : `${prefillCustomerName} paanch sau udhaar`
                           : activeAdaptation.voicePlaceholder
                       }
-                      className="flex-1 min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-medium text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
+                      className="flex-1 min-w-0 min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-medium text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
                     />
                     <button
                       type="button"

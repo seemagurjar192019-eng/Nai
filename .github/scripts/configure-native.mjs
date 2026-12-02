@@ -105,6 +105,15 @@ function configureAndroid() {
     xml = xml.replace('</manifest>', `${queriesBlock}\n</manifest>`);
   }
 
+  if (/android:launchMode="[^"]*"/.test(xml)) {
+    xml = xml.replace(/android:launchMode="[^"]*"/, 'android:launchMode="singleTask"');
+  } else {
+    xml = xml.replace(
+      'android:name=".MainActivity"',
+      'android:name=".MainActivity"\n            android:launchMode="singleTask"'
+    );
+  }
+
   if (/android:windowSoftInputMode="[^"]*"/.test(xml)) {
     xml = xml.replace(/android:windowSoftInputMode="[^"]*"/, 'android:windowSoftInputMode="adjustPan"');
   } else {

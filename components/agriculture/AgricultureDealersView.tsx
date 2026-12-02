@@ -20,6 +20,7 @@ import {
 import { openExternalNativeUrl } from '@/lib/native-permissions';
 import type { AccountKind, LanguageCode, LedgerAccount } from '@/types';
 import { haptics } from '@/utils/haptics';
+import { useBackStack } from '@/hooks/useBackStack';
 import { DetentSheetOverlay } from '../motion/DetentSheetOverlay';
 import { OdometerNumber } from '../motion/OdometerNumber';
 import { SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
@@ -73,6 +74,8 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
   const [partyPhone, setPartyPhone] = useState('');
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useBackStack(showAddSheet && !saving, () => setShowAddSheet(false));
 
   const summary = useMemo(() => {
     let youWillGet = 0;

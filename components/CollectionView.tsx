@@ -35,7 +35,7 @@ import type {
   LedgerAccount,
   SortByOption,
 } from '@/lib/types';
-import type { PersonaCapabilities } from '@/lib/persona';
+import { resolveWorkspaceDisplayName, type PersonaCapabilities } from '@/lib/persona';
 import { haptics } from '@/utils/haptics';
 import { DetentSheetOverlay } from './motion/DetentSheetOverlay';
 import { SNAPPY_SPRING } from './motion/SpatialMotionEngine';
@@ -265,7 +265,11 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
               const msg = buildReminderMessage({
                 customerName: acc.name,
                 amount: acc.balance,
-                shopName: business.name,
+                shopName: resolveWorkspaceDisplayName(
+                  business.name,
+                  capabilities?.focus || 'personal',
+                  language
+                ),
                 upiId: business.upiId,
                 language,
               });
@@ -443,7 +447,11 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                     <QRCodeSVG
                       value={buildUpiUri(
                         business.upiId || 'setup-upi@okicici',
-                        business.name,
+                        resolveWorkspaceDisplayName(
+                          business.name,
+                          capabilities?.focus || 'personal',
+                          language
+                        ),
                         Math.abs(current.balance)
                       )}
                       size={156}
@@ -517,7 +525,11 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                       buildReminderMessage({
                         customerName: current.name,
                         amount: current.balance,
-                        shopName: business.name,
+                        shopName: resolveWorkspaceDisplayName(
+                          business.name,
+                          capabilities?.focus || 'personal',
+                          language
+                        ),
                         upiId: business.upiId,
                         language,
                       })
@@ -684,7 +696,11 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
               const msg = buildReminderMessage({
                 customerName: acc.name,
                 amount: acc.balance,
-                shopName: business.name,
+                shopName: resolveWorkspaceDisplayName(
+                  business.name,
+                  capabilities?.focus || 'personal',
+                  language
+                ),
                 upiId: business.upiId,
                 language,
               });

@@ -44,7 +44,8 @@ import {
   type PaymentAllocation,
 } from '@/lib/interest-store';
 import { formatINR, getAppCopy } from '@/lib/i18n';
-import { openExternalNativeUrl } from '@/lib/native-permissions';
+import { shareTextNatively } from '@/lib/native-permissions';
+import { useBackStack } from '@/hooks/useBackStack';
 import { haptics } from '@/utils/haptics';
 import type { LanguageCode, LedgerAccount } from '@/types';
 
@@ -72,6 +73,15 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
   const [showSettleModal, setShowSettleModal] = useState(false);
   const [deleteTargetLoan, setDeleteTargetLoan] = useState<InterestLoan | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  useBackStack(Boolean(selectedPersonKey), () => setSelectedPersonKey(null));
+  useBackStack(showAddModal, () => setShowAddModal(false));
+  useBackStack(showPaymentSheet, () => setShowPaymentSheet(false));
+  useBackStack(showAddPrincipalModal, () => setShowAddPrincipalModal(false));
+  useBackStack(showReviseRateModal, () => setShowReviseRateModal(false));
+  useBackStack(showPauseModal, () => setShowPauseModal(false));
+  useBackStack(showSettleModal, () => setShowSettleModal(false));
+  useBackStack(Boolean(deleteTargetLoan), () => setDeleteTargetLoan(null));
 
   // Target loan ID for loan-level modals
   const [actionLoanId, setActionLoanId] = useState<string>('');
@@ -399,13 +409,11 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       ? `https://wa.me/${phoneParam}?text=${encodeURIComponent(text)}`
       : `https://wa.me/?text=${encodeURIComponent(text)}`;
 
-    if (typeof navigator !== 'undefined' && navigator.share) {
-      navigator.share({ title: 'Interest Statement', text }).catch(() => {
-        void openExternalNativeUrl(url);
-      });
-    } else {
-      void openExternalNativeUrl(url);
-    }
+    void shareTextNatively({
+      title: 'Interest Statement',
+      text,
+      fallbackUrl: url,
+    });
   };
 
   const activeLoansForSelectedGroup = useMemo(() => {
@@ -414,7 +422,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
   }, [selectedGroup]);
 
   return (
-    <div className="w-full max-w-[480px] mx-auto min-h-0 flex-1 flex flex-col relative px-3 pt-2 pb-32 text-[var(--ink)]">
+    <div className="w-full max-w-[480px] mx-auto min-h-0 flex-1 flex flex-col relative px-1 pt-2 pb-32 text-[var(--ink)]">
       {/* Toast Notification */}
       <AnimatePresence>
         {toastMsg && (
@@ -422,9 +430,9 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
             initial={{ opacity: 0, y: -16, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -12, scale: 0.95 }}
-            className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#1A1A1A] text-white text-xs font-semibold shadow-xl border border-white/10 flex items-center gap-2 pointer-events-none"
+            className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold shadow-xl border border-[var(--glass-border)] flex items-center gap-2 pointer-events-none"
           >
-            <Check className="w-3.5 h-3.5 text-emerald-400" />
+            <Check className="w-3.5 h-3.5 text-[var(--debit-green)]" />
             <span>{toastMsg}</span>
           </motion.div>
         )}
@@ -447,20 +455,20 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                 haptics.tap();
                 setSelectedPersonKey(null);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-medium text-[var(--ink)] active:scale-95 transition"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-full liquid-glass text-xs font-semibold text-[var(--ink)] active:scale-95 transition shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>All People</span>
             </button>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   haptics.tap();
                   openAddLoanModal(selectedGroup.personName, selectedGroup.personPhone || '');
                 }}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white text-black text-xs font-bold active:scale-95 transition"
+                className="min-h-[40px] inline-flex items-center gap-1 px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold tactile-key-primary active:scale-95 transition"
               >
                 <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                 <span>Add Loan</span>
@@ -473,29 +481,30 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     selectedGroup.personPhone
                   )
                 }
-                className="w-8 h-8 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center active:scale-95 transition"
+                aria-label="Share Combined Statement"
+                className="w-10 h-10 rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)] border border-[var(--glass-border)] flex items-center justify-center active:scale-95 transition shrink-0"
                 title="Share Combined Statement"
               >
-                <Share2 className="w-3.5 h-3.5" />
+                <Share2 className="w-4 h-4" />
               </button>
             </div>
           </div>
 
           {/* Person Header */}
-          <div className="flex items-center justify-between px-1">
-            <div>
-              <h1 className="font-display text-xl font-bold tracking-tight text-[var(--ink)]">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="min-w-0">
+              <h1 className="font-display text-xl font-bold tracking-tight text-[var(--ink)] truncate">
                 {selectedGroup.personName}
               </h1>
-              <p className="text-xs text-[var(--ink-muted)]">
+              <p className="text-xs text-[var(--ink-muted)] truncate">
                 {selectedGroup.loans.length}{' '}
                 {selectedGroup.loans.length === 1 ? 'loan' : 'loans'}
                 {selectedGroup.personPhone ? ` · ${selectedGroup.personPhone}` : ''}
               </p>
             </div>
-            <span className="text-xs font-semibold text-[var(--ink-muted)]">
+            <span className="text-xs font-semibold text-[var(--ink-muted)] shrink-0">
               {selectedGroup.givenDue > 0 && selectedGroup.takenDue > 0
-                ? 'Mixed Lent & Borrowed'
+                ? 'Mixed'
                 : selectedGroup.takenDue > 0 && selectedGroup.givenDue === 0
                   ? 'You Borrowed'
                   : 'You Lent'}
@@ -503,27 +512,27 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
           </div>
 
           {/* Person Combined Summary Card */}
-          <div className="rounded-[24px] bg-[#141414] border border-white/10 p-4 shadow-xl space-y-3 font-tabular">
-            <div className="flex items-center justify-between text-xs text-[var(--ink-muted)] border-b border-white/5 pb-2.5">
+          <div className="rounded-[24px] ios27-ceramic-tile p-4 space-y-3 font-tabular">
+            <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)] border-b border-[var(--glass-border)] pb-2.5">
               <span>Total Principal</span>
-              <span className="font-semibold text-white">
+              <span className="font-semibold text-[var(--ink)] truncate">
                 ₹{selectedGroup.totalPrincipal.toLocaleString('en-IN')}
               </span>
             </div>
 
-            <div className="flex items-center justify-between text-xs border-b border-white/5 pb-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs border-b border-[var(--glass-border)] pb-2.5">
               <span className="text-[var(--ink-muted)]">Total Live Interest</span>
-              <span className="font-semibold text-emerald-400">
+              <span className="font-semibold text-[var(--debit-green)] truncate">
                 +₹{selectedGroup.totalLiveInterest.toLocaleString('en-IN')}
               </span>
             </div>
 
-            <div className="flex items-baseline justify-between pt-1">
-              <div>
+            <div className="flex items-baseline justify-between gap-2 pt-1">
+              <div className="min-w-0">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block">
                   Combined Grand Total
                 </span>
-                <span className="text-[10px] text-[var(--ink-muted)]">
+                <span className="text-[11px] text-[var(--ink-muted)] block truncate">
                   {selectedGroup.isAllSettled
                     ? 'All loans settled'
                     : selectedGroup.isAllPaused
@@ -531,7 +540,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       : `+${formatINR(selectedGroup.totalDailyRate)}/day across active loans`}
                 </span>
               </div>
-              <span className="font-display text-2xl font-extrabold text-white">
+              <span className="font-display text-2xl font-extrabold text-[var(--ink)] shrink-0">
                 ₹{selectedGroup.totalDue.toLocaleString('en-IN')}
               </span>
             </div>
@@ -543,7 +552,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                   haptics.tap();
                   openPaymentModal();
                 }}
-                className="w-full min-h-[44px] rounded-2xl bg-emerald-500 text-black font-bold text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20 active:scale-[0.98] transition"
+                className="w-full min-h-[46px] rounded-2xl bg-[var(--debit-green)] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition"
               >
                 <ArrowDownLeft className="w-4 h-4" />
                 <span>
@@ -570,17 +579,17 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
               return (
                 <div
                   key={loan.id}
-                  className="rounded-[22px] bg-[#141414] border border-white/10 p-4 space-y-3 font-tabular"
+                  className="rounded-[22px] ios27-ceramic-tile p-4 space-y-3 font-tabular"
                 >
                   {/* Loan Tranche Top Row */}
                   <div className="flex items-start justify-between gap-2">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="font-bold text-white">Loan #{idx + 1}</span>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="font-bold text-[var(--ink)]">Loan #{idx + 1}</span>
                         <span className="text-[var(--ink-muted)]">·</span>
                         <span
                           className={`font-semibold ${
-                            isGiven ? 'text-emerald-400' : 'text-rose-400'
+                            isGiven ? 'text-[var(--debit-green)]' : 'text-[var(--credit-red)]'
                           }`}
                         >
                           {isGiven ? 'Lent' : 'Borrowed'}
@@ -588,19 +597,19 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                         {metrics.isPausedNow && !metrics.isSettled && (
                           <>
                             <span className="text-[var(--ink-muted)]">·</span>
-                            <span className="text-amber-400 font-semibold">Paused</span>
+                            <span className="text-[var(--alert-amber)] font-semibold">Paused</span>
                           </>
                         )}
                         {metrics.isOverdue && (
                           <>
                             <span className="text-[var(--ink-muted)]">·</span>
-                            <span className="text-rose-400 font-semibold">Overdue</span>
+                            <span className="text-[var(--credit-red)] font-semibold">Overdue</span>
                           </>
                         )}
                         {metrics.isSettled && (
                           <>
                             <span className="text-[var(--ink-muted)]">·</span>
-                            <span className="text-emerald-400 font-semibold">Settled (₹0)</span>
+                            <span className="text-[var(--debit-green)] font-semibold">Settled (₹0)</span>
                           </>
                         )}
                       </div>
@@ -610,7 +619,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                         {metrics.activeInterestType})
                       </p>
                       {loan.note && (
-                        <p className="text-[11px] text-white/60 italic">{loan.note}</p>
+                        <p className="text-[11px] text-[var(--ink-muted)] italic break-words">{loan.note}</p>
                       )}
                     </div>
 
@@ -620,39 +629,41 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                         onClick={() =>
                           shareText(generateInterestWhatsAppText(loan), loan.personPhone)
                         }
-                        className="w-7 h-7 rounded-full bg-white/5 text-white/70 hover:text-white flex items-center justify-center"
+                        aria-label="Share Loan Statement"
+                        className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
                         title="Share Loan Statement"
                       >
-                        <Share2 className="w-3.5 h-3.5" />
+                        <Share2 className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => setDeleteTargetLoan(loan)}
-                        className="w-7 h-7 rounded-full bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 flex items-center justify-center"
+                        aria-label="Delete Loan"
+                        className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--credit-tint)] text-[var(--credit-red)] flex items-center justify-center active:scale-95 transition"
                         title="Delete Loan"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
 
                   {/* 3-Metric Row */}
-                  <div className="grid grid-cols-3 gap-2 rounded-2xl bg-white/[0.03] border border-white/5 p-2.5 text-xs">
-                    <div>
+                  <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-2.5 text-xs">
+                    <div className="min-w-0">
                       <span className="text-[10px] text-[var(--ink-muted)] block">Principal</span>
-                      <span className="font-bold text-white">
+                      <span className="font-bold text-[var(--ink)] truncate block">
                         ₹{metrics.currentPrincipal.toLocaleString('en-IN')}
                       </span>
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <span className="text-[10px] text-[var(--ink-muted)] block">Live Interest</span>
-                      <span className="font-bold text-emerald-400">
+                      <span className="font-bold text-[var(--debit-green)] truncate block">
                         +₹{metrics.netInterestDue.toLocaleString('en-IN')}
                       </span>
                     </div>
-                    <div className="text-right">
+                    <div className="min-w-0 text-right">
                       <span className="text-[10px] text-[var(--ink-muted)] block">Total Due</span>
-                      <span className="font-extrabold text-white">
+                      <span className="font-extrabold text-[var(--ink)] truncate block">
                         ₹{metrics.totalDue.toLocaleString('en-IN')}
                       </span>
                     </div>
@@ -666,7 +677,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                         onClick={() =>
                           setExpandedSlicesLoanId(showSlices ? null : loan.id)
                         }
-                        className="w-full flex items-center justify-between text-[11px] font-semibold text-[var(--ink-muted)] hover:text-white py-1 transition"
+                        className="w-full min-h-[36px] flex items-center justify-between text-[11px] font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)] py-1 transition"
                       >
                         <span>
                           Date-Slice Breakdown ({metrics.slices.length}{' '}
@@ -680,14 +691,14 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       </button>
 
                       {showSlices && (
-                        <div className="mt-1.5 space-y-1.5 border-t border-white/5 pt-2">
+                        <div className="mt-1.5 space-y-1.5 border-t border-[var(--glass-border)] pt-2">
                           {metrics.slices.map((sl, sIdx) => (
                             <div
                               key={`${sl.fromDate}-${sl.toDate}-${sIdx}`}
-                              className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]"
+                              className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]"
                             >
                               <div className="min-w-0 pr-2">
-                                <span className="text-white/90 font-medium">
+                                <span className="text-[var(--ink)] font-medium">
                                   {sl.fromDate} → {sl.toDate}
                                 </span>{' '}
                                 <span>({sl.days}d)</span>
@@ -699,7 +710,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                               </div>
                               <span
                                 className={`font-semibold shrink-0 ${
-                                  sl.isPaused ? 'text-amber-400' : 'text-emerald-400'
+                                  sl.isPaused ? 'text-[var(--alert-amber)]' : 'text-[var(--debit-green)]'
                                 }`}
                               >
                                 +₹{sl.interestAccrued.toLocaleString('en-IN')}
@@ -720,14 +731,14 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                           haptics.tap();
                           openPaymentModal(loan.id);
                         }}
-                        className="min-h-[38px] rounded-xl bg-emerald-500/15 border border-emerald-500/25 text-emerald-300 font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
+                        className="min-h-[40px] rounded-xl bg-[var(--debit-tint)] border border-[var(--glass-border)] text-[var(--debit-green)] font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
                       >
                         {isGiven ? (
-                          <ArrowDownLeft className="w-3.5 h-3.5" />
+                          <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
                         ) : (
-                          <ArrowUpRight className="w-3.5 h-3.5" />
+                          <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
                         )}
-                        <span>{isGiven ? 'Receive Payment' : 'Make Payment'}</span>
+                        <span className="truncate">{isGiven ? 'Receive Payment' : 'Make Payment'}</span>
                       </button>
 
                       <button
@@ -736,10 +747,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                           haptics.tap();
                           openAddPrincipal(loan.id);
                         }}
-                        className="min-h-[38px] rounded-xl bg-white/5 border border-white/10 text-white font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
+                        className="min-h-[40px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Top Up Principal</span>
+                        <Plus className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Top Up Principal</span>
                       </button>
 
                       <button
@@ -748,9 +759,9 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                           haptics.tap();
                           openReviseRate(loan);
                         }}
-                        className="min-h-[36px] rounded-xl bg-white/5 border border-white/10 text-white/85 font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
+                        className="min-h-[38px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
                       >
-                        <Edit3 className="w-3 h-3" />
+                        <Edit3 className="w-3 h-3 shrink-0" />
                         <span>Revise Rate</span>
                       </button>
 
@@ -761,16 +772,16 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                             haptics.tap();
                             openPauseModal(loan.id);
                           }}
-                          className="min-h-[36px] rounded-xl bg-white/5 border border-white/10 text-amber-300 font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
+                          className="min-h-[38px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--alert-amber)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
                         >
                           {metrics.isPausedNow ? (
                             <>
-                              <Play className="w-3 h-3" />
+                              <Play className="w-3 h-3 shrink-0" />
                               <span>Resume</span>
                             </>
                           ) : (
                             <>
-                              <Pause className="w-3 h-3" />
+                              <Pause className="w-3 h-3 shrink-0" />
                               <span>Pause</span>
                             </>
                           )}
@@ -782,9 +793,9 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                             haptics.tap();
                             openSettleModal(loan);
                           }}
-                          className="min-h-[36px] rounded-xl bg-white/5 border border-white/10 text-emerald-300 font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
+                          className="min-h-[38px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--debit-green)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
                         >
-                          <ShieldCheck className="w-3 h-3" />
+                          <ShieldCheck className="w-3 h-3 shrink-0" />
                           <span>Settle</span>
                         </button>
                       </div>
@@ -796,17 +807,17 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     (loan.principalAdditions && loan.principalAdditions.length > 0) ||
                     (loan.rateRevisions && loan.rateRevisions.length > 0) ||
                     (loan.waivers && loan.waivers.length > 0)) && (
-                    <div className="pt-2 border-t border-white/5 space-y-1.5">
+                    <div className="pt-2 border-t border-[var(--glass-border)] space-y-1.5">
                       <p className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
                         Activity History
                       </p>
                       {(loan.payments || []).map((p) => (
                         <div
                           key={p.id}
-                          className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]"
+                          className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]"
                         >
-                          <div>
-                            <span className="text-white font-medium">Payment</span>{' '}
+                          <div className="min-w-0">
+                            <span className="text-[var(--ink)] font-medium">Payment</span>{' '}
                             <span>({p.paymentDate})</span>
                             <div className="text-[10px]">
                               {p.interestDeducted > 0 &&
@@ -816,7 +827,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                                 `Principal: ₹${p.principalDeducted.toLocaleString('en-IN')}`}
                             </div>
                           </div>
-                          <span className="font-bold text-emerald-400">
+                          <span className="font-bold text-[var(--debit-green)] shrink-0">
                             -₹{p.amount.toLocaleString('en-IN')}
                           </span>
                         </div>
@@ -825,14 +836,14 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       {(loan.principalAdditions || []).map((a) => (
                         <div
                           key={a.id}
-                          className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]"
+                          className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]"
                         >
-                          <div>
-                            <span className="text-white font-medium">Top Up</span>{' '}
+                          <div className="min-w-0">
+                            <span className="text-[var(--ink)] font-medium">Top Up</span>{' '}
                             <span>({a.date})</span>
-                            {a.note && <div className="text-[10px] italic">{a.note}</div>}
+                            {a.note && <div className="text-[10px] italic truncate">{a.note}</div>}
                           </div>
-                          <span className="font-bold text-rose-400">
+                          <span className="font-bold text-[var(--credit-red)] shrink-0">
                             +₹{a.amount.toLocaleString('en-IN')}
                           </span>
                         </div>
@@ -841,10 +852,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       {(loan.rateRevisions || []).map((r) => (
                         <div
                           key={r.id}
-                          className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]"
+                          className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]"
                         >
                           <span>Rate revised from {r.effectiveDate}</span>
-                          <span className="font-semibold text-white">
+                          <span className="font-semibold text-[var(--ink)] shrink-0">
                             {r.ratePct}%/{r.ratePeriod} ({r.interestType})
                           </span>
                         </div>
@@ -853,10 +864,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       {(loan.waivers || []).map((w) => (
                         <div
                           key={w.id}
-                          className="flex items-center justify-between text-[11px] text-amber-300"
+                          className="flex items-center justify-between gap-2 text-[11px] text-[var(--alert-amber)]"
                         >
                           <span>Waived off on {w.date}</span>
-                          <span className="font-bold">
+                          <span className="font-bold shrink-0">
                             -₹{w.totalWaived.toLocaleString('en-IN')}
                           </span>
                         </div>
@@ -879,11 +890,11 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
         >
           {/* Top Header Row with Add Button */}
           <div className="flex items-center justify-between gap-2 px-1">
-            <div>
-              <h1 className="font-display text-lg font-bold tracking-tight text-[var(--ink)]">
+            <div className="min-w-0">
+              <h1 className="font-display text-lg font-bold tracking-tight text-[var(--ink)] truncate">
                 {copy.isHindi ? 'ब्याज खाता' : 'Interest Book'}
               </h1>
-              <p className="text-xs text-[var(--ink-muted)]">
+              <p className="text-xs text-[var(--ink-muted)] truncate">
                 {copy.isHindi
                   ? `${portfolio.activeCount} सक्रिय · ${personGroups.length} ${copy.contacts}`
                   : `${portfolio.activeCount} active ${portfolio.activeCount === 1 ? 'loan' : 'loans'} · ${personGroups.length} ${personGroups.length === 1 ? 'person' : 'people'}`}
@@ -895,7 +906,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                 haptics.tap();
                 openAddLoanModal();
               }}
-              className="min-h-[40px] px-3.5 rounded-full bg-white text-black text-xs font-bold inline-flex items-center gap-1.5 active:scale-95 transition shadow-lg shadow-white/10"
+              className="min-h-[42px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1.5 tactile-key-primary active:scale-95 transition shrink-0"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" />
               <span>{copy.isHindi ? 'जोड़ें' : 'Add Loan'}</span>
@@ -903,36 +914,36 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
           </div>
 
           {/* Top Portfolio Summary Dashboard */}
-          <div className="rounded-[24px] bg-[#141414] border border-white/10 p-4 shadow-xl space-y-3 font-tabular">
-            <div className="grid grid-cols-2 gap-3 border-b border-white/5 pb-3">
-              <div>
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block">
+          <div className="rounded-[24px] ios27-ceramic-tile p-4 space-y-3 font-tabular">
+            <div className="grid grid-cols-2 gap-3 border-b border-[var(--glass-border)] pb-3">
+              <div className="min-w-0">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block truncate">
                   {copy.isHindi ? 'मूलधन' : 'Total Principal'}
                 </span>
-                <span className="font-display text-base sm:text-lg font-bold text-white mt-0.5 block truncate">
+                <span className="font-display text-base sm:text-lg font-bold text-[var(--ink)] mt-0.5 block truncate">
                   ₹{portfolio.totalPrincipal.toLocaleString('en-IN')}
                 </span>
               </div>
-              <div>
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block">
+              <div className="min-w-0">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block truncate">
                   {copy.isHindi ? 'ब्याज' : 'Live Interest Accrued'}
                 </span>
-                <span className="font-display text-base sm:text-lg font-bold text-emerald-400 mt-0.5 block truncate">
+                <span className="font-display text-base sm:text-lg font-bold text-[var(--debit-green)] mt-0.5 block truncate">
                   +₹{portfolio.totalLiveInterest.toLocaleString('en-IN')}
                 </span>
               </div>
             </div>
 
-            <div className="flex items-baseline justify-between pt-1">
-              <div>
+            <div className="flex items-baseline justify-between gap-2 pt-1">
+              <div className="min-w-0">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block">
                   {copy.isHindi ? 'कुल बाकी' : 'Total Portfolio Due'}
                 </span>
-                <span className="text-[10px] text-emerald-400">
+                <span className="text-[11px] text-[var(--debit-green)] font-semibold">
                   +{formatINR(portfolio.totalDailyRate)}/{copy.isHindi ? 'दिन' : 'day'}
                 </span>
               </div>
-              <span className="font-display text-2xl font-extrabold text-white">
+              <span className="font-display text-2xl font-extrabold text-[var(--ink)] shrink-0">
                 ₹{portfolio.totalDue.toLocaleString('en-IN')}
               </span>
             </div>
@@ -958,9 +969,9 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     haptics.select();
                     setActiveFilter(tab.id);
                   }}
-                  className={`min-h-[34px] px-3 rounded-full text-xs font-semibold whitespace-nowrap transition ${
+                  className={`min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition shrink-0 ${
                     active
-                      ? 'bg-white text-black shadow-xs'
+                      ? 'bg-[var(--brand)] text-[var(--brand-fg)] shadow-xs'
                       : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -999,19 +1010,19 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       haptics.tap();
                       setSelectedPersonKey(group.personKey);
                     }}
-                    className="w-full rounded-[22px] bg-[#141414] hover:bg-[#1A1A1A] border border-white/5 hover:border-white/10 p-3.5 text-left transition flex items-center justify-between gap-3 font-tabular"
+                    className="w-full rounded-[22px] ios27-ceramic-tile p-3.5 text-left transition flex items-center justify-between gap-3 font-tabular"
                   >
                     <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="font-semibold text-sm text-white truncate">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="font-semibold text-sm text-[var(--ink)] truncate">
                           {group.personName}
                         </span>
                         <span className="text-[var(--ink-muted)]">·</span>
                         <span
                           className={`font-semibold ${
                             group.takenDue > 0 && group.givenDue === 0
-                              ? 'text-rose-400'
-                              : 'text-emerald-400'
+                              ? 'text-[var(--credit-red)]'
+                              : 'text-[var(--debit-green)]'
                           }`}
                         >
                           {group.takenDue > 0 && group.givenDue === 0 ? 'Borrowed' : 'Lent'}
@@ -1019,7 +1030,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                         {group.loans.length > 1 && (
                           <>
                             <span className="text-[var(--ink-muted)]">·</span>
-                            <span className="text-white/75 font-medium">
+                            <span className="text-[var(--ink-muted)] font-medium">
                               {group.loans.length} loans
                             </span>
                           </>
@@ -1027,23 +1038,23 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                         {group.isAllPaused && (
                           <>
                             <span className="text-[var(--ink-muted)]">·</span>
-                            <span className="text-amber-400 font-semibold">Paused</span>
+                            <span className="text-[var(--alert-amber)] font-semibold">Paused</span>
                           </>
                         )}
                         {group.overdueCount > 0 && (
                           <>
                             <span className="text-[var(--ink-muted)]">·</span>
-                            <span className="text-rose-400 font-semibold">Overdue</span>
+                            <span className="text-[var(--credit-red)] font-semibold">Overdue</span>
                           </>
                         )}
                       </div>
 
                       <div className="flex items-center gap-1.5 text-xs text-[var(--ink-muted)] truncate">
-                        <span>Principal: ₹{group.totalPrincipal.toLocaleString('en-IN')}</span>
+                        <span className="shrink-0">₹{group.totalPrincipal.toLocaleString('en-IN')}</span>
                         <span>·</span>
                         <span className="truncate">{rateLabels}</span>
                         <span>·</span>
-                        <span className="text-emerald-400 shrink-0">
+                        <span className="text-[var(--debit-green)] shrink-0">
                           +{formatINR(group.totalDailyRate)}/day
                         </span>
                       </div>
@@ -1053,7 +1064,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       <span className="text-[10px] font-medium text-[var(--ink-muted)] block">
                         Total Due
                       </span>
-                      <span className="font-display text-base font-extrabold text-white">
+                      <span className="font-display text-base font-extrabold text-[var(--ink)]">
                         ₹{group.totalDue.toLocaleString('en-IN')}
                       </span>
                     </div>
@@ -1068,19 +1079,20 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       {/* MODAL 1: Add New Interest Loan */}
       <AnimatePresence>
         {showAddModal && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-xs">
             <motion.div
               initial={{ opacity: 0, y: 100 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 100 }}
-              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[#141414] border border-white/10 p-5 space-y-4 max-h-[90vh] overflow-y-auto no-scrollbar shadow-2xl"
+              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 pb-safe space-y-4 max-h-[90dvh] overflow-y-auto no-scrollbar shadow-2xl"
             >
-              <div className="flex items-center justify-between pb-1 border-b border-white/5">
-                <h2 className="font-display text-base font-bold text-white">Add Interest Loan</h2>
+              <div className="flex items-center justify-between pb-1 border-b border-[var(--glass-border)]">
+                <h2 className="font-display text-base font-bold text-[var(--ink)]">Add Interest Loan</h2>
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="w-8 h-8 rounded-full bg-white/5 text-white/70 hover:text-white flex items-center justify-center"
+                  aria-label="Close"
+                  className="w-10 h-10 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1093,24 +1105,24 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     onClick={() => setNewDirection('given')}
                     className={`min-h-[42px] rounded-xl font-bold flex items-center justify-center gap-1.5 transition ${
                       newDirection === 'given'
-                        ? 'bg-emerald-500 text-black shadow-lg shadow-emerald-500/20'
-                        : 'bg-white/5 text-white/70 hover:text-white'
+                        ? 'bg-[var(--debit-green)] text-white shadow-sm'
+                        : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                     }`}
                   >
-                    <ArrowUpRight className="w-4 h-4" />
-                    <span>I Gave Money (Lent)</span>
+                    <ArrowUpRight className="w-4 h-4 shrink-0" />
+                    <span>I Gave (Lent)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setNewDirection('taken')}
                     className={`min-h-[42px] rounded-xl font-bold flex items-center justify-center gap-1.5 transition ${
                       newDirection === 'taken'
-                        ? 'bg-rose-500 text-white shadow-lg shadow-rose-500/20'
-                        : 'bg-white/5 text-white/70 hover:text-white'
+                        ? 'bg-[var(--credit-red)] text-white shadow-sm'
+                        : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
                     }`}
                   >
-                    <ArrowDownLeft className="w-4 h-4" />
-                    <span>I Took Money (Borrowed)</span>
+                    <ArrowDownLeft className="w-4 h-4 shrink-0" />
+                    <span>I Took (Borrowed)</span>
                   </button>
                 </div>
 
@@ -1124,7 +1136,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     placeholder="e.g. Naitik"
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none focus:border-white/30"
+                    className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs font-semibold outline-none focus:ring-2 focus:ring-[var(--brand)]"
                   />
                   {accounts.length > 0 && !newName && (
                     <div className="flex items-center gap-1.5 mt-1.5 overflow-x-auto no-scrollbar">
@@ -1137,7 +1149,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                             setNewName(a.name);
                             if (a.phone) setNewPhone(a.phone);
                           }}
-                          className="px-2.5 py-1 rounded-lg bg-white/5 text-[10px] text-white/80 hover:text-white whitespace-nowrap"
+                          className="px-2.5 py-1 rounded-lg bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] text-[var(--ink)] whitespace-nowrap"
                         >
                           {a.name}
                         </button>
@@ -1155,7 +1167,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     placeholder="10-digit mobile number"
                     value={newPhone}
                     onChange={(e) => setNewPhone(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none focus:border-white/30"
+                    className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs font-semibold outline-none focus:ring-2 focus:ring-[var(--brand)]"
                   />
                 </div>
 
@@ -1171,12 +1183,12 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     placeholder="e.g. 100000"
                     value={newPrincipal}
                     onChange={(e) => setNewPrincipal(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-base font-bold font-tabular outline-none focus:border-white/30"
+                    className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-base font-bold font-tabular outline-none focus:ring-2 focus:ring-[var(--brand)]"
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
                       Rate (%)
                     </label>
@@ -1188,18 +1200,18 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       placeholder="e.g. 2"
                       value={newRatePct}
                       onChange={(e) => setNewRatePct(e.target.value)}
-                      className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs font-bold outline-none focus:border-white/30"
+                      className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs font-bold outline-none focus:ring-2 focus:ring-[var(--brand)]"
                     />
                   </div>
 
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
                       Period
                     </label>
                     <select
                       value={newRatePeriod}
                       onChange={(e) => setNewRatePeriod(e.target.value as InterestRatePeriod)}
-                      className="w-full min-h-[44px] rounded-xl bg-[#1A1A1A] border border-white/10 px-3 text-white text-xs outline-none"
+                      className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs font-semibold outline-none"
                     >
                       <option value="month">Per Month (% monthly)</option>
                       <option value="year">Per Year (% yearly)</option>
@@ -1215,10 +1227,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     <button
                       type="button"
                       onClick={() => setNewInterestType('simple')}
-                      className={`min-h-[38px] rounded-xl text-xs font-semibold transition ${
+                      className={`min-h-[40px] rounded-xl text-xs font-semibold transition ${
                         newInterestType === 'simple'
-                          ? 'bg-white text-black'
-                          : 'bg-white/5 text-white/70 hover:text-white'
+                          ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                          : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
                       }`}
                     >
                       Simple Interest
@@ -1226,10 +1238,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     <button
                       type="button"
                       onClick={() => setNewInterestType('compound')}
-                      className={`min-h-[38px] rounded-xl text-xs font-semibold transition ${
+                      className={`min-h-[40px] rounded-xl text-xs font-semibold transition ${
                         newInterestType === 'compound'
-                          ? 'bg-white text-black'
-                          : 'bg-white/5 text-white/70 hover:text-white'
+                          ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                          : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
                       }`}
                     >
                       Compound Interest
@@ -1238,18 +1250,18 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                      Start Date (Backdated OK)
+                      Start Date
                     </label>
                     <input
                       type="date"
                       value={newStartDate}
                       onChange={(e) => setNewStartDate(e.target.value)}
-                      className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none"
+                      className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
                       Due Date (Optional)
                     </label>
@@ -1257,7 +1269,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       type="date"
                       value={newDueDate}
                       onChange={(e) => setNewDueDate(e.target.value)}
-                      className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none"
+                      className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                     />
                   </div>
                 </div>
@@ -1271,13 +1283,13 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     placeholder="e.g. Home repair, cash given"
                     value={newNote}
                     onChange={(e) => setNewNote(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none focus:border-white/30"
+                    className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none focus:ring-2 focus:ring-[var(--brand)]"
                   />
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full min-h-[48px] rounded-full bg-white text-black font-extrabold text-sm active:scale-95 transition shadow-xl shadow-white/10 mt-2"
+                  className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm tactile-key-primary active:scale-95 transition mt-2"
                 >
                   Create Interest Loan
                 </button>
@@ -1290,24 +1302,25 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       {/* MODAL 2: Smart Receive / Make Payment (Multi-Loan Selector + 3-Way Allocation) */}
       <AnimatePresence>
         {showPaymentSheet && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-xs">
             <motion.div
               initial={{ opacity: 0, y: 100 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 100 }}
-              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[#141414] border border-white/10 p-5 space-y-4 max-h-[90vh] overflow-y-auto no-scrollbar shadow-2xl"
+              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 pb-safe space-y-4 max-h-[90dvh] overflow-y-auto no-scrollbar shadow-2xl"
             >
-              <div className="flex items-center justify-between pb-1 border-b border-white/5">
-                <div>
-                  <h2 className="font-display text-base font-bold text-white">
+              <div className="flex items-center justify-between pb-1 border-b border-[var(--glass-border)]">
+                <div className="min-w-0">
+                  <h2 className="font-display text-base font-bold text-[var(--ink)]">
                     {actionLoan.direction === 'given' ? 'Receive Payment' : 'Make Payment'}
                   </h2>
-                  <p className="text-xs text-[var(--ink-muted)]">{actionLoan.personName}</p>
+                  <p className="text-xs text-[var(--ink-muted)] truncate">{actionLoan.personName}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowPaymentSheet(false)}
-                  className="w-8 h-8 rounded-full bg-white/5 text-white/70 hover:text-white flex items-center justify-center"
+                  aria-label="Close"
+                  className="w-10 h-10 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1332,14 +1345,14 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                             key={loan.id}
                             type="button"
                             onClick={() => setActionLoanId(loan.id)}
-                            className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between ${
+                            className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
                               selected
-                                ? 'bg-white/10 border-white/30 text-white'
-                                : 'bg-white/5 border-white/5 text-white/70'
+                                ? 'bg-[var(--brand-tint)] border-[var(--brand-accent)] text-[var(--ink)]'
+                                : 'bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink-muted)]'
                             }`}
                           >
-                            <div>
-                              <span className="font-bold text-xs block">
+                            <div className="min-w-0">
+                              <span className="font-bold text-xs block text-[var(--ink)]">
                                 Loan #{idx + 1} · {metrics.activeRatePct}%/{metrics.activeRatePeriod}
                                 {idx === 0 && monthlyEq > 0 ? ' (Highest Rate)' : ''}
                               </span>
@@ -1348,7 +1361,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                                 {metrics.totalDue.toLocaleString('en-IN')}
                               </span>
                             </div>
-                            {selected && <Check className="w-4 h-4 text-emerald-400 shrink-0" />}
+                            {selected && <Check className="w-4 h-4 text-[var(--debit-green)] shrink-0" />}
                           </button>
                         );
                       })}
@@ -1375,7 +1388,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     placeholder="Enter amount"
                     value={paymentAmount}
                     onChange={(e) => setPaymentAmount(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-base font-bold font-tabular outline-none focus:border-white/30"
+                    className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-base font-bold font-tabular outline-none focus:ring-2 focus:ring-[var(--brand)]"
                   />
                 </div>
 
@@ -1387,34 +1400,34 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     <button
                       type="button"
                       onClick={() => setPaymentAllocation('interest-first')}
-                      className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between ${
+                      className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
                         paymentAllocation === 'interest-first'
-                          ? 'bg-white/10 border-white/30 text-white'
-                          : 'bg-white/5 border-white/5 text-white/70'
+                          ? 'bg-[var(--brand-tint)] border-[var(--brand-accent)] text-[var(--ink)]'
+                          : 'bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink-muted)]'
                       }`}
                     >
                       <div>
-                        <span className="font-bold text-xs block">1. Deduct from Interest First</span>
+                        <span className="font-bold text-xs block text-[var(--ink)]">1. Deduct from Interest First</span>
                         <span className="text-[10px] text-[var(--ink-muted)]">
                           Clears accrued interest first; remaining reduces principal.
                         </span>
                       </div>
                       {paymentAllocation === 'interest-first' && (
-                        <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <Check className="w-4 h-4 text-[var(--debit-green)] shrink-0" />
                       )}
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setPaymentAllocation('principal-only')}
-                      className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between ${
+                      className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
                         paymentAllocation === 'principal-only'
-                          ? 'bg-white/10 border-white/30 text-white'
-                          : 'bg-white/5 border-white/5 text-white/70'
+                          ? 'bg-[var(--brand-tint)] border-[var(--brand-accent)] text-[var(--ink)]'
+                          : 'bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink-muted)]'
                       }`}
                     >
                       <div>
-                        <span className="font-bold text-xs block">
+                        <span className="font-bold text-xs block text-[var(--ink)]">
                           2. Deduct from Principal Directly
                         </span>
                         <span className="text-[10px] text-[var(--ink-muted)]">
@@ -1422,27 +1435,27 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                         </span>
                       </div>
                       {paymentAllocation === 'principal-only' && (
-                        <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <Check className="w-4 h-4 text-[var(--debit-green)] shrink-0" />
                       )}
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setPaymentAllocation('interest-only')}
-                      className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between ${
+                      className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
                         paymentAllocation === 'interest-only'
-                          ? 'bg-white/10 border-white/30 text-white'
-                          : 'bg-white/5 border-white/5 text-white/70'
+                          ? 'bg-[var(--brand-tint)] border-[var(--brand-accent)] text-[var(--ink)]'
+                          : 'bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink-muted)]'
                       }`}
                     >
                       <div>
-                        <span className="font-bold text-xs block">3. Interest-Only Payment</span>
+                        <span className="font-bold text-xs block text-[var(--ink)]">3. Interest-Only Payment</span>
                         <span className="text-[10px] text-[var(--ink-muted)]">
                           Pays toward accrued interest only; principal stays unchanged.
                         </span>
                       </div>
                       {paymentAllocation === 'interest-only' && (
-                        <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <Check className="w-4 h-4 text-[var(--debit-green)] shrink-0" />
                       )}
                     </button>
                   </div>
@@ -1450,33 +1463,33 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
 
                 {/* Live Split Preview */}
                 {paymentPreview && parseFloat(paymentAmount) > 0 && (
-                  <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3 space-y-1.5 font-tabular">
+                  <div className="rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-3 space-y-1.5 font-tabular">
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-[var(--ink-muted)]">Goes to Interest</span>
-                      <span className="font-bold text-emerald-400">
+                      <span className="font-bold text-[var(--debit-green)]">
                         ₹{paymentPreview.interestCut.toLocaleString('en-IN')}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-[var(--ink-muted)]">Goes to Principal</span>
-                      <span className="font-bold text-white">
+                      <span className="font-bold text-[var(--ink)]">
                         ₹{paymentPreview.principalCut.toLocaleString('en-IN')}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-[11px] border-t border-white/5 pt-1">
+                    <div className="flex items-center justify-between text-[11px] border-t border-[var(--glass-border)] pt-1">
                       <span className="text-[var(--ink-muted)]">Remaining Due After Payment</span>
-                      <span className="font-bold text-white">
+                      <span className="font-bold text-[var(--ink)]">
                         ₹{paymentPreview.remDue.toLocaleString('en-IN')}
                       </span>
                     </div>
 
                     {paymentPreview.remDue > 0 && (
-                      <label className="flex items-center gap-2 pt-1 cursor-pointer text-[11px] text-amber-300 font-semibold">
+                      <label className="flex items-center gap-2 pt-1 cursor-pointer text-[11px] text-[var(--alert-amber)] font-semibold">
                         <input
                           type="checkbox"
                           checked={paymentWaiveDust}
                           onChange={(e) => setPaymentWaiveDust(e.target.checked)}
-                          className="rounded accent-emerald-500"
+                          className="rounded accent-[var(--debit-green)]"
                         />
                         <span>
                           Waive remaining ₹{paymentPreview.remDue.toLocaleString('en-IN')} &amp; mark
@@ -1488,7 +1501,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                 )}
 
                 <div className="grid grid-cols-2 gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
                       Payment Date
                     </label>
@@ -1496,10 +1509,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       type="date"
                       value={paymentDate}
                       onChange={(e) => setPaymentDate(e.target.value)}
-                      className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none"
+                      className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
                       Note
                     </label>
@@ -1508,14 +1521,14 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       placeholder="UPI / Cash"
                       value={paymentNote}
                       onChange={(e) => setPaymentNote(e.target.value)}
-                      className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none"
+                      className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                     />
                   </div>
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full min-h-[48px] rounded-full bg-emerald-500 text-black font-extrabold text-sm active:scale-95 transition shadow-xl shadow-emerald-500/20 mt-2"
+                  className="w-full min-h-[48px] rounded-full bg-[var(--debit-green)] text-white font-extrabold text-sm active:scale-95 transition shadow-sm mt-2"
                 >
                   Save Payment
                 </button>
@@ -1528,22 +1541,23 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       {/* MODAL 3: Top Up Principal */}
       <AnimatePresence>
         {showAddPrincipalModal && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-xs">
             <motion.div
               initial={{ opacity: 0, y: 100 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 100 }}
-              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[#141414] border border-white/10 p-5 space-y-4 shadow-2xl"
+              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 pb-safe space-y-4 shadow-2xl"
             >
-              <div className="flex items-center justify-between pb-1 border-b border-white/5">
-                <div>
-                  <h2 className="font-display text-base font-bold text-white">Top Up Principal</h2>
-                  <p className="text-xs text-[var(--ink-muted)]">{actionLoan.personName}</p>
+              <div className="flex items-center justify-between pb-1 border-b border-[var(--glass-border)]">
+                <div className="min-w-0">
+                  <h2 className="font-display text-base font-bold text-[var(--ink)]">Top Up Principal</h2>
+                  <p className="text-xs text-[var(--ink-muted)] truncate">{actionLoan.personName}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowAddPrincipalModal(false)}
-                  className="w-8 h-8 rounded-full bg-white/5 text-white/70 hover:text-white flex items-center justify-center"
+                  aria-label="Close"
+                  className="w-10 h-10 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1562,12 +1576,12 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     placeholder="Enter additional principal"
                     value={additionAmount}
                     onChange={(e) => setAdditionAmount(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-base font-bold font-tabular outline-none focus:border-white/30"
+                    className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-base font-bold font-tabular outline-none focus:ring-2 focus:ring-[var(--brand)]"
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
                       Top-Up Date
                     </label>
@@ -1575,10 +1589,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       type="date"
                       value={additionDate}
                       onChange={(e) => setAdditionDate(e.target.value)}
-                      className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none"
+                      className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
                       Note
                     </label>
@@ -1587,14 +1601,14 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       placeholder="e.g. Extra cash given"
                       value={additionNote}
                       onChange={(e) => setAdditionNote(e.target.value)}
-                      className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none"
+                      className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                     />
                   </div>
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full min-h-[48px] rounded-full bg-white text-black font-extrabold text-sm active:scale-95 transition shadow-xl shadow-white/10 mt-2"
+                  className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm tactile-key-primary active:scale-95 transition mt-2"
                 >
                   Add to Principal
                 </button>
@@ -1607,16 +1621,16 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       {/* MODAL 4: Revise Interest Rate */}
       <AnimatePresence>
         {showReviseRateModal && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-xs">
             <motion.div
               initial={{ opacity: 0, y: 100 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 100 }}
-              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[#141414] border border-white/10 p-5 space-y-4 shadow-2xl"
+              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 pb-safe space-y-4 shadow-2xl"
             >
-              <div className="flex items-center justify-between pb-1 border-b border-white/5">
-                <div>
-                  <h2 className="font-display text-base font-bold text-white">
+              <div className="flex items-center justify-between pb-1 border-b border-[var(--glass-border)]">
+                <div className="min-w-0">
+                  <h2 className="font-display text-base font-bold text-[var(--ink)]">
                     Revise Interest Rate
                   </h2>
                   <p className="text-xs text-[var(--ink-muted)]">
@@ -1626,7 +1640,8 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                 <button
                   type="button"
                   onClick={() => setShowReviseRateModal(false)}
-                  className="w-8 h-8 rounded-full bg-white/5 text-white/70 hover:text-white flex items-center justify-center"
+                  aria-label="Close"
+                  className="w-10 h-10 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1642,12 +1657,12 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     required
                     value={revEffectiveDate}
                     onChange={(e) => setRevEffectiveDate(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none"
+                    className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
                       New Rate (%)
                     </label>
@@ -1658,17 +1673,17 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       step="0.01"
                       value={revRatePct}
                       onChange={(e) => setRevRatePct(e.target.value)}
-                      className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-sm font-bold outline-none"
+                      className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-sm font-bold outline-none"
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
                       Period
                     </label>
                     <select
                       value={revRatePeriod}
                       onChange={(e) => setRevRatePeriod(e.target.value as InterestRatePeriod)}
-                      className="w-full min-h-[44px] rounded-xl bg-[#1A1A1A] border border-white/10 px-3 text-white text-xs outline-none"
+                      className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                     >
                       <option value="month">Per Month</option>
                       <option value="year">Per Year</option>
@@ -1680,10 +1695,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                   <button
                     type="button"
                     onClick={() => setRevInterestType('simple')}
-                    className={`min-h-[38px] rounded-xl text-xs font-semibold transition ${
+                    className={`min-h-[40px] rounded-xl text-xs font-semibold transition ${
                       revInterestType === 'simple'
-                        ? 'bg-white text-black'
-                        : 'bg-white/5 text-white/70'
+                        ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                        : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
                     }`}
                   >
                     Simple Interest
@@ -1691,10 +1706,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                   <button
                     type="button"
                     onClick={() => setRevInterestType('compound')}
-                    className={`min-h-[38px] rounded-xl text-xs font-semibold transition ${
+                    className={`min-h-[40px] rounded-xl text-xs font-semibold transition ${
                       revInterestType === 'compound'
-                        ? 'bg-white text-black'
-                        : 'bg-white/5 text-white/70'
+                        ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                        : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
                     }`}
                   >
                     Compound Interest
@@ -1710,13 +1725,13 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     placeholder="e.g. Agreed to lower rate"
                     value={revNote}
                     onChange={(e) => setRevNote(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none"
+                    className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                   />
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full min-h-[48px] rounded-full bg-white text-black font-extrabold text-sm active:scale-95 transition mt-2"
+                  className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm tactile-key-primary active:scale-95 transition mt-2"
                 >
                   Apply New Rate
                 </button>
@@ -1729,16 +1744,16 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       {/* MODAL 5: Pause / Resume Interest From Date */}
       <AnimatePresence>
         {showPauseModal && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
             <motion.div
               initial={{ opacity: 0, scale: 0.94 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.94 }}
-              className="w-full max-w-[360px] rounded-[24px] bg-[#141414] border border-white/10 p-5 space-y-4 shadow-2xl"
+              className="w-full max-w-[360px] rounded-[24px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 space-y-4 shadow-2xl"
             >
               <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-amber-400" />
-                <h3 className="text-base font-bold text-white">
+                <Calendar className="w-4 h-4 text-[var(--alert-amber)]" />
+                <h3 className="text-base font-bold text-[var(--ink)]">
                   {calculateLoanMetrics(actionLoan).isPausedNow
                     ? 'Resume Interest'
                     : 'Pause Interest'}
@@ -1760,7 +1775,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     required
                     value={pauseDate}
                     onChange={(e) => setPauseDate(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none"
+                    className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                   />
                 </div>
 
@@ -1768,13 +1783,13 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                   <button
                     type="button"
                     onClick={() => setShowPauseModal(false)}
-                    className="min-h-[42px] rounded-xl bg-white/5 text-white/80 font-semibold text-xs"
+                    className="min-h-[42px] rounded-xl bg-[var(--surface-subtle)] text-[var(--ink)] font-semibold text-xs"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="min-h-[42px] rounded-xl bg-amber-400 text-black font-bold text-xs"
+                    className="min-h-[42px] rounded-xl bg-[var(--alert-amber)] text-slate-950 font-bold text-xs"
                   >
                     {calculateLoanMetrics(actionLoan).isPausedNow ? 'Resume Now' : 'Freeze Interest'}
                   </button>
@@ -1788,16 +1803,16 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       {/* MODAL 6: Settle & Waive Off Remaining Balance */}
       <AnimatePresence>
         {showSettleModal && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-xs">
             <motion.div
               initial={{ opacity: 0, y: 100 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 100 }}
-              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[#141414] border border-white/10 p-5 space-y-4 shadow-2xl"
+              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 pb-safe space-y-4 shadow-2xl"
             >
-              <div className="flex items-center justify-between pb-1 border-b border-white/5">
-                <div>
-                  <h2 className="font-display text-base font-bold text-white">
+              <div className="flex items-center justify-between pb-1 border-b border-[var(--glass-border)]">
+                <div className="min-w-0">
+                  <h2 className="font-display text-base font-bold text-[var(--ink)]">
                     Settle &amp; Waive Balance
                   </h2>
                   <p className="text-xs text-[var(--ink-muted)]">
@@ -1807,7 +1822,8 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                 <button
                   type="button"
                   onClick={() => setShowSettleModal(false)}
-                  className="w-8 h-8 rounded-full bg-white/5 text-white/70 hover:text-white flex items-center justify-center"
+                  aria-label="Close"
+                  className="w-10 h-10 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1819,9 +1835,9 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                 const waivedNum = Math.max(0, Math.round((m.totalDue - agreedNum) * 100) / 100);
                 return (
                   <form onSubmit={handleConfirmSettle} className="space-y-3 text-xs font-tabular">
-                    <div className="rounded-xl bg-white/[0.04] border border-white/10 p-3 flex items-center justify-between">
+                    <div className="rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-3 flex items-center justify-between">
                       <span className="text-[var(--ink-muted)]">Exact Total Due ({settleDate})</span>
-                      <span className="font-bold text-white text-sm">
+                      <span className="font-bold text-[var(--ink)] text-sm">
                         ₹{m.totalDue.toLocaleString('en-IN')}
                       </span>
                     </div>
@@ -1837,19 +1853,19 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                         step="any"
                         value={settlePaidAmount}
                         onChange={(e) => setSettlePaidAmount(e.target.value)}
-                        className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-base font-bold outline-none"
+                        className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-base font-bold outline-none"
                       />
                     </div>
 
-                    <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 p-3 flex items-center justify-between">
-                      <span className="text-amber-300 font-semibold">Amount Waived Off</span>
-                      <span className="font-bold text-amber-300 text-sm">
+                    <div className="rounded-xl bg-[var(--alert-tint)] border border-[var(--glass-border)] p-3 flex items-center justify-between">
+                      <span className="text-[var(--alert-amber)] font-semibold">Amount Waived Off</span>
+                      <span className="font-bold text-[var(--alert-amber)] text-sm">
                         ₹{waivedNum.toLocaleString('en-IN')}
                       </span>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2">
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
                           Settlement Date
                         </label>
@@ -1857,10 +1873,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                           type="date"
                           value={settleDate}
                           onChange={(e) => setSettleDate(e.target.value)}
-                          className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none"
+                          className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                         />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
                           Note
                         </label>
@@ -1869,14 +1885,14 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                           placeholder="Full & final settlement"
                           value={settleNote}
                           onChange={(e) => setSettleNote(e.target.value)}
-                          className="w-full min-h-[44px] rounded-xl bg-white/5 border border-white/10 px-3 text-white text-xs outline-none"
+                          className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                         />
                       </div>
                     </div>
 
                     <button
                       type="submit"
-                      className="w-full min-h-[48px] rounded-full bg-emerald-500 text-black font-extrabold text-sm active:scale-95 transition mt-2"
+                      className="w-full min-h-[48px] rounded-full bg-[var(--debit-green)] text-white font-extrabold text-sm active:scale-95 transition mt-2"
                     >
                       Settle &amp; Mark ₹0 Due
                     </button>
@@ -1891,14 +1907,14 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       {/* CONFIRMATION DIALOG: Delete Loan */}
       <AnimatePresence>
         {deleteTargetLoan && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
             <motion.div
               initial={{ opacity: 0, scale: 0.94 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.94 }}
-              className="w-full max-w-[360px] rounded-[24px] bg-[#141414] border border-white/10 p-5 space-y-3 text-center shadow-2xl"
+              className="w-full max-w-[360px] rounded-[24px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 space-y-3 text-center shadow-2xl"
             >
-              <h3 className="text-base font-bold text-white">Delete This Loan?</h3>
+              <h3 className="text-base font-bold text-[var(--ink)]">Delete This Loan?</h3>
               <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
                 This will permanently remove this ₹
                 {deleteTargetLoan.principal.toLocaleString('en-IN')} loan for{' '}
@@ -1908,14 +1924,14 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                 <button
                   type="button"
                   onClick={() => setDeleteTargetLoan(null)}
-                  className="min-h-[42px] rounded-xl bg-white/5 text-white/80 font-semibold text-xs active:scale-95 transition"
+                  className="min-h-[42px] rounded-xl bg-[var(--surface-subtle)] text-[var(--ink)] font-semibold text-xs active:scale-95 transition"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleDeleteLoan}
-                  className="min-h-[42px] rounded-xl bg-rose-500 text-white font-bold text-xs active:scale-95 transition shadow-lg shadow-rose-500/25"
+                  className="min-h-[42px] rounded-xl bg-[var(--credit-red)] text-white font-bold text-xs active:scale-95 transition shadow-sm"
                 >
                   Delete
                 </button>

@@ -39,6 +39,24 @@ export function isIndexedDbAvailable(): boolean {
   return typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
 }
 
+const VAULT_IDB_TIMEOUT_MS = 3000;
+
+function withVaultIdbTimeout<T>(promise: Promise<T>, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), VAULT_IDB_TIMEOUT_MS);
+    promise
+      .then((val) => {
+        if (timer) clearTimeout(timer);
+        resolve(val);
+      })
+      .catch(() => {
+        if (timer) clearTimeout(timer);
+        resolve(fallback);
+      });
+  });
+}
+
 function openVaultDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (!isIndexedDbAvailable()) {
@@ -57,84 +75,102 @@ function openVaultDatabase(): Promise<IDBDatabase> {
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error('Failed to open IndexedDB'));
+    req.onblocked = () => reject(new Error('IndexedDB open blocked'));
   });
 }
 
 export async function idbGetVaultString(key: string): Promise<string | null> {
   if (!isIndexedDbAvailable()) return null;
-  let db: IDBDatabase | null = null;
-  try {
-    db = await openVaultDatabase();
-    return await new Promise<string | null>((resolve, reject) => {
-      const tx = db!.transaction(VAULT_STORE, 'readonly');
-      const store = tx.objectStore(VAULT_STORE);
-      const req = store.get(key);
-      req.onsuccess = () => {
-        resolve(typeof req.result === 'string' ? req.result : null);
-      };
-      req.onerror = () => reject(req.error || new Error('IDB read failed'));
-    });
-  } catch {
-    return null;
-  } finally {
-    try {
-      db?.close();
-    } catch {
-      // ignore close
-    }
-  }
+  return withVaultIdbTimeout(
+    (async () => {
+      let db: IDBDatabase | null = null;
+      try {
+        db = await openVaultDatabase();
+        return await new Promise<string | null>((resolve, reject) => {
+          const tx = db!.transaction(VAULT_STORE, 'readonly');
+          const store = tx.objectStore(VAULT_STORE);
+          const req = store.get(key);
+          req.onsuccess = () => {
+            resolve(typeof req.result === 'string' ? req.result : null);
+          };
+          req.onerror = () => reject(req.error || new Error('IDB read failed'));
+        });
+      } catch {
+        return null;
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          // ignore close
+        }
+      }
+    })(),
+    null
+  );
 }
 
 export async function idbSetVaultString(key: string, value: string): Promise<boolean> {
   if (!isIndexedDbAvailable()) return false;
-  let db: IDBDatabase | null = null;
-  try {
-    db = await openVaultDatabase();
-    return await new Promise<boolean>((resolve, reject) => {
-      const tx = db!.transaction(VAULT_STORE, 'readwrite');
-      const store = tx.objectStore(VAULT_STORE);
-      store.put(value, key);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => reject(tx.error || new Error('IDB write failed'));
-    });
-  } catch (err) {
-    const name = err instanceof Error ? err.name : '';
-    if (name === 'QuotaExceededError') {
-      emitStorageWarning({
-        reason: 'quota',
-        message: 'Device storage is full. Export a JSON backup and clear old images.',
-      });
-    }
-    return false;
-  } finally {
-    try {
-      db?.close();
-    } catch {
-      // ignore close
-    }
-  }
+  return withVaultIdbTimeout(
+    (async () => {
+      let db: IDBDatabase | null = null;
+      try {
+        db = await openVaultDatabase();
+        return await new Promise<boolean>((resolve, reject) => {
+          const tx = db!.transaction(VAULT_STORE, 'readwrite');
+          const store = tx.objectStore(VAULT_STORE);
+          store.put(value, key);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error || new Error('IDB write failed'));
+          tx.onabort = () => resolve(false);
+        });
+      } catch (err) {
+        const name = err instanceof Error ? err.name : '';
+        if (name === 'QuotaExceededError') {
+          emitStorageWarning({
+            reason: 'quota',
+            message: 'Device storage is full. Export a JSON backup and clear old images.',
+          });
+        }
+        return false;
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          // ignore close
+        }
+      }
+    })(),
+    false
+  );
 }
 
 export async function idbDeleteVaultString(key: string): Promise<void> {
   if (!isIndexedDbAvailable()) return;
-  let db: IDBDatabase | null = null;
-  try {
-    db = await openVaultDatabase();
-    await new Promise<void>((resolve) => {
-      const tx = db!.transaction(VAULT_STORE, 'readwrite');
-      tx.objectStore(VAULT_STORE).delete(key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  } catch {
-    // Ignore IDB clear failure
-  } finally {
-    try {
-      db?.close();
-    } catch {
-      // ignore
-    }
-  }
+  await withVaultIdbTimeout(
+    (async () => {
+      let db: IDBDatabase | null = null;
+      try {
+        db = await openVaultDatabase();
+        await new Promise<void>((resolve) => {
+          const tx = db!.transaction(VAULT_STORE, 'readwrite');
+          tx.objectStore(VAULT_STORE).delete(key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+          tx.onabort = () => resolve();
+        });
+      } catch {
+        // Ignore IDB clear failure
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          // ignore
+        }
+      }
+    })(),
+    undefined
+  );
 }
 
 export async function idbPutBillImage(imageId: string, dataUrl: string): Promise<boolean> {
