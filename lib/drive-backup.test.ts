@@ -34,7 +34,7 @@ describe('Native OAuth Bridge & URL Validation', () => {
     const continueUrl = resolveFirebaseContinueUrl('', 'https://localhost');
     assert.ok(continueUrl.startsWith('https://'));
     assert.equal(continueUrl.includes('localhost'), false);
-    assert.ok(continueUrl.endsWith('.firebaseapp.com/'));
+    assert.ok(continueUrl.includes('.firebaseapp.com') && continueUrl.endsWith('/__/auth/action'));
 
     const origins = resolvePublicOAuthBridgeOrigins('', 'https://localhost');
     assert.ok(origins.length >= 1);

@@ -38,6 +38,12 @@ function configureAndroid() {
   if (!fs.existsSync(manifestPath)) {
     console.log(`AndroidManifest.xml not found at ${manifestPath}. Recreating clean android platform...`);
     fs.rmSync('android', { recursive: true, force: true });
+    if (!fs.existsSync('out')) {
+      fs.mkdirSync('out', { recursive: true });
+    }
+    if (!fs.existsSync(path.join('out', 'index.html'))) {
+      fs.writeFileSync(path.join('out', 'index.html'), '<!DOCTYPE html><html><body>Ucred</body></html>', 'utf8');
+    }
     execSync('npx cap add android', { stdio: 'inherit' });
   }
 
@@ -136,7 +142,14 @@ function configureAndroid() {
       '                <action android:name="android.intent.action.VIEW" />',
       '                <category android:name="android.intent.category.DEFAULT" />',
       '                <category android:name="android.intent.category.BROWSABLE" />',
-      '                <data android:scheme="com.ucred.app" android:host="oauth-callback" />',
+      '                <data android:scheme="com.ucred.app" />',
+      '            </intent-filter>',
+      '            <intent-filter android:autoVerify="true">',
+      '                <action android:name="android.intent.action.VIEW" />',
+      '                <category android:name="android.intent.category.DEFAULT" />',
+      '                <category android:name="android.intent.category.BROWSABLE" />',
+      '                <data android:scheme="https" android:host="ucred-43cd3.firebaseapp.com" />',
+      '                <data android:scheme="https" android:host="ucred-43cd3.web.app" />',
       '            </intent-filter>',
     ].join('\n');
     xml = xml.replace('</activity>', `${oauthIntentFilter}\n        </activity>`);
@@ -153,19 +166,29 @@ function configureAndroid() {
       if (entry.isDirectory()) {
         const nested = findMainActivity(full);
         if (nested) return nested;
-      } else if (entry.name === 'MainActivity.java') {
+      } else if (entry.name === 'MainActivity.java' || entry.name === 'MainActivity.kt') {
         return full;
       }
     }
     return null;
   };
 
-  const mainActivityPath = findMainActivity(javaRoot);
+  let mainActivityPath = findMainActivity(javaRoot);
+  if (!mainActivityPath) {
+    const pkgDir = path.join(javaRoot, 'com', 'ucred', 'app');
+    fs.mkdirSync(pkgDir, { recursive: true });
+    mainActivityPath = path.join(pkgDir, 'MainActivity.java');
+  } else if (mainActivityPath.endsWith('.kt')) {
+    fs.rmSync(mainActivityPath, { force: true });
+    mainActivityPath = path.join(path.dirname(mainActivityPath), 'MainActivity.java');
+  }
+
   if (mainActivityPath) {
     const mainActivityCode = [
       'package com.ucred.app;',
       '',
       'import android.Manifest;',
+      'import android.content.Intent;',
       'import android.content.pm.PackageManager;',
       'import android.graphics.Color;',
       'import android.os.Build;',
@@ -178,10 +201,15 @@ function configureAndroid() {
       'import androidx.core.view.WindowCompat;',
       'import com.getcapacitor.BridgeActivity;',
       'import com.getcapacitor.BridgeWebChromeClient;',
+      'import com.getcapacitor.Plugin;',
+      'import com.getcapacitor.PluginHandle;',
+      'import ee.forgr.capacitor.social.login.GoogleProvider;',
+      'import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;',
+      'import ee.forgr.capacitor.social.login.SocialLoginPlugin;',
       'import java.util.ArrayList;',
       'import java.util.List;',
       '',
-      'public class MainActivity extends BridgeActivity {',
+      'public class MainActivity extends BridgeActivity implements ModifiedMainActivityForSocialLoginPlugin {',
       '    private static final int WEB_MEDIA_PERMISSION_CODE = 4201;',
       '    private PermissionRequest pendingWebPermissionRequest;',
       '',
@@ -253,6 +281,24 @@ function configureAndroid() {
       '            } catch (Exception ignored) {}',
       '            pendingWebPermissionRequest = null;',
       '        }',
+      '    }',
+      '',
+      '    @Override',
+      '    public void onActivityResult(int requestCode, int resultCode, Intent data) {',
+      '        super.onActivityResult(requestCode, resultCode, data);',
+      '        if (requestCode >= GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MIN &&',
+      '            requestCode < GoogleProvider.REQUEST_AUTHORIZE_GOOGLE_MAX) {',
+      '            PluginHandle handle = getBridge().getPlugin("SocialLogin");',
+      '            if (handle == null) return;',
+      '            Plugin plugin = handle.getInstance();',
+      '            if (plugin instanceof SocialLoginPlugin) {',
+      '                ((SocialLoginPlugin) plugin).handleGoogleLoginIntent(requestCode, data);',
+      '            }',
+      '        }',
+      '    }',
+      '',
+      '    @Override',
+      '    public void IHaveModifiedTheMainActivityForTheUseWithSocialLoginPlugin() {',
       '    }',
       '}',
       '',
@@ -339,6 +385,14 @@ function configureAndroid() {
       fs.writeFileSync(stringsPath, stringsXml, 'utf8');
       console.log('Patched strings.xml with Google Web Client ID.');
     }
+  } else {
+    fs.mkdirSync(path.dirname(stringsPath), { recursive: true });
+    fs.writeFileSync(
+      stringsPath,
+      `<?xml version='1.0' encoding='utf-8'?>\n<resources>\n    <string name="app_name">Ucred</string>\n    <string name="title_activity_main">Ucred</string>\n    <string name="package_name">com.ucred.app</string>\n    <string name="custom_url_scheme">com.ucred.app</string>\n    <string name="server_client_id">888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com</string>\n    <string name="default_web_client_id">888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com</string>\n</resources>\n`,
+      'utf8'
+    );
+    console.log('Created strings.xml with Google Web Client ID.');
   }
 
   // 4. Default google-services.json fallback

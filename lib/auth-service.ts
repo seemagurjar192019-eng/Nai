@@ -80,9 +80,7 @@ export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
     // 1. Trigger native Google Account chooser
     const loginResult = await SocialLogin.login({
       provider: 'google',
-      options: {
-        scopes: ['email', 'profile'],
-      },
+      options: {},
     });
 
     const resultObj = (loginResult?.result || loginResult) as {

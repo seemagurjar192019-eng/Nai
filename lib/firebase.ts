@@ -85,7 +85,7 @@ export function resolveFirebaseContinueUrl(
   if (isPublicHttpsOrigin(cleanEnv)) return `${cleanEnv}/`;
   const cleanOrigin = String(windowOrigin || '').trim().replace(/\/+$/, '');
   if (isPublicHttpsOrigin(cleanOrigin)) return `${cleanOrigin}/`;
-  return `https://${typedFirebaseConfig.authDomain}/`;
+  return `https://${typedFirebaseConfig.authDomain}/__/auth/action`;
 }
 
 export function resolvePublicOAuthBridgeOrigins(

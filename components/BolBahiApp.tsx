@@ -1414,6 +1414,11 @@ function BolBahiAppInner() {
       const actionCodeSettings = {
         url: resolveFirebaseContinueUrl(),
         handleCodeInApp: true,
+        android: {
+          packageName: 'com.ucred.app',
+          installApp: false,
+          minimumVersion: '1',
+        },
       };
       await sendSignInLinkToEmail(auth, cleanEmail, actionCodeSettings);
       try {
