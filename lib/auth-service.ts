@@ -1,12 +1,11 @@
 'use client';
 
 import { Capacitor } from '@capacitor/core';
-import { Browser } from '@capacitor/browser';
 import {
   GoogleAuthProvider,
-  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
+  getRedirectResult,
   signOut as firebaseSignOut,
   type User,
   type UserCredential,
@@ -14,7 +13,6 @@ import {
 import {
   auth,
   createGoogleDriveProvider,
-  GOOGLE_WEB_CLIENT_ID,
 } from './firebase';
 
 let isNativeLoginInProgress = false;
@@ -45,64 +43,76 @@ export function isUserCancelledError(err: unknown): boolean {
 }
 
 /**
- * Performs Google Sign-In using Firebase web popup/redirect mechanism
- * even inside the Capacitor Android app (via WebView / Browser fallback)
- * to completely bypass Android Credential Manager [16] reauth issues.
+ * Handles pending redirect result on app load / resume (e.g. returning from firebaseapp.com).
+ */
+export async function checkRedirectResultOnMount(): Promise<UserCredential | null> {
+  try {
+    const result = await getRedirectResult(auth);
+    return result;
+  } catch (err) {
+    console.warn('[Auth] getRedirectResult warning:', err);
+    return null;
+  }
+}
+
+/**
+ * Performs Google Sign-In with timeout wrapper, redirect fallback,
+ * and robust handling to prevent hanging on blank screens.
  */
 export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
-  if (Capacitor.isNativePlatform()) {
-    if (isNativeLoginInProgress) {
-      throw new Error('SIGN_IN_ALREADY_IN_PROGRESS');
-    }
-    isNativeLoginInProgress = true;
+  if (isNativeLoginInProgress) {
+    throw new Error('SIGN_IN_ALREADY_IN_PROGRESS');
+  }
+  isNativeLoginInProgress = true;
 
-    try {
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    setTimeout(() => {
+      reject(new Error('SIGN_IN_TIMEOUT'));
+    }, 25000);
+  });
+
+  try {
+    const signInTask = (async (): Promise<HybridAuthResult> => {
       const provider = createGoogleDriveProvider();
-      // Use signInWithPopup which opens Google OAuth inside Android WebView / InAppBrowser
-      const userCredential = await signInWithPopup(auth, provider);
+      const isNative = Capacitor.isNativePlatform();
+      const isIframe = typeof window !== 'undefined' && window.self !== window.top;
+
+      let userCredential: UserCredential;
+
+      try {
+        // Try popup first
+        userCredential = await signInWithPopup(auth, provider);
+      } catch (popupErr: unknown) {
+        const msg = String(popupErr instanceof Error ? popupErr.message : popupErr || '');
+        const shouldRedirect =
+          (isNative || !isIframe) &&
+          (msg.includes('popup-blocked') ||
+            msg.includes('operation-not-supported-in-this-environment') ||
+            msg.includes('cancelled-popup-request') ||
+            msg.includes('auth/popup-blocked') ||
+            msg.includes('auth/operation-not-supported-in-this-environment'));
+
+        if (shouldRedirect) {
+          await signInWithRedirect(auth, provider);
+          throw new Error('REDIRECTING');
+        }
+        throw popupErr;
+      }
+
       const oauthCred = GoogleAuthProvider.credentialFromResult(userCredential);
-      
       return {
         user: userCredential.user,
         credential: userCredential,
         accessToken: oauthCred?.accessToken || null,
         idToken: oauthCred?.idToken || null,
-        source: 'native',
+        source: isNative ? 'native' : 'web',
       };
-    } finally {
-      isNativeLoginInProgress = false;
-    }
+    })();
+
+    return await Promise.race([signInTask, timeoutPromise]);
+  } finally {
+    isNativeLoginInProgress = false;
   }
-
-  // Web / Browser / AI Studio preview environment
-  const provider = createGoogleDriveProvider();
-  const isIframe = typeof window !== 'undefined' && window.self !== window.top;
-  let userCredential: UserCredential;
-
-  try {
-    userCredential = await signInWithPopup(auth, provider);
-  } catch (popupErr: unknown) {
-    const msg = String(popupErr instanceof Error ? popupErr.message : popupErr || '');
-    const shouldRedirect =
-      !isIframe &&
-      (msg.includes('popup-blocked') ||
-        msg.includes('operation-not-supported-in-this-environment') ||
-        msg.includes('cancelled-popup-request'));
-    if (shouldRedirect) {
-      await signInWithRedirect(auth, provider);
-      throw new Error('REDIRECTING');
-    }
-    throw popupErr;
-  }
-
-  const oauthCred = GoogleAuthProvider.credentialFromResult(userCredential);
-  return {
-    user: userCredential.user,
-    credential: userCredential,
-    accessToken: oauthCred?.accessToken || null,
-    idToken: oauthCred?.idToken || null,
-    source: 'web',
-  };
 }
 
 export async function performHybridSignOut(): Promise<void> {
