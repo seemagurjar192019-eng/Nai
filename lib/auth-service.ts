@@ -18,27 +18,35 @@ import {
 } from './firebase';
 
 let socialLoginInitialized = false;
+let socialLoginInitPromise: Promise<void> | null = null;
+let isNativeLoginInProgress = false;
 
 /**
- * Initializes the native Google Social Login plugin (Credential Manager / Google Identity)
- * when running on native Android/iOS platforms.
+ * Initializes SocialLogin plugin ONCE on app load (Android/iOS).
+ * Uses exact webClientId and mode: 'online'.
  */
 export async function initSocialLogin(): Promise<void> {
   if (socialLoginInitialized) return;
   if (!Capacitor.isNativePlatform()) return;
+  if (socialLoginInitPromise) return socialLoginInitPromise;
 
-  try {
-    await SocialLogin.initialize({
-      google: {
-        webClientId: GOOGLE_WEB_CLIENT_ID,
-        mode: 'online',
-        skipAuthOnlyAuthorizationAfterSignIn: true,
-      },
-    });
-    socialLoginInitialized = true;
-  } catch (err) {
-    console.warn('[SocialLogin] initialize warning (non-fatal):', err);
-  }
+  socialLoginInitPromise = (async () => {
+    try {
+      await SocialLogin.initialize({
+        google: {
+          webClientId: GOOGLE_WEB_CLIENT_ID,
+          mode: 'online',
+        },
+      });
+      socialLoginInitialized = true;
+    } catch (err) {
+      console.warn('[SocialLogin] initialize warning (non-fatal):', err);
+    } finally {
+      socialLoginInitPromise = null;
+    }
+  })();
+
+  return socialLoginInitPromise;
 }
 
 export interface HybridAuthResult {
@@ -50,72 +58,76 @@ export interface HybridAuthResult {
 }
 
 /**
- * Checks whether an error is due to user explicitly closing or cancelling the sign-in prompt.
+ * Checks strictly if user manually cancelled or closed the prompt.
+ * Does not match random substrings or codes to prevent masking real errors.
  */
 export function isUserCancelledError(err: unknown): boolean {
   if (!err) return false;
   const anyErr = err as { code?: string; message?: string };
   if (anyErr?.code === 'USER_CANCELLED') return true;
-  const msg = String(anyErr?.message || anyErr || '').toLowerCase();
+  const msg = String(anyErr?.message || anyErr || '').trim();
   return (
-    msg.includes('user_cancelled') ||
-    msg.includes('cancelled') ||
-    msg.includes('canceled') ||
-    msg.includes('dismissed') ||
-    msg.includes('closed') ||
-    msg.includes('16') // Common Google Credential Manager CANCELLED status code
+    msg === 'USER_CANCELLED' ||
+    msg === 'User cancelled' ||
+    msg.toLowerCase().includes('popup-closed-by-user')
   );
 }
 
 /**
- * Performs Google Sign-In with automatic environment detection:
- * - On Native Android APK / iOS: opens native Google Credential sheet, grabs idToken, and logs in via Firebase signInWithCredential.
- * - On Web / Browser / AI Studio preview: opens Firebase web popup with redirect fallback.
+ * Performs Google Sign-In with strict single-click lock and exact CapGo plugin call:
+ * - On Native Android APK: triggers SocialLogin.login({ provider: 'google', options: {} }),
+ *   grabs idToken, and logs in via Firebase signInWithCredential.
+ * - On Web / Browser: opens Firebase signInWithPopup.
  */
 export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
   if (Capacitor.isNativePlatform()) {
-    // Ensure native plugin is initialized
-    await initSocialLogin();
-
-    // 1. Trigger native Google Account chooser
-    const loginResult = await SocialLogin.login({
-      provider: 'google',
-      options: {},
-    });
-
-    const resultObj = (loginResult?.result || loginResult) as {
-      idToken?: string | null;
-      accessToken?: { token?: string } | string | null;
-    };
-
-    const idToken = resultObj?.idToken || null;
-    let accessToken: string | null = null;
-    if (typeof resultObj?.accessToken === 'string') {
-      accessToken = resultObj.accessToken;
-    } else if (resultObj?.accessToken && typeof resultObj.accessToken.token === 'string') {
-      accessToken = resultObj.accessToken.token;
+    if (isNativeLoginInProgress) {
+      throw new Error('SIGN_IN_ALREADY_IN_PROGRESS');
     }
+    isNativeLoginInProgress = true;
 
-    if (!idToken) {
-      throw new Error(
-        'Google native sign-in did not return an idToken. Ensure your APK SHA-1 fingerprint is added to Firebase Console.'
-      );
+    try {
+      if (!socialLoginInitialized) {
+        await initSocialLogin();
+      }
+
+      // 1. Trigger native Google Account chooser with clean options
+      const res = await SocialLogin.login({
+        provider: 'google',
+        options: {},
+      });
+
+      const resObj = res as {
+        result?: { idToken?: string; accessToken?: { token?: string } | string };
+        idToken?: string;
+        accessToken?: { token?: string } | string;
+      };
+
+      const idToken = resObj?.result?.idToken || resObj?.idToken || null;
+
+      if (!idToken) {
+        throw new Error(
+          'Google native sign-in did not return an idToken. Ensure your APK SHA-1 fingerprint is added to Firebase Console.'
+        );
+      }
+
+      // 2. Authenticate Firebase with native Google ID Token
+      const credential = GoogleAuthProvider.credential(idToken);
+      const userCredential = await signInWithCredential(auth, credential);
+
+      return {
+        user: userCredential.user,
+        credential: userCredential,
+        accessToken: null,
+        idToken,
+        source: 'native',
+      };
+    } finally {
+      isNativeLoginInProgress = false;
     }
-
-    // 2. Authenticate Firebase with native Google ID Token
-    const googleCredential = GoogleAuthProvider.credential(idToken, accessToken);
-    const userCredential = await signInWithCredential(auth, googleCredential);
-
-    return {
-      user: userCredential.user,
-      credential: userCredential,
-      accessToken,
-      idToken,
-      source: 'native',
-    };
   }
 
-  // 3. Web / Browser / AI Studio preview environment
+  // Web / Browser / AI Studio preview environment
   const provider = createGoogleDriveProvider();
   const isIframe = typeof window !== 'undefined' && window.self !== window.top;
   let userCredential: UserCredential;

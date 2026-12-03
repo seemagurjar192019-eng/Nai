@@ -344,6 +344,7 @@ function BolBahiAppInner() {
   const [authError, setAuthError] = useState('');
   const [syncSuccessMsg, setSyncSuccessMsg] = useState('');
   const authFlowBusyRef = useRef(false);
+  const loginInProgress = useRef(false);
 
   // Active Counter Operator (Owner by default or switched Staff/Munim)
   const [activeOperator, setActiveOperator] = useState<ActiveOperator>({
@@ -1193,6 +1194,8 @@ function BolBahiAppInner() {
   };
 
   const handleGoogleSignIn = async () => {
+    if (loginInProgress.current) return;
+    loginInProgress.current = true;
     setAuthError('');
     setSyncSuccessMsg('');
     setAuthBusy(true);
@@ -1208,36 +1211,26 @@ function BolBahiAppInner() {
         setSyncSuccessMsg('');
         setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
       }, 1100);
-    } catch (err) {
+    } catch (err: unknown) {
       if (err instanceof Error && err.message === 'REDIRECTING') {
+        return;
+      }
+      if (err instanceof Error && err.message === 'SIGN_IN_ALREADY_IN_PROGRESS') {
         return;
       }
       if (isUserCancelledError(err)) {
         setAuthError(language === 'hi' ? 'लॉगिन रद्द किया गया।' : 'Sign-in cancelled.');
         return;
       }
-      const code = err instanceof Error ? err.message : String(err || '');
-      if (code.includes('popup-closed-by-user')) {
-        setAuthError(language === 'hi' ? 'लॉगिन रद्द किया गया।' : 'Sign-in cancelled.');
-      } else if (
-        code.includes('popup-blocked') ||
-        code.includes('operation-not-supported-in-this-environment') ||
-        code.includes('auth/unauthorized-domain')
-      ) {
-        setAuthError(
-          language === 'hi'
-            ? 'पॉपअप ब्लॉक है। नीचे Email लिंक से जुड़ें या सीधे फोन में सेव जारी रखें।'
-            : 'Pop-up sign-in was blocked. Allow pop-ups for this site or use Email Link below.'
-        );
-      } else {
-        setAuthError(
-          code ||
-            (language === 'hi'
-              ? 'साइन-इन नहीं हो सका। कृपया दोबारा कोशिश करें।'
-              : 'Sign-in failed. Please try again.')
-        );
-      }
+      const errDetail =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null
+          ? JSON.stringify(err)
+          : String(err || 'Sign-in failed');
+      setAuthError(errDetail);
     } finally {
+      loginInProgress.current = false;
       authFlowBusyRef.current = false;
       setAuthBusy(false);
     }
