@@ -94,7 +94,9 @@ export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
       // 1. Trigger native Google Account chooser with clean options
       const res = await SocialLogin.login({
         provider: 'google',
-        options: {},
+        options: {
+          filterByAuthorizedAccounts: false,
+        },
       });
 
       const resObj = res as {
