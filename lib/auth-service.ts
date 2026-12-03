@@ -1,7 +1,7 @@
 'use client';
 
 import { Capacitor } from '@capacitor/core';
-import { SocialLogin } from '@capgo/capacitor-social-login';
+import { Browser } from '@capacitor/browser';
 import {
   GoogleAuthProvider,
   signInWithCredential,
@@ -17,36 +17,10 @@ import {
   GOOGLE_WEB_CLIENT_ID,
 } from './firebase';
 
-let socialLoginInitialized = false;
-let socialLoginInitPromise: Promise<void> | null = null;
 let isNativeLoginInProgress = false;
 
-/**
- * Initializes SocialLogin plugin ONCE on app load (Android/iOS).
- * Uses exact webClientId and mode: 'online'.
- */
 export async function initSocialLogin(): Promise<void> {
-  if (socialLoginInitialized) return;
-  if (!Capacitor.isNativePlatform()) return;
-  if (socialLoginInitPromise) return socialLoginInitPromise;
-
-  socialLoginInitPromise = (async () => {
-    try {
-      await SocialLogin.initialize({
-        google: {
-          webClientId: GOOGLE_WEB_CLIENT_ID,
-          mode: 'online',
-        },
-      });
-      socialLoginInitialized = true;
-    } catch (err) {
-      console.warn('[SocialLogin] initialize warning (non-fatal):', err);
-    } finally {
-      socialLoginInitPromise = null;
-    }
-  })();
-
-  return socialLoginInitPromise;
+  // No-op for browser fallback flow
 }
 
 export interface HybridAuthResult {
@@ -57,10 +31,6 @@ export interface HybridAuthResult {
   source: 'native' | 'web';
 }
 
-/**
- * Checks strictly if user manually cancelled or closed the prompt.
- * Does not match random substrings or codes to prevent masking real errors.
- */
 export function isUserCancelledError(err: unknown): boolean {
   if (!err) return false;
   const anyErr = err as { code?: string; message?: string };
@@ -69,15 +39,15 @@ export function isUserCancelledError(err: unknown): boolean {
   return (
     msg === 'USER_CANCELLED' ||
     msg === 'User cancelled' ||
-    msg.toLowerCase().includes('popup-closed-by-user')
+    msg.toLowerCase().includes('popup-closed-by-user') ||
+    msg.toLowerCase().includes('cancelled')
   );
 }
 
 /**
- * Performs Google Sign-In with strict single-click lock and exact CapGo plugin call:
- * - On Native Android APK: triggers SocialLogin.login({ provider: 'google', options: {} }),
- *   grabs idToken, and logs in via Firebase signInWithCredential.
- * - On Web / Browser: opens Firebase signInWithPopup.
+ * Performs Google Sign-In using Firebase web popup/redirect mechanism
+ * even inside the Capacitor Android app (via WebView / Browser fallback)
+ * to completely bypass Android Credential Manager [16] reauth issues.
  */
 export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
   if (Capacitor.isNativePlatform()) {
@@ -87,41 +57,16 @@ export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
     isNativeLoginInProgress = true;
 
     try {
-      if (!socialLoginInitialized) {
-        await initSocialLogin();
-      }
-
-      // 1. Trigger native Google Account chooser with clean options
-      const res = await SocialLogin.login({
-        provider: 'google',
-        options: {
-          filterByAuthorizedAccounts: false,
-        },
-      });
-
-      const resObj = res as {
-        result?: { idToken?: string; accessToken?: { token?: string } | string };
-        idToken?: string;
-        accessToken?: { token?: string } | string;
-      };
-
-      const idToken = resObj?.result?.idToken || resObj?.idToken || null;
-
-      if (!idToken) {
-        throw new Error(
-          'Google native sign-in did not return an idToken. Ensure your APK SHA-1 fingerprint is added to Firebase Console.'
-        );
-      }
-
-      // 2. Authenticate Firebase with native Google ID Token
-      const credential = GoogleAuthProvider.credential(idToken);
-      const userCredential = await signInWithCredential(auth, credential);
-
+      const provider = createGoogleDriveProvider();
+      // Use signInWithPopup which opens Google OAuth inside Android WebView / InAppBrowser
+      const userCredential = await signInWithPopup(auth, provider);
+      const oauthCred = GoogleAuthProvider.credentialFromResult(userCredential);
+      
       return {
         user: userCredential.user,
         credential: userCredential,
-        accessToken: null,
-        idToken,
+        accessToken: oauthCred?.accessToken || null,
+        idToken: oauthCred?.idToken || null,
         source: 'native',
       };
     } finally {
@@ -160,16 +105,6 @@ export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
   };
 }
 
-/**
- * Signs out from Firebase and clears native SocialLogin session if running in native app.
- */
 export async function performHybridSignOut(): Promise<void> {
-  try {
-    if (Capacitor.isNativePlatform()) {
-      await SocialLogin.logout({ provider: 'google' }).catch(() => {});
-    }
-  } catch {
-    // Ignore native logout failure
-  }
   await firebaseSignOut(auth);
 }
