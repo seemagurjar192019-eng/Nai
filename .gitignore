@@ -2,6 +2,7 @@ node_modules/
 .next/
 .next-dev/
 out/
+android/
 ios/
 capacitor.config.json
 coverage/

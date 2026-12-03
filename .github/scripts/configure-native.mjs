@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
 
 const mode = process.argv[2];
 
@@ -35,7 +36,13 @@ function writeStaticNextConfig() {
 function configureAndroid() {
   const manifestPath = path.join('android', 'app', 'src', 'main', 'AndroidManifest.xml');
   if (!fs.existsSync(manifestPath)) {
-    throw new Error(`AndroidManifest.xml not found at ${manifestPath}`);
+    console.log(`AndroidManifest.xml not found at ${manifestPath}. Recreating clean android platform...`);
+    fs.rmSync('android', { recursive: true, force: true });
+    execSync('npx cap add android', { stdio: 'inherit' });
+  }
+
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error(`AndroidManifest.xml still not found at ${manifestPath} after running npx cap add android`);
   }
 
   let xml = fs.readFileSync(manifestPath, 'utf8');

@@ -1,9 +1,0 @@
-<?xml version='1.0' encoding='utf-8'?>
-<resources>
-    <string name="app_name">Ucred</string>
-    <string name="title_activity_main">Ucred</string>
-    <string name="package_name">com.ucred.app</string>
-    <string name="custom_url_scheme">com.ucred.app</string>
-    <string name="default_web_client_id">888412820160.apps.googleusercontent.com</string>
-    <string name="server_client_id">888412820160.apps.googleusercontent.com</string>
-</resources>
