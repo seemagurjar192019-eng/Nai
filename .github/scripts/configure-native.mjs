@@ -287,9 +287,9 @@ function configureAndroid() {
         '            def keystoreFile = file("release.jks")',
         '            if (keystoreFile.exists()) {',
         '                storeFile keystoreFile',
-        '                storePassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred_secure_release_key"',
+        '                storePassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred123456"',
         '                keyAlias System.getenv("KEY_ALIAS") ?: "ucred"',
-        '                keyPassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred_secure_release_key"',
+        '                keyPassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred123456"',
         '            }',
         '        }',
         '    }',
@@ -308,15 +308,6 @@ function configureAndroid() {
           );
         }
       );
-    }
-
-    if (!appGradle.includes('com.google.android.libraries.identity.googleid')) {
-      const credDeps = [
-        '    implementation "androidx.credentials:credentials:1.3.0"',
-        '    implementation "androidx.credentials:credentials-play-services-auth:1.3.0"',
-        '    implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"',
-      ].join('\n');
-      appGradle = appGradle.replace('dependencies {', `dependencies {\n${credDeps}`);
     }
 
     if (!appGradle.includes("apply plugin: 'com.google.gms.google-services'")) {
@@ -340,10 +331,10 @@ function configureAndroid() {
   const stringsPath = path.join('android', 'app', 'src', 'main', 'res', 'values', 'strings.xml');
   if (fs.existsSync(stringsPath)) {
     let stringsXml = fs.readFileSync(stringsPath, 'utf8');
-    if (!stringsXml.includes('default_web_client_id')) {
+    if (!stringsXml.includes('server_client_id')) {
       stringsXml = stringsXml.replace(
         '</resources>',
-        '    <string name="default_web_client_id">888412820160.apps.googleusercontent.com</string>\n    <string name="server_client_id">888412820160.apps.googleusercontent.com</string>\n</resources>'
+        '    <string name="server_client_id">888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com</string>\n    <string name="default_web_client_id">888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com</string>\n</resources>'
       );
       fs.writeFileSync(stringsPath, stringsXml, 'utf8');
       console.log('Patched strings.xml with Google Web Client ID.');
@@ -366,13 +357,13 @@ function configureAndroid() {
             android_client_info: { package_name: 'com.ucred.app' },
           },
           oauth_client: [
-            { client_id: '888412820160.apps.googleusercontent.com', client_type: 3 },
+            { client_id: '888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com', client_type: 3 },
           ],
           api_key: [{ current_key: 'AIzaSyAuyYdiSedfkhNjtWVnmKF3-S0pVNDS8x0' }],
           services: {
             appinvite_service: {
               other_platform_oauth_client: [
-                { client_id: '888412820160.apps.googleusercontent.com', client_type: 3 },
+                { client_id: '888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com', client_type: 3 },
               ],
             },
           },

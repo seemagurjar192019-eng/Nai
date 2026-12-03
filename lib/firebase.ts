@@ -72,7 +72,7 @@ export const activeFirebaseConfig: FirebaseRuntimeConfig = resolveFirebaseRuntim
 export const GOOGLE_WEB_CLIENT_ID: string =
   (process.env.NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID || '').trim() ||
   activeFirebaseConfig.oAuthClientId ||
-  '27221864581-9n8n8l9r9k38h14ini0icipokj49m9cn.apps.googleusercontent.com';
+  '888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com';
 
 const typedFirebaseConfig = activeFirebaseConfig;
 

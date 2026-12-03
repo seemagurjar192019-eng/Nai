@@ -29,7 +29,7 @@ jobs:
         env:
           NEXT_PUBLIC_APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL || secrets.NEXT_PUBLIC_APP_URL || '' }}
           NEXT_PUBLIC_FIREBASE_CONFIG: ${{ secrets.FIREBASE_CONFIG || vars.FIREBASE_CONFIG || '' }}
-          NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID || vars.GOOGLE_WEB_CLIENT_ID || '888412820160.apps.googleusercontent.com' }}
+          NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID || vars.GOOGLE_WEB_CLIENT_ID || '888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com' }}
         run: |
           set -e
           cleanup() {
@@ -105,12 +105,14 @@ jobs:
           npx cap sync android
 
       - name: Configure Firebase google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           set -e
           mkdir -p android/app
-          if [ -n "${{ secrets.GOOGLE_SERVICES_JSON }}" ]; then
-            echo "Setting google-services.json from GitHub Secret GOOGLE_SERVICES_JSON..."
-            echo "${{ secrets.GOOGLE_SERVICES_JSON }}" > android/app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Writing google-services.json from GitHub Secret GOOGLE_SERVICES_JSON..."
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
           elif [ -f "android/app/google-services.json" ]; then
             echo "Using bundled android/app/google-services.json (Project ucred-43cd3)..."
           else
@@ -132,7 +134,7 @@ jobs:
                 },
                 "oauth_client": [
                   {
-                    "client_id": "888412820160.apps.googleusercontent.com",
+                    "client_id": "888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com",
                     "client_type": 3
                   }
                 ],
@@ -145,7 +147,7 @@ jobs:
                   "appinvite_service": {
                     "other_platform_oauth_client": [
                       {
-                        "client_id": "888412820160.apps.googleusercontent.com",
+                        "client_id": "888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com",
                         "client_type": 3
                       }
                     ]
@@ -158,25 +160,15 @@ jobs:
           EOF
           fi
 
-      - name: Setup Permanent Release Keystore & Extract SHA-1 Fingerprint
-        id: keystore_setup
+      - name: Setup Permanent Release Keystore & Print SHA-1
         run: |
           set -e
           mkdir -p android/app
           KEYSTORE_PATH="android/app/release.jks"
-          KEY_PASS="${{ secrets.KEYSTORE_PASSWORD }}"
-          if [ -z "$KEY_PASS" ]; then
-            KEY_PASS="ucred_secure_release_key"
-          fi
-          ALIAS="${{ secrets.KEY_ALIAS }}"
-          if [ -z "$ALIAS" ]; then
-            ALIAS="ucred"
-          fi
+          KEY_PASS="ucred123456"
+          ALIAS="ucred"
 
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
-            echo "Restoring release.jks from GitHub Secret KEYSTORE_BASE64..."
-            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$KEYSTORE_PATH"
-          elif [ ! -f "$KEYSTORE_PATH" ]; then
+          if [ ! -f "$KEYSTORE_PATH" ]; then
             echo "Generating permanent release.jks with RSA 2048..."
             keytool -genkeypair -v \
               -keystore "$KEYSTORE_PATH" \
@@ -186,27 +178,20 @@ jobs:
               -validity 10000 \
               -storepass "$KEY_PASS" \
               -keypass "$KEY_PASS" \
-              -dname "CN=Ucred, OU=Mobile, O=Ucred, L=Delhi, ST=Delhi, C=IN"
-          else
-            echo "Using existing $KEYSTORE_PATH..."
+              -dname "CN=Ucred, OU=App, O=Ucred, L=Dabra, S=MP, C=IN"
           fi
 
-          KEYSTORE_B64=$(base64 -w 0 "$KEYSTORE_PATH" 2>/dev/null || base64 "$KEYSTORE_PATH" | tr -d '\r\n')
-          SHA1_VAL=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS" | grep -i "SHA1:" | head -n 1 | awk '{print $2}')
-          SHA256_VAL=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS" | grep -i "SHA256:" | head -n 1 | awk '{print $2}')
-
           echo "========================================================================="
-          echo "            🔐 UCRED ANDROID SIGNING & FIREBASE SETUP"
+          echo "            🔐 UCRED ANDROID SIGNING & FIREBASE SHA-1"
           echo "========================================================================="
           echo "Package Name       : com.ucred.app"
           echo "Key Alias          : $ALIAS"
           echo "Keystore Password  : $KEY_PASS"
-          echo "SHA-1 Fingerprint  : $SHA1_VAL"
-          echo "SHA-256 Fingerprint: $SHA256_VAL"
-          echo "-------------------------------------------------------------------------"
-          echo "KEYSTORE_BASE64 (Save as GitHub Secret if you want to reuse across repos):"
-          echo "$KEYSTORE_B64"
+          keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS"
           echo "========================================================================="
+
+          SHA1_VAL=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS" | grep -i "SHA1:" | head -n 1 | awk '{print $2}')
+          SHA256_VAL=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS" | grep -i "SHA256:" | head -n 1 | awk '{print $2}')
 
           if [ -n "$GITHUB_STEP_SUMMARY" ]; then
             echo "## 🔐 Android Keystore & Firebase SHA-1 Fingerprint" >> $GITHUB_STEP_SUMMARY
@@ -220,23 +205,14 @@ jobs:
             echo "| **SHA-256 Fingerprint** | \`$SHA256_VAL\` |" >> $GITHUB_STEP_SUMMARY
             echo "| **Key Alias** | \`$ALIAS\` |" >> $GITHUB_STEP_SUMMARY
             echo "| **Keystore Password** | \`$KEY_PASS\` |" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "### 📋 GitHub Secrets (Optional)" >> $GITHUB_STEP_SUMMARY
-            echo "To fix these exact credentials forever, you can add them to **Repo Settings -> Secrets and variables -> Actions**:" >> $GITHUB_STEP_SUMMARY
-            echo "- \`KEYSTORE_BASE64\`: *(Check build action logs)*" >> $GITHUB_STEP_SUMMARY
-            echo "- \`KEYSTORE_PASSWORD\`: \`$KEY_PASS\`" >> $GITHUB_STEP_SUMMARY
-            echo "- \`KEY_ALIAS\`: \`$ALIAS\`" >> $GITHUB_STEP_SUMMARY
           fi
-
-          echo "KEY_PASS=$KEY_PASS" >> $GITHUB_ENV
-          echo "ALIAS=$ALIAS" >> $GITHUB_ENV
 
       - name: Build Signed Android Release APK
         run: |
           set -e
           chmod +x android/gradlew
           cd android
-          KEYSTORE_PASSWORD="$KEY_PASS" KEY_ALIAS="$ALIAS" ./gradlew assembleRelease --no-daemon
+          KEYSTORE_PASSWORD="ucred123456" KEY_ALIAS="ucred" ./gradlew assembleRelease --stacktrace --no-daemon
           cd ..
 
           RELEASE_APK=$(find android/app/build/outputs/apk/release/ -name "*.apk" | head -n 1)
@@ -244,14 +220,8 @@ jobs:
             echo "Found Release APK at: $RELEASE_APK"
             cp "$RELEASE_APK" app-release.apk
           else
-            echo "Checking debug APK fallback..."
-            DEBUG_APK=$(find android/app/build/outputs/apk/debug/ -name "*.apk" | head -n 1)
-            if [ -n "$DEBUG_APK" ] && [ -f "$DEBUG_APK" ]; then
-              cp "$DEBUG_APK" app-release.apk
-            else
-              echo "ERROR: No APK found after assembleRelease!"
-              exit 1
-            fi
+            echo "ERROR: Release APK not found after assembleRelease!"
+            exit 1
           fi
           ls -lh app-release.apk
 
