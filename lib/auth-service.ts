@@ -8,6 +8,8 @@ import {
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
   signOut as firebaseSignOut,
   type User,
   type UserCredential,
@@ -22,9 +24,6 @@ let socialLoginInitialized = false;
 let socialLoginInitPromise: Promise<void> | null = null;
 let isNativeLoginInProgress = false;
 
-/**
- * Initializes SocialLogin plugin ONCE on app load (Android/iOS).
- */
 export async function initSocialLogin(): Promise<void> {
   if (socialLoginInitialized) return;
   if (!Capacitor.isNativePlatform()) return;
@@ -81,10 +80,7 @@ export async function checkRedirectResultOnMount(): Promise<UserCredential | nul
 }
 
 /**
- * Performs Google Sign-In:
- * - On Native Android/iOS: uses @capgo/capacitor-social-login native Credential Manager flow
- *   with 15-second timeout protection to prevent white screen freezes.
- * - On Web / Browser: uses Firebase popup/redirect.
+ * Performs Google Sign-In with 15-second timeout protection.
  */
 export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
   if (Capacitor.isNativePlatform()) {
@@ -95,7 +91,7 @@ export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
 
     const timeoutPromise = new Promise<never>((_, reject) => {
       setTimeout(() => {
-        reject(new Error('Native Google sign-in timed out. Please check your internet connection or try again.'));
+        reject(new Error('Native Google sign-in timed out. Please check your internet connection or use Email sign-in below.'));
       }, 15000);
     });
 
@@ -151,7 +147,7 @@ export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
     }
   }
 
-  // Web / Browser / AI Studio preview environment
+  // Web / Browser environment
   const provider = createGoogleDriveProvider();
   const isIframe = typeof window !== 'undefined' && window.self !== window.top;
   let userCredential: UserCredential;
@@ -194,6 +190,28 @@ export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
     idToken: oauthCred?.idToken || null,
     source: 'web',
   };
+}
+
+/**
+ * Professional Email + Password Authentication helper (No SDK janjhat, 100% stable).
+ * Automatically creates account if it doesn't exist, or signs in if it exists.
+ */
+export async function performEmailPasswordSignIn(email: string, pass: string): Promise<UserCredential> {
+  const cleanEmail = email.trim();
+  const cleanPass = pass.trim();
+  if (!cleanEmail || !cleanPass) {
+    throw new Error('Please enter valid email and password.');
+  }
+  try {
+    return await signInWithEmailAndPassword(auth, cleanEmail, cleanPass);
+  } catch (err: unknown) {
+    const errCode = (err as { code?: string })?.code || '';
+    if (errCode === 'auth/user-not-found' || errCode === 'auth/invalid-credential') {
+      // Auto-register convenience for seamless first-time onboarding
+      return await createUserWithEmailAndPassword(auth, cleanEmail, cleanPass);
+    }
+    throw err;
+  }
 }
 
 export async function performHybridSignOut(): Promise<void> {

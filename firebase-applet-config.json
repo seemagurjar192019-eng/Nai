@@ -1,11 +1,12 @@
 {
-  "projectId": "ucred-43cd3",
-  "appId": "1:888412820160:android:c8173832dc52d076f1d325",
-  "apiKey": "AIzaSyAuyYdiSedfkhNjtWVnmKF3-S0pVNDS8x0",
-  "authDomain": "ucred-43cd3.firebaseapp.com",
-  "storageBucket": "ucred-43cd3.firebasestorage.app",
-  "messagingSenderId": "888412820160",
+  "projectId": "gen-lang-client-0821936601",
+  "appId": "1:27221864581:web:ef5e77c5155df044ecb9ec",
+  "apiKey": "AIzaSyBtruSNMf8r9yuU4HauK721jKYkzgRd_o4",
+  "authDomain": "gen-lang-client-0821936601.firebaseapp.com",
+  "firestoreDatabaseId": "ucred",
+  "storageBucket": "gen-lang-client-0821936601.firebasestorage.app",
+  "messagingSenderId": "27221864581",
   "measurementId": "",
-  "oAuthClientId": "888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com",
+  "oAuthClientId": "27221864581-9n8n8l9r9k38h14ini0icipokj49m9cn.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }
