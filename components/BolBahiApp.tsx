@@ -2761,12 +2761,12 @@ function BolBahiAppInner() {
     personaPrefs.categories.filter((c) => !isPersonaComingSoon(c)).length > 1;
   const mainTopPaddingClass =
     hasForegroundOverlay || personaOnboardingOpen
-      ? 'pt-[max(12px,var(--safe-top))]'
+      ? 'pt-[max(12px,env(safe-area-inset-top,12px))]'
       : searchOpen
-        ? 'pt-[76px]'
+        ? 'pt-[82px]'
         : hasMultiModeStrip
-          ? 'pt-[116px]'
-          : 'pt-[74px]';
+          ? 'pt-[124px]'
+          : 'pt-[80px]';
 
   return (
     <div

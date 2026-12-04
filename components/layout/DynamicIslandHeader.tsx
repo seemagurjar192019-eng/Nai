@@ -191,7 +191,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
       }
       transition={getChromeGlideTransition(effectiveHeaderVisible)}
       style={{ pointerEvents: effectiveHeaderVisible ? 'auto' : 'none' }}
-      className="no-print ios-progressive-header absolute top-0 inset-x-0 z-30 w-full px-4 lg:px-6 pt-[max(10px,var(--safe-top))] pb-2 bg-transparent will-change-transform"
+      className="no-print ios-progressive-header absolute top-0 inset-x-0 z-30 w-full px-3.5 sm:px-6 pt-[max(12px,env(safe-area-inset-top,12px))] pb-2 bg-transparent will-change-transform"
     >
       {scrollProgress && !showFocusSearchBar && (
         <motion.div
