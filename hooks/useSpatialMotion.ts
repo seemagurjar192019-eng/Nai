@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, type RefObject } from 'react';
+import { useCallback, useState, useRef, type RefObject } from 'react';
 import {
   useMotionValueEvent,
   useScroll,
@@ -9,9 +9,15 @@ import {
   useVelocity,
   type MotionValue,
 } from 'framer-motion';
+import {
+  INITIAL_SCROLL_CHROME_STATE,
+  reduceScrollChromeState,
+  type ScrollChromeState,
+} from '@/lib/scroll-chrome';
 
 export interface SpatialMotionValues {
   scrollY: MotionValue<number>;
+  scrollYProgress: MotionValue<number>;
   heroOpacity: MotionValue<number>;
   heroScale: MotionValue<number>;
   heroY: MotionValue<number>;
@@ -25,53 +31,51 @@ export interface SpatialMotionValues {
   /** Fires only at the 84px threshold boundary — never continuously on scroll */
   isHeroDocked: boolean;
   isHeaderVisible: boolean;
+  showScrollToTop: boolean;
+  forceShowChrome: () => void;
 }
 
 const DOCK_THRESHOLD_PX = 84;
-const HIDE_SCROLL_MIN_Y = 96;
-const HIDE_DELTA_ACCUM_PX = 20;
-const SHOW_DELTA_ACCUM_PX = -12;
 
 /**
  * 60fps GPU-Accelerated iOS 27 Scroll & Depth Motion Engine.
- * Includes directional hysteresis so micro-jitter never causes abrupt header/dock popping.
+ * Includes directional YouTube-style hysteresis so micro-jitter never causes abrupt header/dock popping.
  */
 export function useSpatialMotion(
   scrollContainerRef: RefObject<HTMLElement | null>
 ): SpatialMotionValues {
-  const { scrollY } = useScroll({ container: scrollContainerRef });
+  const { scrollY, scrollYProgress } = useScroll({ container: scrollContainerRef });
   const [isHeroDocked, setIsHeroDocked] = useState(false);
   const [isHeaderVisible, setIsHeaderVisible] = useState(true);
-  const lastScrollYRef = useRef(0);
-  const directionalAccumRef = useRef(0);
+  const [showScrollToTop, setShowScrollToTop] = useState(false);
+  const chromeStateRef = useRef<ScrollChromeState>(INITIAL_SCROLL_CHROME_STATE);
+
+  const forceShowChrome = useCallback(() => {
+    const currentY = scrollContainerRef.current?.scrollTop ?? 0;
+    chromeStateRef.current = {
+      lastScrollY: currentY,
+      directionalAccum: 0,
+      isChromeVisible: true,
+      showScrollToTop: currentY > 280,
+    };
+    setIsHeaderVisible(true);
+    setShowScrollToTop(currentY > 280);
+  }, [scrollContainerRef]);
 
   useMotionValueEvent(scrollY, 'change', (latest) => {
     const nextDocked = latest >= DOCK_THRESHOLD_PX;
     setIsHeroDocked((prev) => (prev === nextDocked ? prev : nextDocked));
 
-    const prev = lastScrollYRef.current;
-    const diff = latest - prev;
-    lastScrollYRef.current = latest;
-
-    if (latest <= 36) {
-      directionalAccumRef.current = 0;
-      setIsHeaderVisible(true);
-      return;
-    }
-
-    if (diff === 0) return;
-
-    // Reset accumulator when scroll direction flips so tiny bounce/jitter is ignored
-    if ((diff > 0 && directionalAccumRef.current < 0) || (diff < 0 && directionalAccumRef.current > 0)) {
-      directionalAccumRef.current = 0;
-    }
-    directionalAccumRef.current += diff;
-
-    if (directionalAccumRef.current >= HIDE_DELTA_ACCUM_PX && latest > HIDE_SCROLL_MIN_Y) {
-      setIsHeaderVisible(false);
-    } else if (directionalAccumRef.current <= SHOW_DELTA_ACCUM_PX) {
-      setIsHeaderVisible(true);
-    }
+    const nextChrome = reduceScrollChromeState(chromeStateRef.current, {
+      scrollY: latest,
+    });
+    chromeStateRef.current = nextChrome;
+    setIsHeaderVisible((prev) =>
+      prev === nextChrome.isChromeVisible ? prev : nextChrome.isChromeVisible
+    );
+    setShowScrollToTop((prev) =>
+      prev === nextChrome.showScrollToTop ? prev : nextChrome.showScrollToTop
+    );
   });
 
   // iOS 27 Collapsing Large Title (0px -> 56px)
@@ -96,6 +100,7 @@ export function useSpatialMotion(
 
   return {
     scrollY,
+    scrollYProgress,
     heroOpacity,
     heroScale,
     heroY,
@@ -108,5 +113,7 @@ export function useSpatialMotion(
     jellySkew,
     isHeroDocked,
     isHeaderVisible,
+    showScrollToTop,
+    forceShowChrome,
   };
 }

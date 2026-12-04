@@ -16,6 +16,7 @@ import {
   Building,
 } from 'lucide-react';
 import { useBackStack } from '@/hooks/useBackStack';
+import { IOS26_SPRING, useModalDepthRegistration } from '@/src/components/LiquidGlassSystem';
 
 interface TermsAndPrivacyModalProps {
   open: boolean;
@@ -35,24 +36,31 @@ export const TermsAndPrivacyModal: React.FC<TermsAndPrivacyModalProps> = ({
   useBackStack(open, () => {
     onClose();
   });
+  useModalDepthRegistration(open);
 
   if (!open) return null;
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-0 sm:p-4">
-        <motion.div
-          initial={{ opacity: 0, y: 24, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 20, scale: 0.98 }}
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="w-full max-w-2xl h-[100dvh] sm:h-[90vh] bg-[var(--app-bg)] text-[var(--ink)] sm:rounded-[28px] border border-[var(--surface-border)] shadow-2xl flex flex-col overflow-hidden select-text"
-        >
+      <>
+        <div
+          onClick={onClose}
+          className="fixed inset-0 z-[118] ios-glass-scrim"
+        />
+        <div className="fixed inset-0 z-[120] pointer-events-none flex items-center justify-center p-0 sm:p-4">
+          <motion.div
+            initial={{ opacity: 0, y: 24, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.98 }}
+            transition={IOS26_SPRING}
+            onClick={(e) => e.stopPropagation()}
+            className="pointer-events-auto w-full max-w-2xl h-[100dvh] sm:h-[90vh] ios-glass-sheet text-[var(--ink)] sm:rounded-[32px] flex flex-col overflow-hidden select-text"
+          >
           {/* Header Bar */}
-          <div className="p-4 sm:px-6 border-b border-[var(--surface-border)] flex items-center justify-between gap-3 shrink-0 pt-safe bg-[var(--surface)]">
+          <div className="p-4 sm:px-6 border-b border-[var(--surface-border)] flex items-center justify-between gap-3 shrink-0 pt-safe ios-progressive-header bg-transparent">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] flex items-center justify-center text-[var(--ink)]">
-                <Scale className="w-5 h-5 stroke-[1.8]" />
+              <div className="w-9 h-9 rounded-xl ios-liquid-glass-regular flex items-center justify-center text-[var(--ink)]">
+                <Scale className="w-5 h-5" strokeWidth={1.6} />
               </div>
               <div>
                 <h2 className="font-display text-base sm:text-lg font-bold tracking-tight text-[var(--ink)]">
@@ -68,42 +76,42 @@ export const TermsAndPrivacyModal: React.FC<TermsAndPrivacyModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close legal documents"
-              className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] active:scale-[0.965] transition"
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5" strokeWidth={1.6} />
             </button>
           </div>
 
           {/* Segment Toggle */}
-          <div className="px-4 sm:px-6 pt-3 pb-2 border-b border-[var(--surface-border)] bg-[var(--surface-subtle)] flex items-center gap-2 shrink-0">
+          <div className="px-4 sm:px-6 pt-3 pb-2 border-b border-[var(--surface-border)] bg-transparent flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setTab('terms')}
-              className={`flex-1 min-h-[38px] rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 ${
+              className={`flex-1 min-h-[38px] rounded-xl text-xs sm:text-sm font-bold active:scale-[0.965] transition flex items-center justify-center gap-1.5 ${
                 tab === 'terms'
-                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs border border-[var(--glass-border)]'
+                  ? 'ios-liquid-glass-thick text-[var(--ink)] shadow-xs'
                   : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
               }`}
             >
-              <FileText className="w-3.5 h-3.5" />
+              <FileText className="w-3.5 h-3.5" strokeWidth={1.6} />
               <span>Terms of Service</span>
             </button>
             <button
               type="button"
               onClick={() => setTab('privacy')}
-              className={`flex-1 min-h-[38px] rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 ${
+              className={`flex-1 min-h-[38px] rounded-xl text-xs sm:text-sm font-bold active:scale-[0.965] transition flex items-center justify-center gap-1.5 ${
                 tab === 'privacy'
-                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs border border-[var(--glass-border)]'
+                  ? 'ios-liquid-glass-thick text-[var(--ink)] shadow-xs'
                   : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
               }`}
             >
-              <ShieldCheck className="w-3.5 h-3.5" />
+              <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.6} />
               <span>Privacy Policy (DPDP 2023)</span>
             </button>
           </div>
 
           {/* Scrollable Legal Clauses */}
-          <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-5 space-y-6 text-xs sm:text-[13px] leading-relaxed text-[var(--ink)] overscroll-contain">
+          <div className="flex-1 overflow-y-auto ios-bounce-scroll px-4 sm:px-8 py-5 space-y-6 text-xs sm:text-[13px] leading-relaxed text-[var(--ink)] overscroll-contain">
             {tab === 'terms' ? (
               <div className="space-y-6">
                 <div className="rounded-2xl p-4 bg-[var(--surface-subtle)] border border-[var(--glass-border)] space-y-1.5">
@@ -309,7 +317,7 @@ export const TermsAndPrivacyModal: React.FC<TermsAndPrivacyModalProps> = ({
           </div>
 
           {/* Modal Footer */}
-          <div className="p-3.5 sm:px-6 border-t border-[var(--surface-border)] bg-[var(--surface)] flex items-center justify-between gap-3 shrink-0 pb-safe">
+          <div className="p-3.5 sm:px-6 border-t border-[var(--surface-border)] bg-transparent flex items-center justify-between gap-3 shrink-0 pb-safe">
             <span className="text-[11px] font-medium text-[var(--ink-muted)]">
               Ucred Legal Compliance v1.0
             </span>
@@ -317,7 +325,7 @@ export const TermsAndPrivacyModal: React.FC<TermsAndPrivacyModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="min-h-[40px] px-4 rounded-full bg-[var(--surface-subtle)] text-[var(--ink)] text-xs font-bold active:scale-95 transition"
+                className="min-h-[40px] px-4 rounded-full ios-liquid-glass-regular text-[var(--ink)] text-xs font-bold active:scale-[0.965] transition"
               >
                 Close
               </button>
@@ -328,15 +336,16 @@ export const TermsAndPrivacyModal: React.FC<TermsAndPrivacyModalProps> = ({
                     onAgreeAndContinue();
                     onClose();
                   }}
-                  className="min-h-[40px] px-5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-extrabold active:scale-95 transition"
+                  className="min-h-[40px] px-5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-extrabold active:scale-[0.965] transition"
                 >
                   Agree &amp; Continue
                 </button>
               )}
             </div>
           </div>
-        </motion.div>
-      </div>
+          </motion.div>
+        </div>
+      </>
     </AnimatePresence>
   );
 };

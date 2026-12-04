@@ -21,8 +21,10 @@ import { openExternalNativeUrl } from '@/lib/native-permissions';
 import type { AccountKind, LanguageCode, LedgerAccount } from '@/types';
 import { haptics } from '@/utils/haptics';
 import { useBackStack } from '@/hooks/useBackStack';
+import { SegmentedGlassStrip } from '@/src/components/LiquidGlassSystem';
 import { DetentSheetOverlay } from '../motion/DetentSheetOverlay';
 import { OdometerNumber } from '../motion/OdometerNumber';
+import { SmoothListContainer, SmoothListItem } from '../motion/SmoothListContainer';
 import { SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
 
 export interface AgricultureDealersViewProps {
@@ -172,13 +174,17 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
           </div>
 
           <motion.button
-            whileTap={{ scale: 0.96 }}
+            whileTap={{ scale: 0.965 }}
             transition={SNAPPY_SPRING}
             type="button"
-            onClick={openAdd}
-            className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tactile-key-primary"
+            onPointerDown={(e) => haptics.pointerTap(e)}
+            onClick={(e) => {
+              haptics.clickFallbackTap(e.detail);
+              openAdd();
+            }}
+            className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tactile-key-primary will-change-transform"
           >
-            <Plus className="w-4 h-4 shrink-0" />
+            <Plus className="w-4 h-4 shrink-0" strokeWidth={1.6} />
             <span>{copy.add}</span>
           </motion.button>
         </div>
@@ -189,7 +195,11 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
               {copy.receivable}
             </p>
             <p className="text-base font-extrabold text-[var(--debit-green)] mt-0.5 truncate">
-              {masked(summary.youWillGet)}
+              <OdometerNumber
+                value={summary.youWillGet}
+                hidden={hideBalance}
+                compact={summary.youWillGet >= 100000}
+              />
             </p>
           </div>
           <div className="min-w-0">
@@ -197,44 +207,38 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
               {copy.payable}
             </p>
             <p className="text-base font-extrabold text-[var(--credit-red)] mt-0.5 truncate">
-              {masked(summary.youWillGive)}
+              <OdometerNumber
+                value={summary.youWillGive}
+                hidden={hideBalance}
+                compact={summary.youWillGive >= 100000}
+              />
             </p>
           </div>
         </div>
       </div>
 
       {/* FILTER BAR */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-        {(
-          [
-            { id: 'all', label: copy.all },
-            { id: 'get', label: copy.receivable },
-            { id: 'give', label: copy.payable },
-            { id: 'settled', label: copy.settled },
-          ] as Array<{ id: DealerFilter; label: string }>
-        ).map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => {
-              setFilter(tab.id);
-              try {
-                window.sessionStorage.setItem(DEALER_FILTER_KEY, tab.id);
-              } catch {
-                // ignore storage errors
-              }
-              haptics.tap();
-            }}
-            className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition ${
-              filter === tab.id
-                ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <SegmentedGlassStrip
+        ariaLabel="Filter dealers and buyers"
+        items={[
+          { id: 'all', label: copy.all },
+          { id: 'get', label: copy.receivable },
+          { id: 'give', label: copy.payable },
+          { id: 'settled', label: copy.settled },
+        ]}
+        activeId={filter}
+        onSelect={(tabId) => {
+          setFilter(tabId);
+          try {
+            window.sessionStorage.setItem(DEALER_FILTER_KEY, tabId);
+          } catch {
+            // ignore storage errors
+          }
+        }}
+        layoutId="agriDealersFilterPill"
+        variant="pills"
+        scrollMask
+      />
 
       {/* LIST */}
       {filtered.length === 0 ? (
@@ -270,7 +274,7 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
           )}
         </div>
       ) : (
-        <div className="space-y-2">
+        <SmoothListContainer className="space-y-2">
           {filtered.map((acc) => {
             const isGet = acc.balance > 0;
             const isGive = acc.balance < 0;
@@ -288,22 +292,21 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
             const whatsappUrl = buildWhatsAppUrl(acc.phone || '', reminderText);
 
             return (
-              <div
-                key={acc.id}
-                className="rounded-[20px] ios27-ceramic-tile px-4 py-3.5 space-y-2.5"
-              >
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    haptics.tap();
-                    onSelectAccount(acc);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') onSelectAccount(acc);
-                  }}
-                  className="flex items-center justify-between gap-3 cursor-pointer"
-                >
+              <SmoothListItem key={acc.id}>
+                <div className="rounded-[20px] ios27-ceramic-tile px-4 py-3.5 space-y-2.5">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onPointerDown={(e) => haptics.pointerTap(e)}
+                    onClick={(e) => {
+                      haptics.clickFallbackTap(e.detail);
+                      onSelectAccount(acc);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') onSelectAccount(acc);
+                    }}
+                    className="flex items-center justify-between gap-3 cursor-pointer"
+                  >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <p className="text-sm font-extrabold text-[var(--ink)] truncate">
@@ -356,8 +359,9 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--glass-border)]">
                   <button
                     type="button"
-                    onClick={() => {
-                      haptics.tap();
+                    onPointerDown={(e) => haptics.pointerTap(e)}
+                    onClick={(e) => {
+                      haptics.clickFallbackTap(e.detail);
                       onSelectAccount(acc);
                     }}
                     className="min-h-[32px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-bold text-[var(--ink)]"
@@ -368,8 +372,9 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
                     {acc.phone && (
                       <button
                         type="button"
-                        onClick={() => {
-                          haptics.tap();
+                        onPointerDown={(e) => haptics.pointerTap(e)}
+                        onClick={(e) => {
+                          haptics.clickFallbackTap(e.detail);
                           void openExternalNativeUrl(`tel:${acc.phone}`);
                         }}
                         aria-label={`${copy.call} ${acc.name}`}
@@ -381,8 +386,9 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
                     {acc.balance !== 0 && (
                       <button
                         type="button"
-                        onClick={() => {
-                          haptics.tap();
+                        onPointerDown={(e) => haptics.pointerTap(e)}
+                        onClick={(e) => {
+                          haptics.clickFallbackTap(e.detail);
                           void openExternalNativeUrl(whatsappUrl);
                         }}
                         aria-label={`${copy.remind} ${acc.name}`}
@@ -395,9 +401,10 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
                   </div>
                 </div>
               </div>
+              </SmoothListItem>
             );
           })}
-        </div>
+        </SmoothListContainer>
       )}
 
       {/* ADD DEALER / BUYER MODAL */}

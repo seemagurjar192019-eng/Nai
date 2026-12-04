@@ -1,36 +1,30 @@
+import { APPLE_INTERACTIVE_SPRING } from '@/lib/motion-physics';
+
+export { APPLE_INTERACTIVE_SPRING };
+
 export const APPLE_EASE = [0.22, 1, 0.36, 1] as const;
 
-export const SPATIAL_SPRING = {
+export const SPATIAL_SPRING = APPLE_INTERACTIVE_SPRING;
+
+export const SNAPPY_SPRING = APPLE_INTERACTIVE_SPRING;
+
+export const GENTLE_SPRING = {
   type: 'spring' as const,
-  stiffness: 380,
+  stiffness: 360,
   damping: 30,
   mass: 0.8,
 };
 
-export const SNAPPY_SPRING = {
-  type: 'spring' as const,
-  stiffness: 480,
-  damping: 28,
-  mass: 0.7,
-};
-
-export const GENTLE_SPRING = {
-  type: 'spring' as const,
-  stiffness: 300,
-  damping: 30,
-  mass: 0.9,
-};
-
 export const BOUNCY_SPRING = {
   type: 'spring' as const,
-  stiffness: 520,
-  damping: 24,
-  mass: 0.75,
+  stiffness: 560,
+  damping: 26,
+  mass: 0.65,
 };
 
 export const SPATIAL_TRANSITION = {
   layout: SPATIAL_SPRING,
-  opacity: { duration: 0.18, ease: APPLE_EASE },
+  opacity: { duration: 0.16, ease: APPLE_EASE },
 };
 
 /**
@@ -42,30 +36,30 @@ export function getChromeGlideTransition(visible: boolean) {
   return {
     y: {
       type: 'spring' as const,
-      stiffness: visible ? 290 : 240,
-      damping: visible ? 28 : 30,
-      mass: 0.88,
+      stiffness: visible ? 340 : 280,
+      damping: visible ? 30 : 32,
+      mass: 0.78,
     },
     opacity: {
-      duration: visible ? 0.18 : 0.22,
-      delay: visible ? 0 : 0.08,
+      duration: visible ? 0.16 : 0.2,
+      delay: visible ? 0 : 0.06,
       ease: APPLE_EASE,
     },
   };
 }
 
 export const TAB_PAGE_TRANSITION = {
-  duration: 0.2,
+  duration: 0.18,
   ease: APPLE_EASE,
 };
 
 export const TACTILE_TAP_ANIMATION = {
-  scale: 0.96,
+  scale: 0.965,
   transition: SNAPPY_SPRING,
 };
 
 export const ICON_TAP_ANIMATION = {
-  scale: 0.92,
+  scale: 0.91,
   transition: SNAPPY_SPRING,
 };
 
@@ -78,6 +72,11 @@ export function getSpatialLayoutId(prefix: string, id: string | number): string 
   return `spatial-${prefix}-${id}`;
 }
 
-export function calculateStaggerDelay(idx: number, maxCap = 8, step = 0.02): number {
+export function calculateStaggerDelay(idx: number, maxCap = 8, step = 0.018): number {
   return Math.min(idx, maxCap) * step;
 }
+
+export function isPrimaryPointerDown(e: { button?: number; pointerType?: string }): boolean {
+  return e.pointerType !== 'mouse' || e.button === 0 || e.button === undefined;
+}
+

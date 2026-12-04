@@ -9,6 +9,7 @@ import {
   Bell,
   BookOpen,
   Building2,
+  Camera,
   Check,
   ChevronRight,
   Copy,
@@ -87,9 +88,15 @@ import {
   setHapticsEnabled,
   setSoundEnabled,
 } from '@/utils/haptics';
+import {
+  dispatchIslandToast,
+} from '@/src/components/LiquidGlassSystem';
 import { DetentSheetOverlay } from './motion/DetentSheetOverlay';
+import { PhotoPickerSheet } from './motion/PhotoPickerSheet';
+import { ProfileAvatar } from './motion/ProfileAvatar';
 import { APPLE_EASE, SNAPPY_SPRING, SPATIAL_SPRING } from './motion/SpatialMotionEngine';
 import { PWAInstallButton } from './PwaControls';
+import { normalizeIndianPhoneInput } from '@/lib/ux-helpers';
 
 export type SecondaryRoute =
   | 'settings'
@@ -133,8 +140,9 @@ function SpringSwitch({
     >
       <motion.span
         layout={!prefersReducedMotion}
+        whileTap={prefersReducedMotion ? undefined : { scaleX: 1.18, scaleY: 0.92 }}
         transition={SEG_SPRING}
-        className="w-6 h-6 rounded-full bg-white shadow-sm"
+        className="w-6 h-6 rounded-full bg-white shadow-sm will-change-transform"
       />
     </span>
   );
@@ -199,6 +207,8 @@ interface SettingsViewProps {
   onOpenLegal?: (tab?: 'terms' | 'privacy') => void;
   sunlightMode?: boolean;
   onToggleSunlightMode?: () => void;
+  profilePhoto?: string;
+  onSaveProfilePhoto?: (dataUrl: string) => Promise<void> | void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -247,6 +257,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLogout,
   sunlightMode = false,
   onToggleSunlightMode,
+  profilePhoto,
+  onSaveProfilePhoto,
 }) => {
   const [activeSheet, setActiveSheet] = useState<
     | null
@@ -257,6 +269,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     | 'support'
     | 'clear-data'
     | 'delete-account'
+    | 'photo'
   >(null);
 
   const [phoneInput, setPhoneInput] = useState(mobileNumber);
@@ -276,6 +289,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [lastBackupAtIso, setLastBackupAtIso] = useState<string | null>(() => getLastBackupAt());
   const [recoveryKeyValue, setRecoveryKeyValue] = useState('');
   const [recoveryCopied, setRecoveryCopied] = useState(false);
+  const [upiCopied, setUpiCopied] = useState(false);
   const restoreRef = useRef<HTMLInputElement | null>(null);
 
   const isHi = language === 'hi';
@@ -328,6 +342,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const flash = (msg: string) => {
     setErrorMsg('');
     setStatusMsg(msg);
+    dispatchIslandToast({ kind: 'info', title: msg });
     setTimeout(() => setStatusMsg(''), 3000);
   };
 
@@ -396,7 +411,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {statusMsg && (
-          <span className="text-xs font-bold px-3 py-1.5 rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)]">
+          <span className="text-xs font-bold px-3 py-1.5 rounded-full ios-liquid-glass-tinted-jama text-[var(--debit-green)]">
             {statusMsg}
           </span>
         )}
@@ -405,121 +420,178 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-2xl bg-[var(--credit-tint)] px-4 py-3 text-xs font-bold text-[var(--credit-red)] flex items-center justify-between gap-2"
+          className="rounded-2xl ios-liquid-glass-tinted-udhar px-4 py-3 text-xs font-bold text-[var(--credit-red)] flex items-center justify-between gap-2"
         >
           <span>{errorMsg}</span>
           <button
             type="button"
             onClick={() => setErrorMsg('')}
             aria-label={copy.close}
-            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center"
+            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center active:scale-[0.965] transition"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" strokeWidth={1.6} />
           </button>
         </div>
       )}
 
       {/* Identity, Theme & Feedback Card */}
       <section className="ios27-inset-group rounded-[24px] p-3.5 space-y-3">
-        <button
-          type="button"
-          onClick={() => {
-            haptics.tap();
-            if (!isBackupSignedIn && onOpenCloudSync) {
-              onOpenCloudSync();
-            } else {
-              setSheetError('');
-              setRecoveryKeyValue('');
-              setRecoveryCopied(false);
-              setActiveSheet('account');
-            }
-          }}
-          className="w-full flex items-center justify-between gap-3 text-left active:scale-[0.99] transition"
-        >
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-11 h-11 rounded-full bg-[var(--ink)] text-[var(--surface)] font-display font-extrabold text-base flex items-center justify-center shrink-0">
-              {(displayShopName || 'U').charAt(0).toUpperCase()}
-            </div>
-            <div className="min-w-0">
-              <p className="font-display text-base font-extrabold text-[var(--ink)] truncate">
-                {displayShopName}
-              </p>
-              <p className="text-xs font-semibold text-[var(--ink-muted)] truncate">
-                {isBackupSignedIn
-                  ? `${isHi ? 'Gmail बैकअप' : 'Gmail Backup'}${maskedIdentity ? ` · ${maskedIdentity}` : ''}`
-                  : isHi
-                    ? 'फोन में सेव · Gmail बैकअप जोड़ें'
-                    : 'Saved on Phone · Add Gmail Backup'}
-              </p>
-            </div>
-          </div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3.5 min-w-0 flex-1">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.94 }}
+              transition={SNAPPY_SPRING}
+              aria-label={isHi ? 'प्रोफ़ाइल फोटो बदलें' : 'Change profile photo'}
+              onClick={() => {
+                if (!onSaveProfilePhoto) return;
+                haptics.tap();
+                setSheetError('');
+                setActiveSheet('photo');
+              }}
+              className="relative shrink-0 rounded-full focus:outline-none focus:ring-2 focus:ring-[var(--brand)] will-change-transform"
+            >
+              <ProfileAvatar
+                src={profilePhoto || business.logoImage}
+                name={displayShopName}
+                sizeClass="w-12 h-12 ring-1 ring-[var(--glass-border)]"
+                textClass="text-base"
+                monochromeFallback
+                pulseOnUpdate
+              />
+              {onSaveProfilePhoto && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] border border-[var(--surface)] flex items-center justify-center shadow-sm"
+                >
+                  <Camera className="w-2.5 h-2.5" strokeWidth={2.2} />
+                </span>
+              )}
+            </motion.button>
 
-          <span className="inline-flex items-center gap-1 text-xs font-bold text-[var(--ink)] shrink-0">
-            <span>{isBackupSignedIn ? copy.backup : isHi ? 'जोड़ें' : 'Connect'}</span>
-            <ChevronRight className="w-4 h-4 text-[var(--ink-muted)]" />
-          </span>
-        </button>
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                if (!isBackupSignedIn && onOpenCloudSync) {
+                  onOpenCloudSync();
+                } else {
+                  setSheetError('');
+                  setRecoveryKeyValue('');
+                  setRecoveryCopied(false);
+                  setActiveSheet('account');
+                }
+              }}
+              className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition"
+            >
+              <div className="min-w-0">
+                <p className="font-display text-base font-extrabold text-[var(--ink)] truncate">
+                  {displayShopName}
+                </p>
+                <p className="text-xs font-semibold text-[var(--ink-muted)] truncate">
+                  {isBackupSignedIn
+                    ? `${isHi ? 'Gmail बैकअप' : 'Gmail Backup'}${maskedIdentity ? ` · ${maskedIdentity}` : ''}`
+                    : isHi
+                      ? 'फोन में सेव · Gmail बैकअप जोड़ें'
+                      : 'Saved on Phone · Add Gmail Backup'}
+                </p>
+              </div>
+
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-[var(--ink)] shrink-0">
+                <span>{isBackupSignedIn ? copy.backup : isHi ? 'जोड़ें' : 'Connect'}</span>
+                <ChevronRight className="w-4 h-4 text-[var(--ink-muted)]" />
+              </span>
+            </button>
+          </div>
+        </div>
 
         {/* Compact Light/Dark Switch + Single Sound & Haptics Toggle */}
         <div className="pt-2.5 border-t border-[var(--glass-border)] flex flex-wrap items-center justify-between gap-2">
           <div
             role="group"
             aria-label={copy.themeLabel}
-            className="grid grid-cols-2 rounded-xl bg-[var(--surface-subtle)] p-0.5 border border-[var(--glass-border)] shrink-0"
+            className="relative grid grid-cols-2 rounded-xl bg-[var(--surface-subtle)] p-0.5 border border-[var(--glass-border)] shrink-0"
           >
-            <button
+            <motion.button
               type="button"
-              onClick={() => {
-                haptics.tap();
+              whileTap={{ scale: 0.965 }}
+              transition={SEG_SPRING}
+              onPointerDown={(e) => haptics.pointerSelect(e)}
+              onClick={(e) => {
+                haptics.clickFallbackSelect(e.detail);
                 void onChangeAppearance('light');
                 flash(isHi ? 'लाइट थीम' : 'Light theme');
               }}
-              className={`min-h-[36px] px-2.5 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
-                !isDarkActive
-                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
-                  : 'text-[var(--ink-muted)]'
+              className={`relative min-h-[36px] px-2.5 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors will-change-transform ${
+                !isDarkActive ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
               }`}
             >
-              <Sun className="w-3.5 h-3.5 shrink-0" />
-              <span>{copy.light}</span>
-            </button>
-            <button
+              {!isDarkActive && (
+                <motion.span
+                  layoutId="settingsAppearancePill"
+                  transition={SEG_SPRING}
+                  className="absolute inset-0 rounded-[10px] bg-[var(--surface)] shadow-xs will-change-transform"
+                />
+              )}
+              <Sun className="relative z-10 w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
+              <span className="relative z-10">{copy.light}</span>
+            </motion.button>
+            <motion.button
               type="button"
-              onClick={() => {
-                haptics.tap();
+              whileTap={{ scale: 0.965 }}
+              transition={SEG_SPRING}
+              onPointerDown={(e) => haptics.pointerSelect(e)}
+              onClick={(e) => {
+                haptics.clickFallbackSelect(e.detail);
                 void onChangeAppearance('dark');
                 flash(isHi ? 'डार्क थीम' : 'Dark theme');
               }}
-              className={`min-h-[36px] px-2.5 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
-                isDarkActive
-                  ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
-                  : 'text-[var(--ink-muted)]'
+              className={`relative min-h-[36px] px-2.5 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors will-change-transform ${
+                isDarkActive ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
               }`}
             >
-              <Moon className="w-3.5 h-3.5 shrink-0" />
-              <span>{copy.dark}</span>
-            </button>
+              {isDarkActive && (
+                <motion.span
+                  layoutId="settingsAppearancePill"
+                  transition={SEG_SPRING}
+                  className="absolute inset-0 rounded-[10px] bg-[var(--surface)] shadow-xs will-change-transform"
+                />
+              )}
+              <Moon className="relative z-10 w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
+              <span className="relative z-10">{copy.dark}</span>
+            </motion.button>
           </div>
 
-          <button
+          <motion.button
             type="button"
             role="switch"
             aria-checked={feedbackActive}
-            onClick={toggleSoundAndHaptics}
-            className={`min-h-[38px] px-2.5 rounded-xl border text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 ${
+            whileTap={{ scale: 0.965 }}
+            transition={SEG_SPRING}
+            onPointerDown={(e) => {
+              if (!feedbackActive) return;
+              haptics.pointerTap(e);
+            }}
+            onClick={(e) => {
+              if (e.detail === 0 && feedbackActive) haptics.tap();
+              toggleSoundAndHaptics();
+            }}
+            className={`min-h-[38px] px-2.5 rounded-xl border text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors will-change-transform ${
               feedbackActive
                 ? 'bg-[var(--surface)] border-[var(--glass-border)] text-[var(--ink)] shadow-xs'
                 : 'bg-[var(--surface-subtle)] border-transparent text-[var(--ink-muted)]'
             }`}
           >
-            <Volume2 className="w-3.5 h-3.5 shrink-0" />
+            <Volume2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
             <span>{isHi ? 'आवाज़' : 'Sound & Haptics'}</span>
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
+            <motion.span
+              animate={{ scale: feedbackActive ? 1.12 : 0.9 }}
+              transition={SEG_SPRING}
+              className={`w-2 h-2 rounded-full shrink-0 will-change-transform ${
                 feedbackActive ? 'bg-[var(--debit-green)]' : 'bg-[var(--ink-muted)]/40'
               }`}
             />
-          </button>
+          </motion.button>
         </div>
       </section>
 
@@ -530,7 +602,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <section className="ios27-inset-group rounded-[24px] p-3.5 flex items-center justify-between gap-3">
             <span className="flex items-center gap-3 min-w-0">
               <span className="w-8 h-8 rounded-[9px] bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
-                <Globe className="w-4 h-4" />
+                <Globe className="w-4 h-4" strokeWidth={1.6} />
               </span>
               <span className="text-sm font-semibold text-[var(--ink)] truncate">
                 {isHi ? 'ऐप की भाषा' : 'App Language'}
@@ -539,7 +611,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div
               role="group"
               aria-label={copy.languageLabel}
-              className="grid grid-cols-2 rounded-xl bg-[var(--surface-subtle)] p-0.5 border border-[var(--glass-border)] shrink-0"
+              className="relative grid grid-cols-2 rounded-xl bg-[var(--surface-subtle)] p-0.5 border border-[var(--glass-border)] shrink-0"
             >
               {(
                 [
@@ -549,22 +621,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               ).map((opt) => {
                 const active = language === opt.id;
                 return (
-                  <button
+                  <motion.button
                     key={opt.id}
                     type="button"
-                    onClick={() => {
-                      haptics.tap();
+                    whileTap={{ scale: 0.965 }}
+                    transition={SEG_SPRING}
+                    onPointerDown={(e) => haptics.pointerSelect(e)}
+                    onClick={(e) => {
+                      haptics.clickFallbackSelect(e.detail);
                       void onChangeLanguage(opt.id);
                       flash(opt.id === 'hi' ? 'भाषा: हिंदी' : 'Language: English');
                     }}
-                    className={`min-h-[34px] px-3 rounded-[10px] text-xs font-extrabold whitespace-nowrap transition ${
-                      active
-                        ? 'bg-[var(--surface)] text-[var(--ink)] shadow-xs'
-                        : 'text-[var(--ink-muted)]'
+                    className={`relative min-h-[34px] px-3 rounded-[10px] text-xs font-extrabold whitespace-nowrap transition-colors will-change-transform ${
+                      active ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
                     }`}
                   >
-                    {opt.label}
-                  </button>
+                    {active && (
+                      <motion.span
+                        layoutId="settingsLanguagePill"
+                        transition={SEG_SPRING}
+                        className="absolute inset-0 rounded-[10px] bg-[var(--surface)] shadow-xs will-change-transform"
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                  </motion.button>
                 );
               })}
             </div>
@@ -689,8 +769,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               role="switch"
               aria-checked={sunlightMode}
-              onClick={() => {
-                haptics.tap();
+              onPointerDown={(e) => haptics.pointerSelect(e)}
+              onClick={(e) => {
+                haptics.clickFallbackSelect(e.detail);
                 onToggleSunlightMode();
                 flash(
                   isHi
@@ -706,7 +787,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               <span className="flex items-center gap-3 min-w-0">
                 <span className="w-8 h-8 rounded-[9px] bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
-                  <Sun className="w-4 h-4" />
+                  <Sun className="w-4 h-4" strokeWidth={1.6} />
                 </span>
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold text-[var(--ink)] truncate">
@@ -758,9 +839,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               role="switch"
               aria-checked={privacyCurtainEnabled}
-              onClick={() => {
+              onPointerDown={(e) => haptics.pointerSelect(e)}
+              onClick={(e) => {
                 const next = !privacyCurtainEnabled;
-                haptics.tap();
+                haptics.clickFallbackSelect(e.detail);
                 onTogglePrivacyCurtain(next);
                 flash(
                   isHi
@@ -776,7 +858,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               <span className="flex items-center gap-3 min-w-0">
                 <span className="w-8 h-8 rounded-[9px] bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
-                  <EyeOff className="w-4 h-4" />
+                  <EyeOff className="w-4 h-4" strokeWidth={1.6} />
                 </span>
                 <span className="text-sm font-semibold text-[var(--ink)] truncate">
                   {isHi ? 'प्राइवेसी स्क्रीन' : 'Privacy Curtain'}
@@ -1196,8 +1278,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <button
                       key={opt.sec}
                       type="button"
-                      onClick={() => {
-                        haptics.tap();
+                      onPointerDown={(e) => haptics.pointerSelect(e)}
+                      onClick={(e) => {
+                        haptics.clickFallbackSelect(e.detail);
                         onChangeAutoLockSeconds(opt.sec);
                         flash(opt.sec === 0 ? 'Auto-lock off' : `Auto-lock ${opt.label}`);
                       }}
@@ -1220,10 +1303,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             type="button"
             role="switch"
             aria-checked={scramblePinPad}
-            onClick={() => {
+            onPointerDown={(e) => haptics.pointerTap(e)}
+            onClick={(e) => {
               const next = setScramblePinPadEnabled(!scramblePinPad);
               setScramblePinPadState(next);
-              haptics.tap();
+              haptics.clickFallbackTap(e.detail);
               flash(next ? 'Anti-peep keypad on' : 'Standard keypad');
             }}
             className="w-full pt-3 border-t border-[var(--surface-border)] flex items-center justify-between gap-3 text-left"
@@ -1248,6 +1332,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               role="switch"
               aria-checked={passkeyEnabled}
               disabled={busyAction === 'passkey'}
+              onPointerDown={(e) => {
+                if (busyAction !== 'passkey') haptics.pointerTap(e);
+              }}
               onClick={() =>
                 void runSafely(
                   'passkey',
@@ -1283,6 +1370,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         allowDetentToggle={false}
       >
         <div className="space-y-4">
+          {typeof navigator !== 'undefined' && navigator.onLine === false && (
+            <div
+              role="status"
+              className="rounded-xl bg-[var(--alert-tint)] px-3.5 py-2.5 text-xs font-bold text-[var(--alert-amber)] flex items-center gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                {isHi
+                  ? 'आप ऑफलाइन हैं — Gmail बैकअप के लिए इंटरनेट आवश्यक है। नीचे ऑफलाइन फाइल सेव कर सकते हैं।'
+                  : 'You are offline — internet is needed for Gmail sync. You can still save an offline backup file below.'}
+              </span>
+            </div>
+          )}
+
           <div className="rounded-xl bg-[var(--surface-subtle)] px-3.5 py-2.5 flex items-center justify-between text-xs">
             <span className="font-semibold text-[var(--ink-muted)]">
               {isHi ? 'स्थिति' : 'Status'}
@@ -1484,9 +1585,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex gap-2 min-w-0">
               <input
                 type="tel"
-                maxLength={10}
+                maxLength={14}
                 value={phoneInput}
-                onChange={(e) => setPhoneInput(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                onChange={(e) => setPhoneInput(normalizeIndianPhoneInput(e.target.value))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (phoneInput && !isValidIndianMobile(phoneInput)) {
+                      setSheetError('Enter a valid 10-digit Indian mobile number.');
+                      return;
+                    }
+                    void runSafely('mobile', () => onSaveMobile(phoneInput), 'Mobile number updated');
+                  }
+                }}
                 placeholder="Enter 10-digit mobile"
                 className="flex-1 min-w-0 min-h-[46px] rounded-xl bg-[var(--surface-subtle)] px-3.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
               />
@@ -1520,6 +1631,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="text"
                 value={upiInput}
                 onChange={(e) => setUpiInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const clean = upiInput.trim();
+                    if (!isValidUpiId(clean)) {
+                      setSheetError('Invalid UPI ID format. Example: shopname@okicici');
+                      return;
+                    }
+                    void runSafely('upi', () => onSaveUpiId(clean), 'UPI ID saved', true);
+                  }
+                }}
                 placeholder={isPersonal || isAgriculture ? 'yourname@okicici' : 'shopname@okicici'}
                 className="flex-1 min-w-0 min-h-[46px] rounded-xl bg-[var(--surface-subtle)] px-3.5 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
               />
@@ -1547,10 +1669,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="p-2 bg-white rounded-xl shrink-0">
                 <QRCodeSVG value={buildUpiUri(business.upiId, displayShopName)} size={72} />
               </div>
-              <div className="min-w-0">
-                <p className="text-xs font-extrabold text-[var(--ink)] truncate">
-                  {business.upiId}
-                </p>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold text-[var(--ink)] truncate">
+                    {business.upiId}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      haptics.tap();
+                      const ok = await copyTextNatively(business.upiId);
+                      if (ok) {
+                        setUpiCopied(true);
+                        setTimeout(() => setUpiCopied(false), 2000);
+                      }
+                    }}
+                    className="min-h-[30px] px-2.5 rounded-full bg-[var(--surface)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] inline-flex items-center gap-1 shrink-0 active:scale-95 transition"
+                  >
+                    {upiCopied ? <Check className="w-3 h-3 text-[var(--debit-green)]" /> : <Copy className="w-3 h-3" />}
+                    <span>{upiCopied ? (isHi ? 'कॉपी' : 'Copied') : isHi ? 'कॉपी' : 'Copy'}</span>
+                  </button>
+                </div>
                 <p className="text-[11px] text-[var(--ink-muted)] leading-snug mt-0.5">
                   Included automatically on WhatsApp reminders &amp; bills.
                 </p>
@@ -1819,6 +1958,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </DetentSheetOverlay>
+
+      {onSaveProfilePhoto && (
+        <PhotoPickerSheet
+          open={activeSheet === 'photo'}
+          onClose={() => setActiveSheet(null)}
+          title={isHi ? 'प्रोफ़ाइल फोटो' : 'Profile Picture'}
+          subtitle={displayShopName}
+          displayName={displayShopName}
+          currentPhoto={profilePhoto}
+          monochromeFallback
+          isHindi={isHi}
+          onSavePhoto={async (dataUrl) => {
+            await onSaveProfilePhoto(dataUrl);
+            flash(isHi ? 'प्रोफ़ाइल फोटो अपडेट हो गई' : 'Profile picture updated');
+          }}
+          onRemovePhoto={async () => {
+            await onSaveProfilePhoto('');
+            flash(isHi ? 'प्रोफ़ाइल फोटो हटाई गई' : 'Profile picture removed');
+          }}
+        />
+      )}
     </div>
   );
 };
@@ -1871,6 +2031,9 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
   const [email, setEmail] = useState(business.email);
   const [about, setAbout] = useState(business.about);
   const [upiId, setUpiId] = useState(business.upiId);
+  const [logoImage, setLogoImage] = useState(business.logoImage || '');
+  const [photoSheetOpen, setPhotoSheetOpen] = useState(false);
+  const [upiCopied, setUpiCopied] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [formError, setFormError] = useState('');
@@ -1878,7 +2041,10 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
   const [deletingBiz, setDeletingBiz] = useState(false);
   const [showCardModal, setShowCardModal] = useState(false);
 
-  useBackStack(showCardModal, () => setShowCardModal(false));
+  useBackStack(showCardModal || photoSheetOpen, () => {
+    setPhotoSheetOpen(false);
+    setShowCardModal(false);
+  });
   const gstCheck = verifyGstinChecksum(gstNumber);
 
   const isNonRetail = isPersonal || isAgriculture;
@@ -1935,6 +2101,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
         email: email.trim(),
         about: about.trim(),
         upiId: upiId.trim(),
+        logoImage,
       });
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 2500);
@@ -1983,28 +2150,60 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
 
       {/* Profile / Farm / Business Card Preview */}
       <div className="ios27-pass-indigo rounded-[22px] p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-full bg-white/15 flex items-center justify-center font-extrabold text-xl">
-              {cardDisplayName.charAt(0).toUpperCase()}
-            </div>
-            <div>
-              <h2 className="font-display text-xl font-extrabold">{cardDisplayName}</h2>
-              <p className="text-xs opacity-90">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.94 }}
+              transition={SNAPPY_SPRING}
+              onClick={() => {
+                haptics.tap();
+                setPhotoSheetOpen(true);
+              }}
+              aria-label={isPersonal ? 'Change profile photo' : 'Change store photo'}
+              className="relative shrink-0 rounded-full focus:outline-none focus:ring-2 focus:ring-white/70 will-change-transform"
+            >
+              <ProfileAvatar
+                src={logoImage}
+                name={cardDisplayName}
+                sizeClass="w-14 h-14 ring-2 ring-white/25"
+                textClass="text-xl"
+                pulseOnUpdate
+              />
+              <span
+                aria-hidden="true"
+                className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-white text-[#0A0A0A] flex items-center justify-center shadow"
+              >
+                <Camera className="w-3 h-3" strokeWidth={2.2} />
+              </span>
+            </motion.button>
+            <div className="min-w-0">
+              <h2 className="font-display text-xl font-extrabold truncate">{cardDisplayName}</h2>
+              <p className="text-xs opacity-90 truncate">
                 {isPersonal
                   ? about.trim() || (language === 'hi' ? 'पर्सनल' : 'Personal')
                   : isAgriculture
                     ? [farmAreaDisplay, address.trim()].filter(Boolean).join(' · ') || 'Agriculture & Farming'
                     : `${category || 'General Store'} · ${businessType || 'Retail'}`}
               </p>
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  setPhotoSheetOpen(true);
+                }}
+                className="mt-1 text-[11px] font-bold underline underline-offset-2 opacity-90 hover:opacity-100"
+              >
+                {logoImage ? 'Change Photo' : 'Add Custom Photo'}
+              </button>
             </div>
           </div>
           {isPersonal ? (
-            <User className="w-6 h-6 opacity-80" />
+            <User className="w-6 h-6 opacity-80 shrink-0" />
           ) : isAgriculture ? (
-            <Sprout className="w-6 h-6 opacity-80" />
+            <Sprout className="w-6 h-6 opacity-80 shrink-0" />
           ) : (
-            <Building2 className="w-6 h-6 opacity-80" />
+            <Building2 className="w-6 h-6 opacity-80 shrink-0" />
           )}
         </div>
         <div className="text-xs space-y-1 opacity-95 pt-2">
@@ -2043,9 +2242,9 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
             </label>
             <input
               type="tel"
-              maxLength={10}
+              maxLength={14}
               value={phone}
-              onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+              onChange={(e) => setPhone(normalizeIndianPhoneInput(e.target.value))}
               placeholder="10-digit mobile number"
               className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-tabular font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
             />
@@ -2301,20 +2500,47 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
       >
         <div className="space-y-4 text-center">
           <div className="ios27-pass-indigo rounded-[24px] p-5 space-y-2 text-left">
-            <p className="font-display text-xl font-extrabold">{cardDisplayName}</p>
-            <p className="text-xs opacity-90">
-              {isPersonal
-                ? about || (language === 'hi' ? 'पर्सनल' : 'Personal')
-                : isAgriculture
-                  ? [farmAreaDisplay, about].filter(Boolean).join(' · ') || 'Agriculture & Farming'
-                  : about || category}
-            </p>
+            <div className="flex items-center gap-3">
+              <ProfileAvatar
+                src={logoImage}
+                name={cardDisplayName}
+                sizeClass="w-12 h-12 ring-2 ring-white/25"
+                textClass="text-lg"
+              />
+              <div className="min-w-0">
+                <p className="font-display text-xl font-extrabold truncate">{cardDisplayName}</p>
+                <p className="text-xs opacity-90 truncate">
+                  {isPersonal
+                    ? about || (language === 'hi' ? 'पर्सनल' : 'Personal')
+                    : isAgriculture
+                      ? [farmAreaDisplay, about].filter(Boolean).join(' · ') || 'Agriculture & Farming'
+                      : about || category}
+                </p>
+              </div>
+            </div>
             {phone && <p className="text-xs font-tabular">Mobile: +91 {phone}</p>}
             {address && <p className="text-xs">{address}</p>}
           </div>
           {upiId && (
-            <div className="mx-auto w-fit p-3.5 bg-white rounded-2xl shadow-md">
-              <QRCodeSVG value={buildUpiUri(upiId, cardDisplayName)} size={140} />
+            <div className="space-y-2">
+              <div className="mx-auto w-fit p-3.5 bg-white rounded-2xl shadow-md">
+                <QRCodeSVG value={buildUpiUri(upiId, cardDisplayName)} size={140} />
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  haptics.tap();
+                  const ok = await copyTextNatively(upiId);
+                  if (ok) {
+                    setUpiCopied(true);
+                    setTimeout(() => setUpiCopied(false), 2000);
+                  }
+                }}
+                className="mx-auto min-h-[34px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-bold text-[var(--ink)] inline-flex items-center gap-1.5 active:scale-95 transition"
+              >
+                {upiCopied ? <Check className="w-3.5 h-3.5 text-[var(--debit-green)]" /> : <Copy className="w-3.5 h-3.5" />}
+                <span className="font-tabular">{upiCopied ? 'UPI Copied' : upiId}</span>
+              </button>
             </div>
           )}
           <button
@@ -2340,6 +2566,24 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
           </button>
         </div>
       </DetentSheetOverlay>
+
+      <PhotoPickerSheet
+        open={photoSheetOpen}
+        onClose={() => setPhotoSheetOpen(false)}
+        title={isPersonal ? 'Profile Picture' : isAgriculture ? 'Farm Picture' : 'Store Picture'}
+        subtitle={cardDisplayName}
+        displayName={cardDisplayName}
+        currentPhoto={logoImage}
+        isHindi={language === 'hi'}
+        onSavePhoto={async (dataUrl) => {
+          setLogoImage(dataUrl);
+          await onSave({ logoImage: dataUrl });
+        }}
+        onRemovePhoto={async () => {
+          setLogoImage('');
+          await onSave({ logoImage: '' });
+        }}
+      />
     </div>
   );
 };
@@ -2451,7 +2695,7 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
           </span>
         </div>
         <div className="grid grid-cols-2 gap-3 font-tabular">
-          <div className="min-w-0 rounded-2xl bg-[var(--debit-tint)] p-4">
+          <div className="min-w-0 rounded-2xl ios-liquid-glass-tinted-jama p-4">
             <p className="text-xs font-bold text-[var(--debit-green)] truncate">
               {isHi ? 'लेने हैं' : isPersonalMode || isAgriculture ? 'You Will Get' : 'Receivable'}
             </p>
@@ -2459,7 +2703,7 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
               {custDue >= 10000000 ? formatINRCompact(custDue) : formatINR(custDue)}
             </p>
           </div>
-          <div className="min-w-0 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-4">
+          <div className="min-w-0 rounded-2xl ios-liquid-glass-regular p-4">
             <p className="text-xs font-bold text-[var(--ink-muted)] truncate">
               {isHi ? 'जमा / एडवांस' : isPersonalMode || isAgriculture ? 'Advance Paid' : 'Advance'}
             </p>
@@ -2500,8 +2744,8 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
           role={exportFeedback.kind === 'err' ? 'alert' : 'status'}
           className={`rounded-2xl px-4 py-2.5 text-xs font-bold text-center ${
             exportFeedback.kind === 'err'
-              ? 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
-              : 'bg-[var(--debit-tint)] text-[var(--debit-green)]'
+              ? 'ios-liquid-glass-tinted-udhar text-[var(--credit-red)]'
+              : 'ios-liquid-glass-tinted-jama text-[var(--debit-green)]'
           }`}
         >
           {exportFeedback.text}
@@ -2972,11 +3216,11 @@ export const PinLockOverlay: React.FC<{
                 x: shaking ? [0, -10, 10, -6, 6, 0] : 0,
               }
         }
-        transition={{ duration: 0.3, ease: APPLE_EASE }}
-        className="w-full max-w-xs rounded-[28px] liquid-glass-elevated p-6 text-center space-y-5"
+        transition={{ type: 'spring', stiffness: 420, damping: 30, mass: 0.75 }}
+        className="w-full max-w-xs rounded-[32px] ios-glass-thick p-6 text-center space-y-5"
       >
-        <div className="mx-auto w-14 h-14 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center">
-          <Lock className="w-7 h-7" />
+        <div className="mx-auto w-14 h-14 rounded-2xl ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center">
+          <Lock className="w-7 h-7" strokeWidth={1.6} />
         </div>
         <div>
           <h1 className="font-display text-xl font-extrabold text-[var(--ink)]">

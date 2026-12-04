@@ -62,10 +62,10 @@ export class ErrorBoundary extends React.Component<
         );
 
       return (
-        <div className="min-h-screen flex items-center justify-center p-6 bg-[var(--app-bg)]">
-          <div className="w-full max-w-md rounded-[28px] spatial-hero p-6 text-center space-y-4">
-            <div className="mx-auto w-12 h-12 rounded-2xl bg-[var(--credit-tint)] text-[var(--credit-red)] flex items-center justify-center">
-              <AlertTriangle className="w-6 h-6" />
+        <div className="min-h-screen flex items-center justify-center p-6 spatial-shell-bg">
+          <div className="w-full max-w-md rounded-[32px] ios-liquid-glass-thick p-6 text-center space-y-4">
+            <div className="mx-auto w-12 h-12 rounded-2xl ios-liquid-glass-tinted-udhar text-[var(--credit-red)] flex items-center justify-center">
+              <AlertTriangle className="w-6 h-6" strokeWidth={1.6} />
             </div>
             <h2 className="font-display text-xl font-extrabold text-[var(--ink)]">
               Something went wrong
@@ -77,18 +77,18 @@ export class ErrorBoundary extends React.Component<
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm hover:bg-[var(--brand-hover)] active:scale-95 transition"
+                className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm hover:bg-[var(--brand-hover)] active:scale-[0.965] transition"
               >
-                <RotateCcw className="w-4 h-4" />
+                <RotateCcw className="w-4 h-4" strokeWidth={1.6} />
                 Reload Ucred
               </button>
               {hasLocalData && (
                 <button
                   type="button"
                   onClick={this.handleEmergencyExport}
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-2xl bg-[var(--surface-subtle)] text-[var(--ink)] font-bold text-xs active:scale-95 transition"
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-2xl ios-liquid-glass-regular text-[var(--ink)] font-bold text-xs active:scale-[0.965] transition"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="w-3.5 h-3.5" strokeWidth={1.6} />
                   Save Emergency Local Backup
                 </button>
               )}

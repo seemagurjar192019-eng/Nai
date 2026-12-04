@@ -17,17 +17,25 @@ import {
   buildDailyMunimScript,
   formatINR,
   getAppCopy,
-  getAvatarColor,
   speakHinglish,
   stopSpeaking,
 } from '@/lib/i18n';
+import { ProfileAvatar } from '../motion/ProfileAvatar';
 import {
   resolveWorkspaceDisplayName,
   type PersonaCategoryId,
 } from '@/lib/persona';
 import type { Business, LanguageCode } from '@/lib/types';
 import { haptics } from '@/utils/haptics';
-import { SPATIAL_SPRING } from '../motion/SpatialMotionEngine';
+import {
+  computeSheetDragRatio,
+  shouldDismissSheetDrag,
+} from '@/lib/motion-physics';
+import {
+  IOS26_SPRING,
+  setSheetDragProgress,
+  useModalDepthRegistration,
+} from '@/src/components/LiquidGlassSystem';
 
 export interface SecondaryModalsProps {
   // Business / Profile Switcher
@@ -83,6 +91,7 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
 }) => {
   useBackStack(bizSwitcherOpen, onCloseBizSwitcher);
   useBackStack(dailySummaryOpen, onCloseDailySummary);
+  useModalDepthRegistration(bizSwitcherOpen || dailySummaryOpen);
 
   const isHi = language === 'hi';
   const copy = getAppCopy(language);
@@ -117,28 +126,41 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
       {/* Business / Profile Switcher Bottom Sheet */}
       <AnimatePresence>
         {bizSwitcherOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onCloseBizSwitcher}
-            className="fixed inset-0 z-50 bg-black/45 flex items-end justify-center"
-          >
+          <>
             <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={SPATIAL_SPRING}
-              drag="y"
-              dragConstraints={{ top: 0, bottom: 0 }}
-              dragElastic={{ top: 0, bottom: 0.4 }}
-              onDragEnd={(_, info) => {
-                if (info.offset.y > 90) onCloseBizSwitcher();
-              }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[460px] rounded-t-[28px] bg-[var(--surface)] border-t border-[var(--glass-border)] shadow-2xl p-6 space-y-4 pb-safe"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={onCloseBizSwitcher}
+              className="fixed inset-0 z-40 ios-glass-scrim select-none"
+            />
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="fixed inset-0 z-50 pointer-events-none flex items-end justify-center"
             >
-              <div className="w-10 h-1 rounded-full bg-[var(--surface-subtle)] mx-auto" />
+              <motion.div
+                initial={{ y: '100%' }}
+                animate={{ y: 0 }}
+                exit={{ y: '100%' }}
+                transition={IOS26_SPRING}
+                drag="y"
+                dragConstraints={{ top: 0, bottom: 0 }}
+                dragElastic={{ top: 0.12, bottom: 0.42 }}
+                onDrag={(_, info) => {
+                  setSheetDragProgress(computeSheetDragRatio(info.offset.y));
+                }}
+                onDragEnd={(_, info) => {
+                  setSheetDragProgress(0);
+                  if (shouldDismissSheetDrag({ offsetY: info.offset.y, velocityY: info.velocity.y })) {
+                    haptics.swipe();
+                    onCloseBizSwitcher();
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-[460px] rounded-t-[32px] ios-glass-sheet p-6 space-y-4 pb-safe"
+              >
+                <div className="w-10 h-1.5 rounded-full bg-[var(--ink-muted)]/35 mx-auto" />
               {(() => {
                 const isPersonal =
                   focusBadge.toLowerCase().includes('personal') || focusBadge === copy.personal;
@@ -187,7 +209,11 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                       <h3 className="font-display text-lg font-extrabold">{switcherTitle}</h3>
                       <button
                         type="button"
-                        onClick={onCloseBizSwitcher}
+                        onPointerDown={(e) => haptics.pointerTap(e)}
+                        onClick={(e) => {
+                          haptics.clickFallbackTap(e.detail);
+                          onCloseBizSwitcher();
+                        }}
                         aria-label={copy.close}
                         className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
                       >
@@ -207,7 +233,11 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                           <button
                             key={biz.id}
                             type="button"
-                            onClick={() => onSwitchBusiness(biz.id)}
+                            onPointerDown={(e) => haptics.pointerSelect(e)}
+                            onClick={(e) => {
+                              haptics.clickFallbackSelect(e.detail);
+                              onSwitchBusiness(biz.id);
+                            }}
                             className={`w-full min-h-[54px] px-4 rounded-[20px] flex items-center justify-between gap-3 active:scale-95 transition ${
                               active
                                 ? 'bg-[var(--brand-tint)] ring-1 ring-[var(--brand-accent)]'
@@ -215,12 +245,12 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                             }`}
                           >
                             <div className="flex items-center gap-3 min-w-0">
-                              <div
-                                style={{ backgroundColor: getAvatarColor(bizDisplayName) }}
-                                className="w-9 h-9 rounded-full text-white font-bold flex items-center justify-center shrink-0"
-                              >
-                                {bizDisplayName.charAt(0).toUpperCase()}
-                              </div>
+                              <ProfileAvatar
+                                src={biz.logoImage}
+                                name={bizDisplayName}
+                                sizeClass="w-9 h-9"
+                                textClass="text-sm"
+                              />
                               <span className="font-bold text-sm truncate">{bizDisplayName}</span>
                             </div>
                             {active && <Check className="w-4 h-4 text-[var(--brand-accent)] shrink-0" />}
@@ -238,6 +268,13 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                           type="text"
                           value={newBizName}
                           onChange={(e) => onChangeNewBizName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && newBizName.trim() && !creatingBiz) {
+                              e.preventDefault();
+                              haptics.tap();
+                              onCreateExtraBusiness();
+                            }
+                          }}
                           placeholder={createPlaceholder}
                           className="flex-1 min-w-0 min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-bold outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
                         />
@@ -256,8 +293,9 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                     <div className="pt-1">
                       <button
                         type="button"
-                        onClick={() => {
-                          haptics.tap();
+                        onPointerDown={(e) => haptics.pointerTap(e)}
+                        onClick={(e) => {
+                          haptics.clickFallbackTap(e.detail);
                           onOpenBusinessModes();
                         }}
                         className="w-full min-h-[46px] rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-accent)] text-xs font-extrabold inline-flex items-center justify-center gap-2 active:scale-95 transition"
@@ -269,36 +307,50 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                   </>
                 );
               })()}
-            </motion.div>
-          </motion.div>
+              </motion.div>
+            </div>
+          </>
         )}
       </AnimatePresence>
 
       {/* Today's Audio Summary Modal */}
       <AnimatePresence>
         {dailySummaryOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onCloseDailySummary}
-            className="no-print fixed inset-0 z-50 bg-black/45 flex items-end justify-center"
-          >
+          <>
             <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={SPATIAL_SPRING}
-              drag="y"
-              dragConstraints={{ top: 0, bottom: 0 }}
-              dragElastic={{ top: 0, bottom: 0.4 }}
-              onDragEnd={(_, info) => {
-                if (info.offset.y > 90) onCloseDailySummary();
-              }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[460px] rounded-t-[28px] bg-[var(--surface)] border-t border-[var(--glass-border)] shadow-2xl p-6 space-y-4 pb-safe"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={onCloseDailySummary}
+              className="no-print fixed inset-0 z-40 ios-glass-scrim select-none"
+            />
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="no-print fixed inset-0 z-50 pointer-events-none flex items-end justify-center"
             >
-              <div className="w-10 h-1 rounded-full bg-[var(--surface-subtle)] mx-auto" />
+              <motion.div
+                initial={{ y: '100%' }}
+                animate={{ y: 0 }}
+                exit={{ y: '100%' }}
+                transition={IOS26_SPRING}
+                drag="y"
+                dragConstraints={{ top: 0, bottom: 0 }}
+                dragElastic={{ top: 0.12, bottom: 0.42 }}
+                onDrag={(_, info) => {
+                  setSheetDragProgress(computeSheetDragRatio(info.offset.y));
+                }}
+                onDragEnd={(_, info) => {
+                  setSheetDragProgress(0);
+                  if (shouldDismissSheetDrag({ offsetY: info.offset.y, velocityY: info.velocity.y })) {
+                    haptics.swipe();
+                    onCloseDailySummary();
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-[460px] rounded-t-[32px] ios-glass-sheet p-6 space-y-4 pb-safe"
+              >
+                <div className="w-10 h-1.5 rounded-full bg-[var(--ink-muted)]/35 mx-auto" />
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <span
@@ -318,7 +370,11 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={onCloseDailySummary}
+                  onPointerDown={(e) => haptics.pointerTap(e)}
+                  onClick={(e) => {
+                    haptics.clickFallbackTap(e.detail);
+                    onCloseDailySummary();
+                  }}
                   aria-label={copy.close}
                   className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
                 >
@@ -327,7 +383,7 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
               </div>
 
               <div className="grid grid-cols-3 gap-2">
-                <div className="min-w-0 rounded-[20px] bg-[var(--credit-tint)] p-2.5 sm:p-3 text-center">
+                <div className="min-w-0 rounded-[20px] ios-liquid-glass-tinted-udhar p-2.5 sm:p-3 text-center">
                   <p className="text-[11px] font-bold text-[var(--ink-muted)] uppercase truncate">
                     {copy.given}
                   </p>
@@ -335,7 +391,7 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                     {formatINR(dailyStats.givenToday)}
                   </p>
                 </div>
-                <div className="min-w-0 rounded-[20px] bg-[var(--debit-tint)] p-2.5 sm:p-3 text-center">
+                <div className="min-w-0 rounded-[20px] ios-liquid-glass-tinted-jama p-2.5 sm:p-3 text-center">
                   <p className="text-[11px] font-bold text-[var(--ink-muted)] uppercase truncate">
                     {copy.received}
                   </p>
@@ -343,7 +399,7 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                     {formatINR(dailyStats.receivedToday)}
                   </p>
                 </div>
-                <div className="min-w-0 rounded-[20px] bg-[var(--brand-tint)] p-2.5 sm:p-3 text-center">
+                <div className="min-w-0 rounded-[20px] ios-liquid-glass-regular p-2.5 sm:p-3 text-center">
                   <p className="text-[11px] font-bold text-[var(--ink-muted)] uppercase truncate">
                     {copy.galla}
                   </p>
@@ -404,8 +460,9 @@ export const SecondaryModals: React.FC<SecondaryModalsProps> = ({
                   <span>{isHi ? 'रोकें' : 'Stop'}</span>
                 </button>
               </div>
-            </motion.div>
-          </motion.div>
+              </motion.div>
+            </div>
+          </>
         )}
       </AnimatePresence>
     </>

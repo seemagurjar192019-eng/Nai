@@ -59,6 +59,7 @@ export interface UserProfile {
   activeBusinessId: string;
   appLockPin: string;
   onboardingDone: boolean;
+  profilePhoto?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -75,6 +76,7 @@ export interface Business {
   email: string;
   about: string;
   upiId: string;
+  logoImage?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

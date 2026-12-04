@@ -3,6 +3,7 @@ import { base64ToBytes, bytesToBase64 } from './e2ee';
 import type { GuestVaultState } from './guest-store';
 import type { InterestLoan } from './interest-store';
 import { normalizePersonaPrefs, type PersonaPrefs } from './persona';
+import { sanitizeAvatarDataUrl } from './ux-helpers';
 
 export const UCRED_BACKUP_FILENAME = 'ucred-vault-v1.enc';
 export const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
@@ -307,6 +308,7 @@ export function parseUnifiedDeviceBackup(raw: unknown): UcredUnifiedBackupSnapsh
   if (!Array.isArray(gv.businesses) || gv.businesses.length === 0) {
     throw new Error('Backup contains no profile data.');
   }
+  const cleanProfilePhoto = sanitizeAvatarDataUrl(gv.profile?.profilePhoto);
   const safeVault: GuestVaultState = {
     version: 1,
     profile: {
@@ -318,8 +320,12 @@ export function parseUnifiedDeviceBackup(raw: unknown): UcredUnifiedBackupSnapsh
           : 'system',
       mobileNumber: String(gv.profile?.mobileNumber || ''),
       appLockPin: String(gv.profile?.appLockPin || ''),
+      ...(cleanProfilePhoto ? { profilePhoto: cleanProfilePhoto } : {}),
     },
-    businesses: gv.businesses,
+    businesses: gv.businesses.map((b) => {
+      const cleanLogo = sanitizeAvatarDataUrl(b.logoImage);
+      return cleanLogo ? { ...b, logoImage: cleanLogo } : { ...b, logoImage: b.logoImage ? undefined : b.logoImage };
+    }),
     accounts: Array.isArray(gv.accounts) ? gv.accounts : [],
     transactions: Array.isArray(gv.transactions) ? gv.transactions : [],
     bills: Array.isArray(gv.bills) ? gv.bills : [],
@@ -380,6 +386,9 @@ export function mergeUnifiedDeviceSnapshots(
         activeBusinessId:
           localSnap.guestVault.profile.activeBusinessId ||
           remoteSnap.guestVault.profile.activeBusinessId,
+        profilePhoto:
+          localSnap.guestVault.profile.profilePhoto ||
+          remoteSnap.guestVault.profile.profilePhoto,
       },
       businesses: mergeById(localSnap.guestVault.businesses, remoteSnap.guestVault.businesses),
       accounts: mergeById(localSnap.guestVault.accounts, remoteSnap.guestVault.accounts),

@@ -65,7 +65,7 @@ export function setHapticsEnabled(enabled: boolean): void {
   }
 }
 
-function playTactileTone(kind: 'tap' | 'keypad' | 'orb' | 'swipe' | 'select' | 'success'): void {
+function playTactileTone(kind: 'tap' | 'keypad' | 'orb' | 'swipe' | 'select' | 'scrub' | 'success'): void {
   if (!getSoundEnabled()) return;
   const ctx = getAudioContext();
   if (!ctx) return;
@@ -111,6 +111,21 @@ function playTactileTone(kind: 'tap' | 'keypad' | 'orb' | 'swipe' | 'select' | '
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.009);
+    } else if (kind === 'scrub') {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1380, now);
+      osc.frequency.exponentialRampToValueAtTime(640, now + 0.011);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.02, now + 0.0015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.012);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.013);
     } else if (kind === 'orb') {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -142,24 +157,32 @@ function playTactileTone(kind: 'tap' | 'keypad' | 'orb' | 'swipe' | 'select' | '
       osc.start(now);
       osc.stop(now + 0.025);
     } else if (kind === 'success') {
-      const playChime = (freq: number, startOffset: number, dur: number) => {
+      const playChime = (freq: number, startOffset: number, dur: number, vol = 0.04) => {
         const osc = ctx.createOscillator();
+        const harmonic = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, now + startOffset);
         osc.frequency.exponentialRampToValueAtTime(freq * 1.06, now + startOffset + dur);
 
+        harmonic.type = 'triangle';
+        harmonic.frequency.setValueAtTime(freq * 2, now + startOffset);
+        harmonic.frequency.exponentialRampToValueAtTime(freq * 2.12, now + startOffset + dur);
+
         gain.gain.setValueAtTime(0.001, now + startOffset);
-        gain.gain.linearRampToValueAtTime(0.045, now + startOffset + 0.006);
+        gain.gain.linearRampToValueAtTime(vol, now + startOffset + 0.005);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
 
         osc.connect(gain);
+        harmonic.connect(gain);
         gain.connect(ctx.destination);
         osc.start(now + startOffset);
+        harmonic.start(now + startOffset);
         osc.stop(now + startOffset + dur + 0.01);
+        harmonic.stop(now + startOffset + dur + 0.01);
       };
-      playChime(698.46, 0, 0.08);
-      playChime(1046.5, 0.065, 0.14);
+      playChime(784.0, 0, 0.075, 0.032);
+      playChime(1174.66, 0.055, 0.13, 0.036);
     }
   } catch {
     // Ignore Web Audio autoplay restrictions
@@ -195,36 +218,90 @@ function triggerNativeHaptic(kind: 'light' | 'medium' | 'selection' | 'success')
   }
 }
 
+let lastDirectTriggerMs = 0;
+
+function markDirectTrigger(): void {
+  lastDirectTriggerMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+function wasRecentlyTriggered(): boolean {
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return now - lastDirectTriggerMs < 90;
+}
+
 export const haptics = {
   tap: (): void => {
+    markDirectTrigger();
     triggerNativeHaptic('light');
     playTactileTone('tap');
   },
 
+  /** Fire synchronously on onPointerDown (0ms delay). Automatically prevents duplicate onClick feedback. */
+  pointerTap: (e?: { button?: number; pointerType?: string }): void => {
+    if (e && e.pointerType === 'mouse' && e.button !== 0) return;
+    markDirectTrigger();
+    triggerNativeHaptic('light');
+    playTactileTone('tap');
+  },
+
+  /** Fire on onClick only when activated via keyboard (detail === 0) or not already fired on pointerdown. */
+  clickFallbackTap: (detail?: number): void => {
+    if (detail === 0 || !wasRecentlyTriggered()) {
+      triggerNativeHaptic('light');
+      playTactileTone('tap');
+    }
+  },
+
   keypad: (): void => {
+    markDirectTrigger();
     triggerNativeHaptic('selection');
     playTactileTone('keypad');
   },
 
   select: (): void => {
+    markDirectTrigger();
     triggerNativeHaptic('selection');
     playTactileTone('select');
   },
 
+  pointerSelect: (e?: { button?: number; pointerType?: string }): void => {
+    if (e && e.pointerType === 'mouse' && e.button !== 0) return;
+    markDirectTrigger();
+    triggerNativeHaptic('selection');
+    playTactileTone('select');
+  },
+
+  clickFallbackSelect: (detail?: number): void => {
+    if (detail === 0 || !wasRecentlyTriggered()) {
+      triggerNativeHaptic('selection');
+      playTactileTone('select');
+    }
+  },
+
+  scrubTick: (): void => {
+    markDirectTrigger();
+    triggerNativeHaptic('selection');
+    playTactileTone('scrub');
+  },
+
   orbTap: (): void => {
+    markDirectTrigger();
     triggerNativeHaptic('medium');
     playTactileTone('orb');
   },
 
   swipe: (): void => {
+    markDirectTrigger();
     triggerNativeHaptic('medium');
     playTactileTone('swipe');
   },
 
   success: (): void => {
+    markDirectTrigger();
     triggerNativeHaptic('success');
     playTactileTone('success');
   },
 };
 
 export const haptic = haptics;
+

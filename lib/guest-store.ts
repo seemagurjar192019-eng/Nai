@@ -33,6 +33,7 @@ import {
   idbSetVaultString,
 } from './idb-vault';
 
+import { sanitizeAvatarDataUrl } from './ux-helpers';
 export const GUEST_VAULT_STORAGE_KEY = 'ucred_guest_vault_v1';
 export const GUEST_ENCRYPTED_VAULT_KEY = 'ucred_guest_vault_enc_v1';
 export const GUEST_OWNER_ID = 'guest';
@@ -44,6 +45,7 @@ export interface GuestProfileState {
   appearance: AppearanceMode;
   activeBusinessId: string;
   appLockPin: string;
+  profilePhoto?: string;
 }
 
 export interface GuestVaultState {
@@ -152,8 +154,16 @@ export function loadGuestVault(
         appearance: normalizeAppearance(parsed.profile?.appearance, prelogin?.appearance),
         activeBusinessId: activeId,
         appLockPin: clampStr(parsed.profile?.appLockPin, 128),
+        ...(sanitizeAvatarDataUrl(parsed.profile?.profilePhoto)
+          ? { profilePhoto: sanitizeAvatarDataUrl(parsed.profile?.profilePhoto) }
+          : {}),
       },
-      businesses,
+      businesses: businesses.map((b) => ({
+        ...b,
+        ...(sanitizeAvatarDataUrl(b.logoImage)
+          ? { logoImage: sanitizeAvatarDataUrl(b.logoImage) }
+          : {}),
+      })),
       accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
       transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
       bills: Array.isArray(parsed.bills) ? parsed.bills : [],
@@ -203,8 +213,16 @@ function normalizeGuestVault(
       appearance: normalizeAppearance(parsed?.profile?.appearance, prelogin?.appearance),
       activeBusinessId: activeId,
       appLockPin: clampStr(parsed?.profile?.appLockPin, 128),
+      ...(sanitizeAvatarDataUrl(parsed?.profile?.profilePhoto)
+        ? { profilePhoto: sanitizeAvatarDataUrl(parsed?.profile?.profilePhoto) }
+        : {}),
     },
-    businesses,
+    businesses: businesses.map((b) => ({
+      ...b,
+      ...(sanitizeAvatarDataUrl(b.logoImage)
+        ? { logoImage: sanitizeAvatarDataUrl(b.logoImage) }
+        : {}),
+    })),
     accounts: Array.isArray(parsed?.accounts) ? parsed.accounts : [],
     transactions: Array.isArray(parsed?.transactions) ? parsed.transactions : [],
     bills: Array.isArray(parsed?.bills) ? parsed.bills : [],
@@ -386,6 +404,7 @@ export function hasGuestRecordsToSync(vault: GuestVaultState | null | undefined)
   ) {
     return true;
   }
+  if (vault.profile.profilePhoto) return true;
   if (vault.businesses.length > 1) return true;
   const firstBiz = vault.businesses[0];
   if (
@@ -393,7 +412,8 @@ export function hasGuestRecordsToSync(vault: GuestVaultState | null | undefined)
     (!isGenericProfileName(firstBiz.name) ||
       Boolean(firstBiz.upiId) ||
       Boolean(firstBiz.gstNumber) ||
-      Boolean(firstBiz.address))
+      Boolean(firstBiz.address) ||
+      Boolean(firstBiz.logoImage))
   ) {
     return true;
   }
@@ -402,9 +422,10 @@ export function hasGuestRecordsToSync(vault: GuestVaultState | null | undefined)
 
 export function applyCreateBusiness(
   vault: GuestVaultState,
-  input: { name: string; phone?: string; category?: string; upiId?: string }
+  input: { name: string; phone?: string; category?: string; upiId?: string; logoImage?: string }
 ): { vault: GuestVaultState; created: Business } {
   const id = makeGuestId('guest_biz');
+  const cleanLogo = sanitizeAvatarDataUrl(input.logoImage);
   const created: Business = {
     id,
     ownerId: GUEST_OWNER_ID,
@@ -417,6 +438,7 @@ export function applyCreateBusiness(
     email: '',
     about: '',
     upiId: clampStr(input.upiId, 100),
+    ...(cleanLogo ? { logoImage: cleanLogo } : {}),
   };
   return {
     created,
@@ -434,7 +456,7 @@ export function applyUpdateBusiness(
   patch: Partial<
     Pick<
       Business,
-      'name' | 'phone' | 'gstNumber' | 'businessType' | 'category' | 'address' | 'email' | 'about' | 'upiId'
+      'name' | 'phone' | 'gstNumber' | 'businessType' | 'category' | 'address' | 'email' | 'about' | 'upiId' | 'logoImage'
     >
   >
 ): GuestVaultState {
@@ -458,6 +480,9 @@ export function applyUpdateBusiness(
             ...(patch.email !== undefined ? { email: clampStr(patch.email, 120) } : {}),
             ...(patch.about !== undefined ? { about: clampStr(patch.about, 300) } : {}),
             ...(patch.upiId !== undefined ? { upiId: clampStr(patch.upiId, 100) } : {}),
+            ...(patch.logoImage !== undefined
+              ? { logoImage: sanitizeAvatarDataUrl(patch.logoImage) || '' }
+              : {}),
           }
     ),
   };

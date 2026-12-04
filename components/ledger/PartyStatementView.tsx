@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useDragControls, useReducedMotion } from 'framer-motion';
 import { useDrag } from '@use-gesture/react';
 import {
@@ -13,6 +14,7 @@ import {
   Camera,
   Check,
   ChevronDown,
+  Copy,
   Delete,
   Edit3,
   Eye,
@@ -61,10 +63,18 @@ import { useBackStack } from '@/hooks/useBackStack';
 import { useNativeViewport } from '@/hooks/useNativeViewport';
 import { Capacitor } from '@capacitor/core';
 import {
+  copyTextNatively,
   openExternalNativeUrl,
   requestNativeMicrophonePermission,
   saveAndShareDocument,
 } from '@/lib/native-permissions';
+import {
+  computeDateOffsetIso,
+  computeProjectedLedgerBalance,
+  formatPartySummaryClipboardText,
+  formatProjectedBalanceLabel,
+  normalizeIndianPhoneInput,
+} from '@/lib/ux-helpers';
 import type {
   Business,
   CashbookMode,
@@ -75,6 +85,7 @@ import type {
   TxDirection,
 } from '@/types';
 import { haptics } from '@/utils/haptics';
+import { shouldDismissSheetDrag } from '@/lib/motion-physics';
 import { OdometerNumber } from '../motion/OdometerNumber';
 import { DetentSheetOverlay } from '../motion/DetentSheetOverlay';
 import {
@@ -82,6 +93,12 @@ import {
   SPATIAL_SPRING,
   TACTILE_TAP_ANIMATION,
 } from '../motion/SpatialMotionEngine';
+import {
+  IOS26_SPRING,
+  useModalDepthRegistration,
+} from '@/src/components/LiquidGlassSystem';
+
+const emptySubscribe = () => () => {};
 
 export interface PartyStatementViewProps {
   account: LedgerAccount;
@@ -210,6 +227,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [brokenImgIds, setBrokenImgIds] = useState<Record<string, boolean>>({});
   const [actionError, setActionError] = useState('');
+  const [summaryCopied, setSummaryCopied] = useState(false);
 
   // Edit profile & promise-to-pay form
   const [editName, setEditName] = useState(account.name);
@@ -285,6 +303,13 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
   useBackStack(showVyaajModal && !vyaajPosting, () => setShowVyaajModal(false));
   useBackStack(Boolean(previewImage), () => setPreviewImage(null));
 
+  const isClient = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+  useModalDepthRegistration(Boolean(calcDirection) || Boolean(previewImage));
+
   // Chronological entries + running balance per transaction
   const timeline = useMemo(() => {
     const sortedAsc = [...transactions].sort((a, b) => a.billDate.localeCompare(b.billDate));
@@ -350,8 +375,8 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
     setCalcDuplicateWarn(null);
   };
 
-  const handleKeypadPress = (key: string) => {
-    haptics.tap();
+  const handleKeypadPress = (key: string, skipHaptic = false) => {
+    if (!skipHaptic) haptics.keypad();
     setCalcError('');
     setCalcDuplicateWarn(null);
     if (key === 'BACK') {
@@ -453,6 +478,50 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
     }
   };
 
+  const handleKeypadPressRef = useRef(handleKeypadPress);
+  const handleConfirmCalcRef = useRef(handleConfirmCalc);
+  useEffect(() => {
+    handleKeypadPressRef.current = handleKeypadPress;
+    handleConfirmCalcRef.current = handleConfirmCalc;
+  });
+
+  useEffect(() => {
+    if (!calcDirection || calcSaving) return;
+    const handleKey = (e: KeyboardEvent) => {
+      const active = document.activeElement?.tagName;
+      if (active === 'INPUT' || active === 'TEXTAREA') return;
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        handleKeypadPressRef.current(e.key);
+      } else if (['+', '-', '*', '/'].includes(e.key)) {
+        e.preventDefault();
+        handleKeypadPressRef.current(e.key === '*' ? '×' : e.key);
+      } else if (e.key === '.') {
+        e.preventDefault();
+        handleKeypadPressRef.current('.');
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleKeypadPressRef.current('BACK');
+      } else if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        haptics.tap();
+        setCalcExpr('0');
+      } else if (e.key === '=' || e.key === 'Enter') {
+        e.preventDefault();
+        if (/[+\-×]/.test(calcExpr)) {
+          handleKeypadPressRef.current('=');
+        } else {
+          void handleConfirmCalcRef.current(false);
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        setCalcDirection(null);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [calcDirection, calcSaving, calcExpr]);
+
   const handleDictateNote = async () => {
     setCalcError('');
     const perm = await requestNativeMicrophonePermission();
@@ -526,319 +595,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
   const balLabel =
     account.balance > 0 ? t.due : account.balance < 0 ? t.advance : t.settled;
 
-  // Calculator Modal View
-  if (calcDirection) {
-    const hideKeypadForKeyboard = isKeyboardOpen || calcInputFocused;
-    return (
-      <div className="fixed inset-0 z-50 bg-black/60 flex justify-center">
-        <div className="w-full max-w-[460px] spatial-shell-bg flex-1 min-h-0 flex flex-col justify-between overflow-y-auto no-scrollbar px-4 pt-[max(12px,var(--safe-top))] pb-[max(12px,var(--safe-bottom))] shadow-2xl">
-          <div className="flex items-center justify-between gap-2 min-w-0 shrink-0">
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.tap();
-                  setCalcInputFocused(false);
-                  setCalcDirection(null);
-                }}
-                aria-label="Back to ledger"
-                className="min-w-[44px] min-h-[44px] rounded-full liquid-glass flex items-center justify-center shrink-0 active:scale-95 transition"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-              <div
-                className="w-10 h-10 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-bold font-display text-sm flex items-center justify-center shrink-0 shadow-sm"
-              >
-                {account.name.charAt(0).toUpperCase()}
-              </div>
-              <div className="min-w-0">
-                <h2 className="font-display text-base font-extrabold text-[var(--ink)] leading-tight truncate">
-                  {editingTx ? `Edit · ${account.name}` : account.name}
-                </h2>
-                <p
-                  className={`text-xs font-bold font-tabular truncate ${
-                    calcDirection === 'given'
-                      ? 'text-[var(--credit-red)]'
-                      : 'text-[var(--debit-green)]'
-                  }`}
-                >
-                  {calcDirection === 'given' ? 'You Gave' : 'You Got'} ·{' '}
-                  {hideBalance ? '₹••••' : formatINR(absBal)} {balLabel}
-                </p>
-              </div>
-            </div>
-            {editingTx && (
-              <div className="flex gap-1.5">
-                {(['given', 'received'] as const).map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => {
-                      haptics.tap();
-                      setCalcDirection(d);
-                    }}
-                    className={`min-h-[44px] px-3 rounded-xl text-xs font-bold active:scale-95 transition ${
-                      calcDirection === d
-                        ? d === 'given'
-                          ? 'bg-[var(--credit-red)] text-white shadow-sm'
-                          : 'bg-[var(--debit-green)] text-white shadow-sm'
-                        : 'liquid-glass text-[var(--ink)]'
-                    }`}
-                  >
-                    {d === 'given' ? 'You Gave' : 'You Got'}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="py-4 text-center space-y-1.5 px-3 overflow-hidden">
-            <div
-              className={`font-display font-extrabold font-tabular tracking-tight truncate max-w-full mx-auto ${
-                calcExpr.length >= 12
-                  ? 'text-2xl sm:text-3xl'
-                  : calcExpr.length >= 8
-                    ? 'text-3xl sm:text-4xl'
-                    : 'text-4xl sm:text-5xl'
-              } ${
-                calcDirection === 'given'
-                  ? 'text-[var(--credit-red)]'
-                  : 'text-[var(--debit-green)]'
-              }`}
-            >
-              ₹{calcExpr}
-            </div>
-            {/[+\-×]/.test(calcExpr) && (
-              <p className="text-sm font-bold font-tabular text-[var(--ink-muted)]">
-                = {formatINR(calcNumericAmount)}
-              </p>
-            )}
-            {calcLimitWarning && (
-              <p className="inline-flex items-center gap-1.5 text-xs font-bold font-tabular text-[var(--alert-amber)] bg-[var(--alert-tint)] rounded-2xl px-3.5 py-1.5 shadow-xs">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  Limit {formatINR(calcLimitWarning.limit)} exceeded by{' '}
-                  {formatINR(calcLimitWarning.excess)}
-                </span>
-              </p>
-            )}
-          </div>
-
-          <div className="space-y-2.5">
-            <div className="flex items-center gap-2 rounded-2xl liquid-glass px-3.5 min-h-[48px]">
-              <Receipt className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
-              <input
-                type="text"
-                value={calcNote}
-                onFocus={() => setCalcInputFocused(true)}
-                onBlur={() => setCalcInputFocused(false)}
-                onChange={(e) => setCalcNote(e.target.value)}
-                placeholder={
-                  capabilities.focus === 'mandi'
-                    ? 'Add a note (e.g. 4 bags Urea, Wheat sale)'
-                    : capabilities.focus === 'personal'
-                      ? 'Add a note (e.g. Dinner split, Rent)'
-                      : 'Add Notes (e.g. 2kg sugar, flour)'
-                }
-                className="flex-1 min-w-0 bg-transparent text-base font-medium text-[var(--ink)] outline-none"
-              />
-              <button
-                type="button"
-                onClick={handleDictateNote}
-                aria-label="Speak note"
-                className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--brand-accent)] hover:bg-[var(--brand-tint)] active:scale-95 transition shrink-0"
-              >
-                <Mic className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <label className="flex items-center justify-between gap-2 rounded-2xl liquid-glass px-3.5 min-h-[46px] text-xs font-bold text-[var(--ink)] cursor-pointer min-w-0">
-                <span className="inline-flex items-center gap-1.5 shrink-0">
-                  <Calendar className="w-4 h-4 text-[var(--brand-accent)]" />
-                  <span>Date</span>
-                </span>
-                <input
-                  type="date"
-                  value={calcDate}
-                  onFocus={() => setCalcInputFocused(true)}
-                  onBlur={() => setCalcInputFocused(false)}
-                  onChange={(e) => setCalcDate(e.target.value)}
-                  className="bg-transparent text-base font-tabular outline-none min-w-0"
-                />
-              </label>
-
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex items-center justify-between gap-2 rounded-2xl liquid-glass px-3.5 min-h-[46px] text-xs font-bold text-[var(--ink)] active:scale-95 transition"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Camera className="w-4 h-4 text-[var(--brand-accent)]" />
-                  <span>{calcBillImage ? 'Photo Added ✓' : 'Add Photo'}</span>
-                </span>
-                <span className="text-[var(--brand-accent)] text-base leading-none">+</span>
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleBillPhotoChange}
-                className="hidden"
-              />
-            </div>
-
-            {!editingTx && capabilities.showGalla && (
-              <div className="flex items-center justify-between gap-2 rounded-2xl liquid-glass px-3.5 py-2">
-                <span className="text-[11px] font-bold text-[var(--ink-muted)]">
-                  Sync to Cashbook
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {(
-                    [
-                      { id: null, label: 'Off' },
-                      { id: 'cash', label: 'Cash' },
-                      { id: 'upi', label: 'UPI' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      onClick={() => {
-                        haptics.tap();
-                        setSyncGallaMode(opt.id);
-                      }}
-                      className={`min-h-[38px] px-3 rounded-xl text-[11px] font-extrabold active:scale-95 transition ${
-                        syncGallaMode === opt.id
-                          ? 'bg-[var(--brand)] text-[var(--brand-fg)] shadow-xs'
-                          : 'bg-[var(--app-bg)] text-[var(--ink-muted)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {calcError && (
-              <p className="text-xs font-bold text-[var(--credit-red)] text-center">{calcError}</p>
-            )}
-
-            {calcDuplicateWarn && (
-              <div
-                role="alert"
-                className="rounded-2xl bg-[var(--alert-tint)] px-3.5 py-2.5 flex items-center justify-between gap-2"
-              >
-                <p className="text-xs font-semibold text-[var(--alert-amber)] leading-snug">
-                  Similar {formatINR(calcDuplicateWarn.amount)} entry recorded{' '}
-                  {calcDuplicateWarn.minutesAgo === 0
-                    ? 'just now'
-                    : `${calcDuplicateWarn.minutesAgo}m ago`}
-                  . Save again?
-                </p>
-                <button
-                  type="button"
-                  disabled={calcSaving}
-                  onClick={() => void handleConfirmCalc(true)}
-                  className="min-h-[36px] px-3 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold shrink-0 active:scale-95 transition"
-                >
-                  Save Anyway
-                </button>
-              </div>
-            )}
-
-            <div className="flex gap-2.5 pt-1">
-              {calcDirection === 'given' && capabilities.showGstBills && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptics.tap();
-                    setCalcDirection(null);
-                    onOpenCreateBill(account.name, account.phone);
-                  }}
-                  className="min-h-[52px] px-4 rounded-2xl liquid-glass text-sm font-bold text-[var(--ink)] inline-flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition"
-                >
-                  <FileText className="w-4 h-4 text-[var(--brand-accent)]" />
-                  <span>Create Bill</span>
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={calcSaving}
-                onClick={() => void handleConfirmCalc(false)}
-                className="flex-1 min-h-[52px] rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] disabled:opacity-60 text-[var(--brand-fg)] font-extrabold text-base flex items-center justify-center gap-2 tactile-key-primary active:scale-95 transition"
-              >
-                <Check className="w-5 h-5" />
-                <span>{calcSaving ? 'Saving...' : 'Confirm'}</span>
-              </button>
-            </div>
-          </div>
-
-          {!hideKeypadForKeyboard ? (
-            <>
-              {/* Quick ₹ Increment Chips */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-2.5 shrink-0">
-                {([100, 500, 1000, 5000] as const).map((inc) => (
-                  <motion.button
-                    key={inc}
-                    type="button"
-                    whileTap={{ scale: 0.92 }}
-                    onClick={() => {
-                      haptics.tap();
-                      setCalcError('');
-                      setCalcDuplicateWarn(null);
-                      const current = evaluateCalcExpression(calcExpr);
-                      setCalcExpr(String(Math.round((current + inc) * 100) / 100));
-                    }}
-                    className="min-h-[38px] px-3 rounded-xl liquid-glass text-xs font-extrabold font-tabular text-[var(--ink)] whitespace-nowrap"
-                  >
-                    +₹{inc}
-                  </motion.button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-4 gap-2 pt-2 shrink-0">
-                {KEYPAD_BUTTONS.map((btn) => {
-                  const isOp = ['+', '-', '×', '=', 'BACK'].includes(btn);
-                  return (
-                    <motion.button
-                      key={btn}
-                      type="button"
-                      whileTap={TACTILE_TAP_ANIMATION}
-                      onClick={() => handleKeypadPress(btn)}
-                      className={`min-h-[52px] rounded-2xl font-tabular text-xl font-bold flex items-center justify-center transition ${
-                        btn === '='
-                          ? 'bg-[var(--brand)] text-[var(--brand-fg)] shadow-md'
-                          : isOp
-                            ? 'bg-[var(--brand-tint)] text-[var(--brand-accent)]'
-                            : 'ios27-ceramic-tile text-[var(--ink)]'
-                      }`}
-                    >
-                      {btn === 'BACK' ? <Delete className="w-5 h-5" /> : btn}
-                    </motion.button>
-                  );
-                })}
-              </div>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setCalcInputFocused(false);
-                if (document.activeElement instanceof HTMLElement) {
-                  document.activeElement.blur();
-                }
-              }}
-              className="mt-2 w-full min-h-[42px] rounded-2xl liquid-glass text-xs font-bold text-[var(--brand-accent)] shrink-0"
-            >
-              Done typing · Show ₹ Keypad
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
+  const hideKeypadForKeyboard = isKeyboardOpen || calcInputFocused;
 
   let runningRowIdx = 0;
 
@@ -853,7 +610,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       dragElastic={{ top: 0, bottom: 0.42 }}
       onDragEnd={(_, info) => {
         if (isKeyboardOpen) return;
-        if (info.offset.y > 95 || info.velocity.y > 420) {
+        if (shouldDismissSheetDrag({ offsetY: info.offset.y, velocityY: info.velocity.y })) {
           haptics.swipe();
           onBack();
         }
@@ -863,7 +620,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
         x: prefersReducedMotion ? 0 : swipeBackX,
         touchAction: 'pan-y',
       }}
-      className="flex flex-col h-full rounded-[34px] liquid-glass-elevated overflow-hidden will-change-transform"
+      className="flex flex-col h-full rounded-[34px] ios-liquid-glass-thick overflow-hidden will-change-transform"
     >
       {/* Drag-Down Pull Bar for Z-Axis Sheet Dismiss */}
       <div
@@ -871,7 +628,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
         aria-label="Pull down to close statement"
         className="no-print pt-2.5 pb-1 flex justify-center cursor-grab active:cursor-grabbing touch-none"
       >
-        <div className="w-10 h-1 rounded-full bg-[var(--ink-subtle)]/35" />
+        <div className="w-10 h-1.5 rounded-full bg-[var(--ink-subtle)]/35" />
       </div>
 
       {/* Statement Header Bar */}
@@ -880,7 +637,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
           if ((e.target as HTMLElement).closest('button, a, input')) return;
           sheetDragControls.start(e);
         }}
-        className="no-print border-b border-[var(--surface-border)]"
+        className="no-print ios-progressive-header bg-transparent border-b border-[var(--surface-border)]"
       >
         <div className="px-2.5 sm:px-3 py-2 flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -989,6 +746,33 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={async () => {
+                haptics.tap();
+                const text = formatPartySummaryClipboardText({
+                  partyName: account.name,
+                  phone: account.phone,
+                  balance: account.balance,
+                  workspaceName: workspaceDisplayName,
+                  upiId: business.upiId,
+                });
+                const ok = await copyTextNatively(text);
+                if (ok) {
+                  setSummaryCopied(true);
+                  setTimeout(() => setSummaryCopied(false), 2000);
+                }
+              }}
+              aria-label="Copy Statement Summary"
+              title="Copy Party Summary"
+              className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
+            >
+              {summaryCopied ? (
+                <Check className="w-4 h-4 text-[var(--debit-green)]" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 haptics.tap();
                 setSearchOpen((v) => !v);
@@ -1075,7 +859,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       {/* Timeline Filter Strip */}
       {transactions.length > 0 && (
         <div className="no-print px-3 py-2 border-b border-[var(--surface-border)]">
-          <div className="grid grid-cols-4 rounded-2xl liquid-glass p-1">
+          <div className="grid grid-cols-4 rounded-2xl ios-liquid-glass-regular p-1">
             {(
               [
                 { id: 'all', label: copy.all },
@@ -1101,7 +885,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                     <motion.span
                       layoutId={prefersReducedMotion ? undefined : 'partyTimelineFilterSeg'}
                       transition={ACCORDION_SPRING}
-                      className="absolute inset-0 rounded-xl bg-[var(--surface)] shadow-xs"
+                      className="absolute inset-0 rounded-xl ios-liquid-glass-thick shadow-xs"
                     />
                   )}
                   <span className="relative z-10">{f.label}</span>
@@ -1177,11 +961,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       </div>
 
       {/* Chronological Financial Timeline Cards (Zero Chat Bubbles — Tap Row to Expand Accordion) */}
-      <div className="flex-1 bg-[var(--app-bg)] p-3.5 space-y-4 overflow-y-auto no-scrollbar">
+      <div className="flex-1 bg-transparent p-3.5 space-y-4 overflow-y-auto ios-bounce-scroll no-scrollbar">
         {timeline.length === 0 ? (
           <div className="py-16 flex flex-col items-center justify-center text-center gap-3">
             <div className="w-14 h-14 rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-accent)] flex items-center justify-center">
-              <Lock className="w-6 h-6" />
+              <Lock className="w-6 h-6" strokeWidth={1.6} />
             </div>
             <p className="text-sm font-semibold text-[var(--ink-muted)] max-w-xs">
               All entries with {account.name} are private on your device &amp; ready for quick
@@ -1224,7 +1008,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                     initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.98 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     transition={{ ...ACCORDION_SPRING, delay: delaySec }}
-                    className="rounded-[22px] ios27-ceramic-tile overflow-hidden"
+                    className="rounded-[22px] ios-liquid-glass-regular overflow-hidden"
                   >
                     <button
                       type="button"
@@ -1242,9 +1026,9 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                           }`}
                         >
                           {isGiven ? (
-                            <ArrowUp className="w-4 h-4 stroke-[2.5]" />
+                            <ArrowUp className="w-4 h-4" strokeWidth={1.6} />
                           ) : (
-                            <ArrowDown className="w-4 h-4 stroke-[2.5]" />
+                            <ArrowDown className="w-4 h-4" strokeWidth={1.6} />
                           )}
                         </span>
 
@@ -1506,17 +1290,19 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
         <div className="flex items-center gap-2">
           <motion.button
             type="button"
-            whileTap={{ scale: 0.94 }}
+            whileTap={{ scale: 0.965 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
             onClick={() => openCalculator('given')}
-            className="flex-1 min-h-[48px] rounded-2xl bg-[var(--credit-tint)] text-[var(--credit-red)] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-xs transition"
+            className="flex-1 min-h-[48px] rounded-2xl ios-liquid-glass-tinted-udhar text-[var(--credit-red)] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-xs transition"
           >
-            <ArrowUp className="w-4 h-4" />
+            <ArrowUp className="w-4 h-4" strokeWidth={1.6} />
             <span>{copy.youGave}</span>
           </motion.button>
 
           <motion.button
             type="button"
-            whileTap={{ scale: 0.9 }}
+            whileTap={{ scale: 0.965 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
             onClick={() => {
               haptics.orbTap();
               onOpenVoiceForCustomer(account.name);
@@ -1524,16 +1310,17 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             aria-label={copy.speak}
             className="w-14 min-h-[48px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] flex items-center justify-center shrink-0 tactile-key-primary transition"
           >
-            <Mic className="w-5 h-5" />
+            <Mic className="w-5 h-5" strokeWidth={1.6} />
           </motion.button>
 
           <motion.button
             type="button"
-            whileTap={{ scale: 0.94 }}
+            whileTap={{ scale: 0.965 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
             onClick={() => openCalculator('received')}
-            className="flex-1 min-h-[48px] rounded-2xl bg-[var(--debit-tint)] text-[var(--debit-green)] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-xs transition"
+            className="flex-1 min-h-[48px] rounded-2xl ios-liquid-glass-tinted-jama text-[var(--debit-green)] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-xs transition"
           >
-            <ArrowDown className="w-4 h-4" />
+            <ArrowDown className="w-4 h-4" strokeWidth={1.6} />
             <span>{copy.youGot}</span>
           </motion.button>
         </div>
@@ -1568,11 +1355,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               </label>
               <input
                 type="tel"
-                maxLength={10}
+                maxLength={14}
                 value={editPhone}
                 onChange={(e) => {
                   setProfileError('');
-                  setEditPhone(e.target.value.replace(/\D/g, '').slice(0, 10));
+                  setEditPhone(normalizeIndianPhoneInput(e.target.value));
                 }}
                 placeholder="9876543210"
                 className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-base font-bold font-tabular text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
@@ -1589,6 +1376,38 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   onChange={(e) => setEditDueDate(e.target.value)}
                   className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-tabular text-[var(--ink)] outline-none"
                 />
+                <div className="flex items-center gap-1 mt-1.5 overflow-x-auto no-scrollbar">
+                  {[
+                    { label: 'Today', days: 0 },
+                    { label: '+7d', days: 7 },
+                    { label: '+15d', days: 15 },
+                    { label: '+30d', days: 30 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        setEditDueDate(computeDateOffsetIso(preset.days));
+                      }}
+                      className="min-h-[26px] px-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap active:scale-95 transition"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  {editDueDate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        setEditDueDate('');
+                      }}
+                      className="min-h-[26px] px-1.5 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
@@ -1600,6 +1419,37 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   onChange={(e) => setEditPromiseDate(e.target.value)}
                   className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-tabular text-[var(--ink)] outline-none"
                 />
+                <div className="flex items-center gap-1 mt-1.5 overflow-x-auto no-scrollbar">
+                  {[
+                    { label: 'Today', days: 0 },
+                    { label: '+7d', days: 7 },
+                    { label: '+15d', days: 15 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        setEditPromiseDate(computeDateOffsetIso(preset.days));
+                      }}
+                      className="min-h-[26px] px-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap active:scale-95 transition"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  {editPromiseDate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        setEditPromiseDate('');
+                      }}
+                      className="min-h-[26px] px-1.5 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
             <div>
@@ -1839,6 +1689,38 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 onChange={(e) => setEditDueDate(e.target.value)}
                 className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 font-tabular text-[var(--ink)]"
               />
+              <div className="flex items-center gap-1 mt-1.5 overflow-x-auto no-scrollbar">
+                {[
+                  { label: 'Today', days: 0 },
+                  { label: '+7d', days: 7 },
+                  { label: '+15d', days: 15 },
+                  { label: '+30d', days: 30 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      setEditDueDate(computeDateOffsetIso(preset.days));
+                    }}
+                    className="min-h-[26px] px-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap active:scale-95 transition"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+                {editDueDate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      setEditDueDate('');
+                    }}
+                    className="min-h-[26px] px-1.5 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
             </div>
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
@@ -1850,6 +1732,37 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 onChange={(e) => setEditPromiseDate(e.target.value)}
                 className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 font-tabular text-[var(--ink)]"
               />
+              <div className="flex items-center gap-1 mt-1.5 overflow-x-auto no-scrollbar">
+                {[
+                  { label: 'Today', days: 0 },
+                  { label: '+7d', days: 7 },
+                  { label: '+15d', days: 15 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      setEditPromiseDate(computeDateOffsetIso(preset.days));
+                    }}
+                    className="min-h-[26px] px-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap active:scale-95 transition"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+                {editPromiseDate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      setEditPromiseDate('');
+                    }}
+                    className="min-h-[26px] px-1.5 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
             </div>
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
@@ -2019,25 +1932,403 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
         })()}
       </DetentSheetOverlay>
 
-      {/* Bill Image Lightbox */}
-      <AnimatePresence>
-        {previewImage && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setPreviewImage(null)}
-            className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={previewImage}
-              alt="Attached bill"
-              className="max-w-full max-h-[85vh] rounded-3xl shadow-2xl"
-            />
-          </motion.div>
+      {/* Portaled Calculator Modal & Bill Image Lightbox */}
+      {isClient &&
+        createPortal(
+          <>
+            <AnimatePresence>
+              {calcDirection && (
+                <>
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    onClick={() => {
+                      haptics.tap();
+                      setCalcInputFocused(false);
+                      setCalcDirection(null);
+                    }}
+                    className="fixed inset-0 z-40 ios-glass-scrim"
+                  />
+                  <div className="fixed inset-0 z-50 pointer-events-none flex items-end sm:items-center justify-center p-0 sm:p-4">
+                    <motion.div
+                      initial={{ opacity: 0, y: 80 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 80 }}
+                      transition={IOS26_SPRING}
+                      onClick={(e) => e.stopPropagation()}
+                      className="pointer-events-auto w-full max-w-[460px] max-h-[96dvh] rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet flex-1 min-h-0 flex flex-col justify-between overflow-y-auto ios-bounce-scroll no-scrollbar px-4 pt-5 pb-[max(14px,var(--safe-bottom))]"
+                    >
+                      <div className="flex items-center justify-between gap-2 min-w-0 shrink-0">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onPointerDown={(e) => haptics.pointerTap(e)}
+                            onClick={(e) => {
+                              haptics.clickFallbackTap(e.detail);
+                              setCalcInputFocused(false);
+                              setCalcDirection(null);
+                            }}
+                            aria-label="Back to ledger"
+                            className="min-w-[44px] min-h-[44px] rounded-full ios-liquid-glass-regular flex items-center justify-center shrink-0 active:scale-[0.965] transition"
+                          >
+                            <ArrowLeft className="w-5 h-5" strokeWidth={1.6} />
+                          </button>
+                          <div className="w-10 h-10 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-bold font-display text-sm flex items-center justify-center shrink-0 shadow-sm">
+                            {account.name.charAt(0).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <h2 className="font-display text-base font-extrabold text-[var(--ink)] leading-tight truncate">
+                              {editingTx ? `Edit · ${account.name}` : account.name}
+                            </h2>
+                            <p
+                              className={`text-xs font-bold font-tabular truncate ${
+                                calcDirection === 'given'
+                                  ? 'text-[var(--credit-red)]'
+                                  : 'text-[var(--debit-green)]'
+                              }`}
+                            >
+                              {calcDirection === 'given' ? 'You Gave' : 'You Got'} ·{' '}
+                              {hideBalance ? '₹••••' : formatINR(absBal)} {balLabel}
+                            </p>
+                          </div>
+                        </div>
+                        {editingTx && (
+                          <div className="flex gap-1.5">
+                            {(['given', 'received'] as const).map((d) => (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => {
+                                  haptics.tap();
+                                  setCalcDirection(d);
+                                }}
+                                className={`min-h-[44px] px-3 rounded-xl text-xs font-bold active:scale-95 transition ${
+                                  calcDirection === d
+                                    ? d === 'given'
+                                      ? 'bg-[var(--credit-red)] text-white shadow-sm'
+                                      : 'bg-[var(--debit-green)] text-white shadow-sm'
+                                    : 'liquid-glass text-[var(--ink)]'
+                                }`}
+                              >
+                                {d === 'given' ? 'You Gave' : 'You Got'}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="py-4 text-center space-y-1.5 px-3 overflow-hidden">
+                        <div
+                          className={`font-display font-extrabold font-tabular tracking-tight truncate max-w-full mx-auto ${
+                            calcExpr.length >= 12
+                              ? 'text-2xl sm:text-3xl'
+                              : calcExpr.length >= 8
+                                ? 'text-3xl sm:text-4xl'
+                                : 'text-4xl sm:text-5xl'
+                          } ${
+                            calcDirection === 'given'
+                              ? 'text-[var(--credit-red)]'
+                              : 'text-[var(--debit-green)]'
+                          }`}
+                        >
+                          ₹{calcExpr}
+                        </div>
+                        {/[+\-×]/.test(calcExpr) && (
+                          <p className="text-sm font-bold font-tabular text-[var(--ink-muted)]">
+                            = {formatINR(calcNumericAmount)}
+                          </p>
+                        )}
+                        {calcLimitWarning && (
+                          <p className="inline-flex items-center gap-1.5 text-xs font-bold font-tabular text-[var(--alert-amber)] bg-[var(--alert-tint)] rounded-2xl px-3.5 py-1.5 shadow-xs">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              Limit {formatINR(calcLimitWarning.limit)} exceeded by{' '}
+                              {formatINR(calcLimitWarning.excess)}
+                            </span>
+                          </p>
+                        )}
+                        {(() => {
+                          const proj = computeProjectedLedgerBalance(
+                            account.balance,
+                            calcDirection || 'given',
+                            calcNumericAmount,
+                            editingTx
+                          );
+                          const projLabel = formatProjectedBalanceLabel(proj);
+                          return (
+                            <div className="flex items-center justify-center pt-0.5">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold font-tabular shadow-xs ${
+                                  projLabel.status === 'settled'
+                                    ? 'bg-[var(--debit-tint)] text-[var(--debit-green)] ring-1 ring-[var(--debit-green)]/30'
+                                    : projLabel.status === 'due'
+                                      ? 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
+                                      : 'bg-[var(--debit-tint)] text-[var(--debit-green)]'
+                                }`}
+                              >
+                                <span>Projected:</span>
+                                <span className="font-extrabold">{projLabel.label}</span>
+                              </span>
+                            </div>
+                          );
+                        })()}
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <div className="flex items-center gap-2 rounded-2xl liquid-glass px-3.5 min-h-[48px]">
+                          <Receipt className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
+                          <div className="relative flex-1 min-w-0">
+                            <input
+                              type="text"
+                              maxLength={120}
+                              value={calcNote}
+                              onFocus={() => setCalcInputFocused(true)}
+                              onBlur={() => setCalcInputFocused(false)}
+                              onChange={(e) => setCalcNote(e.target.value)}
+                              placeholder="Add note (optional)"
+                              className="w-full bg-transparent text-base font-medium text-[var(--ink)] outline-none pr-8"
+                            />
+                            {calcNote && (
+                              <button
+                                type="button"
+                                onClick={() => setCalcNote('')}
+                                aria-label="Clear note"
+                                className="absolute right-0 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] flex items-center justify-center hover:text-[var(--ink)]"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleDictateNote}
+                            aria-label="Speak note"
+                            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--brand-accent)] hover:bg-[var(--brand-tint)] active:scale-95 transition shrink-0"
+                          >
+                            <Mic className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <label className="flex items-center justify-between gap-2 rounded-2xl liquid-glass px-3.5 min-h-[46px] text-xs font-bold text-[var(--ink)] cursor-pointer min-w-0">
+                            <span className="inline-flex items-center gap-1.5 shrink-0">
+                              <Calendar className="w-4 h-4 text-[var(--brand-accent)]" />
+                              <span>Date</span>
+                            </span>
+                            <input
+                              type="date"
+                              value={calcDate}
+                              onFocus={() => setCalcInputFocused(true)}
+                              onBlur={() => setCalcInputFocused(false)}
+                              onChange={(e) => setCalcDate(e.target.value)}
+                              className="bg-transparent text-base font-tabular outline-none min-w-0"
+                            />
+                          </label>
+
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            className="flex items-center justify-between gap-2 rounded-2xl liquid-glass px-3.5 min-h-[46px] text-xs font-bold text-[var(--ink)] active:scale-95 transition"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Camera className="w-4 h-4 text-[var(--brand-accent)]" />
+                              <span>{calcBillImage ? 'Photo Added ✓' : 'Add Photo'}</span>
+                            </span>
+                            <span className="text-[var(--brand-accent)] text-base leading-none">+</span>
+                          </button>
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/*"
+                            onChange={handleBillPhotoChange}
+                            className="hidden"
+                          />
+                        </div>
+
+                        {!editingTx && capabilities.showGalla && (
+                          <div className="flex items-center justify-between gap-2 rounded-2xl liquid-glass px-3.5 py-2">
+                            <span className="text-[11px] font-bold text-[var(--ink-muted)]">
+                              Sync to Cashbook
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {(
+                                [
+                                  { id: null, label: 'Off' },
+                                  { id: 'cash', label: 'Cash' },
+                                  { id: 'upi', label: 'UPI' },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.label}
+                                  type="button"
+                                  onClick={() => {
+                                    haptics.tap();
+                                    setSyncGallaMode(opt.id);
+                                  }}
+                                  className={`min-h-[38px] px-3 rounded-xl text-[11px] font-extrabold active:scale-95 transition ${
+                                    syncGallaMode === opt.id
+                                      ? 'bg-[var(--brand)] text-[var(--brand-fg)] shadow-xs'
+                                      : 'bg-[var(--app-bg)] text-[var(--ink-muted)]'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {calcError && (
+                          <p className="text-xs font-bold text-[var(--credit-red)] text-center">{calcError}</p>
+                        )}
+
+                        {calcDuplicateWarn && (
+                          <div
+                            role="alert"
+                            className="rounded-2xl bg-[var(--alert-tint)] px-3.5 py-2.5 flex items-center justify-between gap-2"
+                          >
+                            <p className="text-xs font-semibold text-[var(--alert-amber)] leading-snug">
+                              Similar {formatINR(calcDuplicateWarn.amount)} entry recorded{' '}
+                              {calcDuplicateWarn.minutesAgo === 0
+                                ? 'just now'
+                                : `${calcDuplicateWarn.minutesAgo}m ago`}
+                              . Save again?
+                            </p>
+                            <button
+                              type="button"
+                              disabled={calcSaving}
+                              onClick={() => void handleConfirmCalc(true)}
+                              className="min-h-[36px] px-3 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold shrink-0 active:scale-95 transition"
+                            >
+                              Save Anyway
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="flex gap-2.5 pt-1">
+                          {calcDirection === 'given' && capabilities.showGstBills && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptics.tap();
+                                setCalcDirection(null);
+                                onOpenCreateBill(account.name, account.phone);
+                              }}
+                              className="min-h-[52px] px-4 rounded-2xl liquid-glass text-sm font-bold text-[var(--ink)] inline-flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition"
+                            >
+                              <FileText className="w-4 h-4 text-[var(--brand-accent)]" />
+                              <span>Create Bill</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={calcSaving}
+                            onPointerDown={(e) => {
+                              if (!calcSaving) haptics.pointerTap(e);
+                            }}
+                            onClick={() => void handleConfirmCalc(false)}
+                            className="flex-1 min-h-[52px] rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] disabled:opacity-60 text-[var(--brand-fg)] font-extrabold text-base flex items-center justify-center gap-2 tactile-key-primary active:scale-95 transition"
+                          >
+                            <Check className="w-5 h-5" />
+                            <span>{calcSaving ? 'Saving...' : 'Confirm'}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {!hideKeypadForKeyboard ? (
+                        <>
+                          {/* Quick ₹ Increment Chips */}
+                          <div className="flex flex-wrap items-center gap-1.5 pt-2.5 shrink-0">
+                            {([100, 500, 1000, 5000] as const).map((inc) => (
+                              <motion.button
+                                key={inc}
+                                type="button"
+                                whileTap={{ scale: 0.92 }}
+                                onPointerDown={(e) => haptics.pointerSelect(e)}
+                                onClick={(e) => {
+                                  haptics.clickFallbackSelect(e.detail);
+                                  setCalcError('');
+                                  setCalcDuplicateWarn(null);
+                                  const current = evaluateCalcExpression(calcExpr);
+                                  setCalcExpr(String(Math.round((current + inc) * 100) / 100));
+                                }}
+                                className="min-h-[38px] px-3 rounded-xl liquid-glass text-xs font-extrabold font-tabular text-[var(--ink)] whitespace-nowrap"
+                              >
+                                +₹{inc}
+                              </motion.button>
+                            ))}
+                          </div>
+
+                          <div className="grid grid-cols-4 gap-2 pt-2 shrink-0">
+                            {KEYPAD_BUTTONS.map((btn) => {
+                              const isOp = ['+', '-', '×', '=', 'BACK'].includes(btn);
+                              return (
+                                <motion.button
+                                  key={btn}
+                                  type="button"
+                                  whileTap={TACTILE_TAP_ANIMATION}
+                                  onPointerDown={(e) => {
+                                    if (!(e.pointerType === 'mouse' && e.button !== 0)) {
+                                      haptics.keypad();
+                                    }
+                                  }}
+                                  onClick={(e) => handleKeypadPress(btn, e.detail !== 0)}
+                                  className={`min-h-[52px] rounded-2xl font-tabular text-xl font-bold flex items-center justify-center transition ${
+                                    btn === '='
+                                      ? 'bg-[var(--brand)] text-[var(--brand-fg)] shadow-md'
+                                      : isOp
+                                        ? 'bg-[var(--brand-tint)] text-[var(--brand-accent)]'
+                                        : 'ios-liquid-glass-regular text-[var(--ink)]'
+                                  }`}
+                                >
+                                  {btn === 'BACK' ? <Delete className="w-5 h-5" strokeWidth={1.6} /> : btn}
+                                </motion.button>
+                              );
+                            })}
+                          </div>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCalcInputFocused(false);
+                            if (document.activeElement instanceof HTMLElement) {
+                              document.activeElement.blur();
+                            }
+                          }}
+                          className="mt-2 w-full min-h-[42px] rounded-2xl liquid-glass text-xs font-bold text-[var(--brand-accent)] shrink-0"
+                        >
+                          Done typing · Show ₹ Keypad
+                        </button>
+                      )}
+                    </motion.div>
+                  </div>
+                </>
+              )}
+            </AnimatePresence>
+
+            <AnimatePresence>
+              {previewImage && (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  onClick={() => setPreviewImage(null)}
+                  className="fixed inset-0 z-50 ios-glass-scrim flex items-center justify-center p-4"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={previewImage}
+                    alt="Attached bill"
+                    className="max-w-full max-h-[85vh] rounded-3xl shadow-2xl"
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </>,
+          document.body
         )}
-      </AnimatePresence>
     </motion.div>
   );
 };

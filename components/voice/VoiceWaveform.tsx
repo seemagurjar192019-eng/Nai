@@ -1,7 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import React, { useEffect, useId, useRef, useState } from 'react';
 
 export interface VoiceWaveformProps {
   active: boolean;
@@ -9,24 +8,50 @@ export interface VoiceWaveformProps {
   shareMicWithSpeechRec?: boolean;
 }
 
-const BASE_WEIGHTS = [0.42, 0.68, 0.86, 1, 0.86, 0.68, 0.42] as const;
-const IDLE_LEVELS = [6, 8, 11, 14, 11, 8, 6];
+function buildSineWavePath(
+  width: number,
+  height: number,
+  amplitude: number,
+  phase: number,
+  cycles: number,
+  freqMod = 1
+): string {
+  const midY = height / 2;
+  const steps = 40;
+  let d = '';
+  for (let i = 0; i <= steps; i += 1) {
+    const ratio = i / steps;
+    const x = ratio * width;
+    // Hann window envelope so wave tapers smoothly at both edges like Siri aurora
+    const envelope = Math.pow(Math.sin(Math.PI * ratio), 1.35);
+    const angle = ratio * Math.PI * 2 * cycles * freqMod + phase;
+    const y = midY + Math.sin(angle) * amplitude * envelope;
+    d += i === 0 ? `M ${x.toFixed(1)} ${y.toFixed(1)}` : ` L ${x.toFixed(1)} ${y.toFixed(1)}`;
+  }
+  return d;
+}
 
 /**
- * 7-Bar Real-Time Audio-Reactive SVG Equalizer (`AnalyserNode` backed).
- * Smoothly modulates heights to real mic RMS amplitude when `active` and mic permission is granted,
- * with zero-cost rAF organic wave when SpeechRecognition owns the hardware mic (prevents Android WebView contention).
+ * Fluid Siri-Style Animated Aurora Wave (`AnalyserNode` backed).
+ * Smoothly modulates multi-harmonic gradient waves to real mic RMS amplitude when active,
+ * with zero-cost rAF organic wave when SpeechRecognition owns the hardware mic.
  */
 export const VoiceWaveform: React.FC<VoiceWaveformProps> = ({
   active,
   aiParsing = false,
   shareMicWithSpeechRec = false,
 }) => {
-  const [levels, setLevels] = useState<number[]>(IDLE_LEVELS);
+  const gradPrimaryId = useId();
+  const gradSecondaryId = useId();
+  const gradGlowId = useId();
+  const [waveState, setWaveState] = useState<{ phase: number; energy: number }>({
+    phase: 0,
+    energy: 0.12,
+  });
   const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!active) {
+    if (!active && !aiParsing) {
       return;
     }
 
@@ -39,12 +64,13 @@ export const VoiceWaveform: React.FC<VoiceWaveformProps> = ({
       const tick = (now: number) => {
         if (cancelled) return;
         const t = (now - startTime) / 1000;
-        setLevels(
-          BASE_WEIGHTS.map((w, i) => {
-            const osc = 0.5 + 0.5 * Math.sin(t * 6.5 + i * 0.9);
-            return Math.round(7 + w * (12 + osc * 16));
-          })
-        );
+        const speed = aiParsing ? 6.2 : 4.1;
+        const base = aiParsing ? 0.62 : 0.48;
+        const osc = 0.28 * Math.sin(t * 3.1) + 0.14 * Math.cos(t * 5.7);
+        setWaveState({
+          phase: t * speed,
+          energy: Math.max(0.22, Math.min(1, base + osc)),
+        });
         rafRef.current = requestAnimationFrame(tick);
       };
       rafRef.current = requestAnimationFrame(tick);
@@ -52,6 +78,7 @@ export const VoiceWaveform: React.FC<VoiceWaveformProps> = ({
 
     const connectMic = async () => {
       if (
+        aiParsing ||
         shareMicWithSpeechRec ||
         typeof navigator === 'undefined' ||
         !navigator.mediaDevices ||
@@ -85,15 +112,17 @@ export const VoiceWaveform: React.FC<VoiceWaveformProps> = ({
         const tick = (now: number) => {
           if (cancelled) return;
           analyser.getByteFrequencyData(dataArray);
+          let sum = 0;
+          for (let i = 0; i < dataArray.length; i += 1) {
+            sum += dataArray[i] ?? 0;
+          }
+          const avg = sum / Math.max(1, dataArray.length) / 255;
           const t = (now - startTime) / 1000;
-          setLevels(
-            BASE_WEIGHTS.map((w, i) => {
-              const bin = dataArray[Math.min(dataArray.length - 1, i * 2 + 1)] ?? 0;
-              const norm = Math.max(0.14, bin / 255);
-              const ambient = 0.12 * (0.5 + 0.5 * Math.sin(t * 5 + i));
-              return Math.min(34, Math.max(6, Math.round(6 + w * 28 * Math.min(1, norm + ambient))));
-            })
-          );
+          const ambient = 0.18 + 0.08 * Math.sin(t * 3.4);
+          setWaveState({
+            phase: t * 4.4,
+            energy: Math.min(1, Math.max(0.22, avg * 2.1 + ambient)),
+          });
           rafRef.current = requestAnimationFrame(tick);
         };
         rafRef.current = requestAnimationFrame(tick);
@@ -110,38 +139,86 @@ export const VoiceWaveform: React.FC<VoiceWaveformProps> = ({
       if (stream) stream.getTracks().forEach((tr) => tr.stop());
       if (ctx) ctx.close().catch(() => {});
     };
-  }, [active, shareMicWithSpeechRec]);
+  }, [active, aiParsing, shareMicWithSpeechRec]);
 
-  const displayLevels = active ? levels : IDLE_LEVELS;
+  const effectiveEnergy = active || aiParsing ? waveState.energy : 0.09;
+  const effectivePhase = active || aiParsing ? waveState.phase : 0.4;
+  const ampMain = 14 * effectiveEnergy;
+  const ampSecond = 10.5 * effectiveEnergy;
+  const ampThird = 7.5 * effectiveEnergy;
+
+  const width = 180;
+  const height = 44;
+
+  const pathA = buildSineWavePath(width, height, ampMain, effectivePhase, 2.2, 1);
+  const pathB = buildSineWavePath(width, height, ampSecond, -effectivePhase * 0.82 + 1.2, 1.8, 1.15);
+  const pathC = buildSineWavePath(width, height, ampThird, effectivePhase * 1.25 + 2.4, 2.7, 0.9);
 
   return (
     <div
-      aria-label={active ? 'Live audio waveform' : 'Paused waveform'}
-      className="flex items-center justify-center gap-1.5 h-11 px-2 flex-1"
+      aria-label={active ? 'Live Siri-style audio waveform' : 'Paused waveform'}
+      className="relative flex items-center justify-center h-11 px-2 flex-1 overflow-hidden"
     >
-      {displayLevels.map((h, i) => (
-        <motion.span
-          key={i}
-          animate={
-            aiParsing
-              ? { height: [8, 28, 12, 30, 8], opacity: [0.55, 1, 0.7, 1, 0.55] }
-              : { height: active ? h : 6, opacity: active ? 0.96 : 0.35 }
-          }
-          transition={
-            aiParsing
-              ? {
-                  duration: 0.65,
-                  repeat: Infinity,
-                  repeatType: 'mirror',
-                  ease: 'easeInOut',
-                  delay: i * 0.06,
-                }
-              : { duration: 0.08, ease: 'linear' }
-          }
-          style={{ background: 'var(--munim-gradient)' }}
-          className="w-1 rounded-full block will-change-transform"
+      {/* Soft Aurora Glow Halo */}
+      {(active || aiParsing) && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-4 inset-y-1.5 rounded-full pointer-events-none opacity-45 blur-md"
+          style={{
+            background:
+              'linear-gradient(90deg, rgba(56,189,248,0.45), rgba(99,102,241,0.55), rgba(52,211,153,0.45))',
+          }}
         />
-      ))}
+      )}
+
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        preserveAspectRatio="none"
+        className="w-full h-full relative z-10 overflow-visible"
+      >
+        <defs>
+          <linearGradient id={gradPrimaryId} x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#38BDF8" />
+            <stop offset="50%" stopColor="#6366F1" />
+            <stop offset="100%" stopColor="#34D399" />
+          </linearGradient>
+          <linearGradient id={gradSecondaryId} x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#818CF8" stopOpacity="0.85" />
+            <stop offset="50%" stopColor="#EC4899" stopOpacity="0.78" />
+            <stop offset="100%" stopColor="#22D3EE" stopOpacity="0.85" />
+          </linearGradient>
+          <linearGradient id={gradGlowId} x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#22D3EE" stopOpacity="0.55" />
+            <stop offset="50%" stopColor="#3B82F6" stopOpacity="0.6" />
+            <stop offset="100%" stopColor="#10B981" stopOpacity="0.55" />
+          </linearGradient>
+        </defs>
+
+        <path
+          d={pathC}
+          fill="none"
+          stroke={`url(#${gradGlowId})`}
+          strokeWidth={active || aiParsing ? 2 : 1.2}
+          strokeLinecap="round"
+          opacity={active || aiParsing ? 0.65 : 0.25}
+        />
+        <path
+          d={pathB}
+          fill="none"
+          stroke={`url(#${gradSecondaryId})`}
+          strokeWidth={active || aiParsing ? 2.2 : 1.2}
+          strokeLinecap="round"
+          opacity={active || aiParsing ? 0.85 : 0.3}
+        />
+        <path
+          d={pathA}
+          fill="none"
+          stroke={`url(#${gradPrimaryId})`}
+          strokeWidth={active || aiParsing ? 2.8 : 1.5}
+          strokeLinecap="round"
+          opacity={active || aiParsing ? 0.98 : 0.38}
+        />
+      </svg>
     </div>
   );
 };

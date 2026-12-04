@@ -1,13 +1,23 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, Share, WifiOff, X } from 'lucide-react';
 import { usePWAInstall } from '@/hooks/usePWAInstall';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
+import { useModalDepthRegistration } from '@/src/components/LiquidGlassSystem';
+
+const emptySubscribe = () => () => {};
 
 export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const isClient = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+  useModalDepthRegistration(showIOSGuide);
 
   if (isInstalled) return null;
 
@@ -40,40 +50,49 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
           <span>Install</span>
         </button>
 
-        {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-            <div className="w-full max-w-[380px] rounded-[28px] liquid-glass-elevated p-6 space-y-4 sheet-slide-up">
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-lg font-extrabold text-[var(--ink)]">
-                  Install Ucred on iPhone
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowIOSGuide(false)}
-                  aria-label="Close"
-                  className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-subtle)] flex items-center justify-center text-[var(--ink-muted)] active:scale-95 transition"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <ol className="text-sm text-[var(--ink-muted)] space-y-2 list-decimal list-inside">
-                <li>
-                  Tap the <strong className="text-[var(--ink)]">Share</strong> button in Safari toolbar.
-                </li>
-                <li>
-                  Scroll down and tap <strong className="text-[var(--ink)]">Add to Home Screen</strong>.
-                </li>
-              </ol>
-              <button
-                type="button"
+        {isClient &&
+          showIOSGuide &&
+          createPortal(
+            <>
+              <div
                 onClick={() => setShowIOSGuide(false)}
-                className="w-full min-h-[46px] rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] font-bold tactile-key-primary active:scale-95 transition"
-              >
-                Got It
-              </button>
-            </div>
-          </div>
-        )}
+                className="fixed inset-0 z-40 ios-glass-scrim"
+              />
+              <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center p-4">
+                <div className="pointer-events-auto w-full max-w-[380px] rounded-[32px] ios-glass-sheet p-6 space-y-4 sheet-slide-up">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-display text-lg font-extrabold text-[var(--ink)]">
+                      Install Ucred on iPhone
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setShowIOSGuide(false)}
+                      aria-label="Close"
+                      className="min-w-[44px] min-h-[44px] rounded-full ios-liquid-glass-regular flex items-center justify-center text-[var(--ink-muted)] active:scale-[0.965] transition"
+                    >
+                      <X className="w-5 h-5" strokeWidth={1.6} />
+                    </button>
+                  </div>
+                  <ol className="text-sm text-[var(--ink-muted)] space-y-2 list-decimal list-inside">
+                    <li>
+                      Tap the <strong className="text-[var(--ink)]">Share</strong> button in Safari toolbar.
+                    </li>
+                    <li>
+                      Scroll down and tap <strong className="text-[var(--ink)]">Add to Home Screen</strong>.
+                    </li>
+                  </ol>
+                  <button
+                    type="button"
+                    onClick={() => setShowIOSGuide(false)}
+                    className="w-full min-h-[46px] rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] font-bold tactile-key-primary active:scale-[0.965] transition"
+                  >
+                    Got It
+                  </button>
+                </div>
+              </div>
+            </>,
+            document.body
+          )}
       </>
     );
   }

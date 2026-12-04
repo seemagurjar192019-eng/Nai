@@ -12,7 +12,16 @@ import {
 import { useBackStack } from '@/hooks/useBackStack';
 import type { LanguageCode } from '@/lib/types';
 import { haptics } from '@/utils/haptics';
-import { APPLE_EASE, SPATIAL_SPRING } from '../motion/SpatialMotionEngine';
+import {
+  computeSheetDragRatio,
+  shouldDismissSheetDrag,
+} from '@/lib/motion-physics';
+import {
+  IOS26_SPRING,
+  setSheetDragProgress,
+  useModalDepthRegistration,
+} from '@/src/components/LiquidGlassSystem';
+import { APPLE_EASE } from '../motion/SpatialMotionEngine';
 
 export interface CloudSyncModalProps {
   open: boolean;
@@ -82,6 +91,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
 }) => {
   useBackStack(open && !authBusy, onClose);
   useBackStack(emailConfirmPrompt && !authBusy, onCloseEmailConfirm);
+  useModalDepthRegistration(open || emailConfirmPrompt);
 
   const [emailExpanded, setEmailExpanded] = useState(false);
   const isHi = language === 'hi';
@@ -91,33 +101,47 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
     <>
       <AnimatePresence>
         {open && (
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-label={isHi ? 'Gmail बैकअप लॉगिन' : 'Gmail Backup Sign-In'}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0, transition: { duration: 0.18, ease: APPLE_EASE } }}
-            onClick={() => {
-              if (!authBusy) onClose();
-            }}
-            className="fixed inset-0 z-50 bg-black/45 flex items-end justify-center"
-          >
+          <>
             <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={SPATIAL_SPRING}
-              drag="y"
-              dragConstraints={{ top: 0, bottom: 0 }}
-              dragElastic={{ top: 0, bottom: 0.4 }}
-              onDragEnd={(_, info) => {
-                if (info.offset.y > 90 && !authBusy) onClose();
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0, transition: { duration: 0.18, ease: APPLE_EASE } }}
+              onClick={() => {
+                if (!authBusy) onClose();
               }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[460px] rounded-t-[28px] bg-[var(--surface)] border-t border-[var(--glass-border)] shadow-2xl p-6 space-y-4 pb-safe max-h-[92dvh] overflow-y-auto no-scrollbar"
+              className="fixed inset-0 z-40 ios-glass-scrim select-none"
+            />
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={isHi ? 'Gmail बैकअप लॉगिन' : 'Gmail Backup Sign-In'}
+              className="fixed inset-0 z-50 pointer-events-none flex items-end justify-center"
             >
-              <div className="w-10 h-1 rounded-full bg-[var(--surface-subtle)] mx-auto" />
+              <motion.div
+                initial={{ y: '100%' }}
+                animate={{ y: 0 }}
+                exit={{ y: '100%' }}
+                transition={IOS26_SPRING}
+                drag="y"
+                dragConstraints={{ top: 0, bottom: 0 }}
+                dragElastic={{ top: 0.12, bottom: 0.42 }}
+                onDrag={(_, info) => {
+                  setSheetDragProgress(computeSheetDragRatio(info.offset.y));
+                }}
+                onDragEnd={(_, info) => {
+                  setSheetDragProgress(0);
+                  if (
+                    shouldDismissSheetDrag({ offsetY: info.offset.y, velocityY: info.velocity.y }) &&
+                    !authBusy
+                  ) {
+                    haptics.swipe();
+                    onClose();
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-[460px] rounded-t-[32px] ios-glass-sheet p-6 space-y-4 pb-safe max-h-[92dvh] overflow-y-auto ios-bounce-scroll no-scrollbar"
+              >
+                <div className="w-10 h-1.5 rounded-full bg-[var(--ink-muted)]/35 mx-auto" />
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <span
@@ -140,7 +164,13 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                 <button
                   type="button"
                   disabled={authBusy}
-                  onClick={onClose}
+                  onPointerDown={(e) => {
+                    if (!authBusy) haptics.pointerTap(e);
+                  }}
+                  onClick={(e) => {
+                    haptics.clickFallbackTap(e.detail);
+                    onClose();
+                  }}
                   aria-label={isHi ? 'बंद करें' : 'Close sign-in sheet'}
                   className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
                 >
@@ -162,8 +192,8 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
               )}
 
               {syncSuccessMsg ? (
-                <div className="rounded-2xl bg-[var(--debit-tint)] p-4 text-center space-y-2">
-                  <Check className="w-7 h-7 mx-auto text-[var(--debit-green)]" />
+                <div className="rounded-2xl ios-liquid-glass-tinted-jama p-4 text-center space-y-2">
+                  <Check className="w-7 h-7 mx-auto text-[var(--debit-green)]" strokeWidth={1.6} />
                   <p className="text-sm font-extrabold text-[var(--debit-green)]">
                     {syncSuccessMsg}
                   </p>
@@ -174,12 +204,15 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                   <button
                     type="button"
                     disabled={authBusy}
-                    onClick={() => {
-                      haptics.tap();
+                    onPointerDown={(e) => {
+                      if (!authBusy) haptics.pointerTap(e);
+                    }}
+                    onClick={(e) => {
+                      haptics.clickFallbackTap(e.detail);
                       persistLegalConsentSilent();
                       onGoogleSignIn();
                     }}
-                    className="tactile-key-primary w-full min-h-[54px] px-4 rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-display font-extrabold text-sm flex items-center justify-center gap-3 disabled:opacity-60 active:scale-[0.98] transition shadow-md"
+                    className="tactile-key-primary w-full min-h-[54px] px-4 rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-display font-extrabold text-sm flex items-center justify-center gap-3 disabled:opacity-60 active:scale-[0.965] transition shadow-md"
                   >
                     <span className="w-5 h-5 rounded-full bg-white text-[#111111] font-black text-xs flex items-center justify-center shadow-xs">
                       G
@@ -198,7 +231,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                   {authError && (
                     <p
                       role="alert"
-                      className="rounded-2xl bg-[var(--credit-tint)] px-3.5 py-2.5 text-xs font-bold text-[var(--credit-red)] leading-relaxed"
+                      className="rounded-2xl ios-liquid-glass-tinted-udhar px-3.5 py-2.5 text-xs font-bold text-[var(--credit-red)] leading-relaxed"
                     >
                       {authError}
                     </p>
@@ -286,19 +319,22 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
                   </p>
                 </div>
               )}
-            </motion.div>
-          </motion.div>
+              </motion.div>
+            </div>
+          </>
         )}
       </AnimatePresence>
 
       {emailConfirmPrompt && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={isHi ? 'Email पुष्टि' : 'Confirm Email Address'}
-          className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-sm rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] shadow-2xl p-6 space-y-4">
+        <>
+          <div className="fixed inset-0 z-40 ios-glass-scrim" />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={isHi ? 'Email पुष्टि' : 'Confirm Email Address'}
+            className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center p-4"
+          >
+            <div className="pointer-events-auto w-full max-w-sm rounded-[32px] ios-glass-sheet p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-extrabold text-[var(--ink)]">
                 {isHi ? 'Email कन्फर्म करें' : 'Confirm Your Email'}
@@ -333,8 +369,9 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
             >
               {authBusy ? (isHi ? 'जांच...' : 'Verifying...') : isHi ? 'जुड़ें' : 'Complete Sign-In'}
             </button>
+            </div>
           </div>
-        </div>
+        </>
       )}
     </>
   );

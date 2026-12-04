@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowDownLeft,
@@ -47,7 +48,22 @@ import { formatINR, getAppCopy } from '@/lib/i18n';
 import { shareTextNatively } from '@/lib/native-permissions';
 import { useBackStack } from '@/hooks/useBackStack';
 import { haptics } from '@/utils/haptics';
+import {
+  IOS26_SPRING,
+  SegmentedGlassStrip,
+  dispatchIslandToast,
+  setSheetDragProgress,
+  useModalDepthRegistration,
+} from '@/src/components/LiquidGlassSystem';
+import {
+  computeSheetDragRatio,
+  shouldDismissSheetDrag,
+} from '@/lib/motion-physics';
+import { OdometerNumber } from '../motion/OdometerNumber';
+import { SmoothListContainer, SmoothListItem } from '../motion/SmoothListContainer';
 import type { LanguageCode, LedgerAccount } from '@/types';
+
+const emptySubscribe = () => () => {};
 
 export interface InterestViewProps {
   accounts: LedgerAccount[];
@@ -72,7 +88,6 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
   const [showPauseModal, setShowPauseModal] = useState(false);
   const [showSettleModal, setShowSettleModal] = useState(false);
   const [deleteTargetLoan, setDeleteTargetLoan] = useState<InterestLoan | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   useBackStack(Boolean(selectedPersonKey), () => setSelectedPersonKey(null));
   useBackStack(showAddModal, () => setShowAddModal(false));
@@ -82,6 +97,21 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
   useBackStack(showPauseModal, () => setShowPauseModal(false));
   useBackStack(showSettleModal, () => setShowSettleModal(false));
   useBackStack(Boolean(deleteTargetLoan), () => setDeleteTargetLoan(null));
+
+  const isClient = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+  useModalDepthRegistration(
+    showAddModal ||
+      showPaymentSheet ||
+      showAddPrincipalModal ||
+      showReviseRateModal ||
+      showPauseModal ||
+      showSettleModal ||
+      Boolean(deleteTargetLoan)
+  );
 
   // Target loan ID for loan-level modals
   const [actionLoanId, setActionLoanId] = useState<string>('');
@@ -136,8 +166,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
   }, [refreshLoans]);
 
   const showToast = (msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3200);
+    dispatchIslandToast({ kind: 'info', title: msg });
   };
 
   const portfolio = useMemo(() => computeInterestPortfolioSummary(loans), [loans]);
@@ -423,21 +452,6 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
 
   return (
     <div className="w-full max-w-[480px] mx-auto min-h-0 flex-1 flex flex-col relative px-1 pt-2 pb-32 text-[var(--ink)]">
-      {/* Toast Notification */}
-      <AnimatePresence>
-        {toastMsg && (
-          <motion.div
-            initial={{ opacity: 0, y: -16, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -12, scale: 0.95 }}
-            className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold shadow-xl border border-[var(--glass-border)] flex items-center gap-2 pointer-events-none"
-          >
-            <Check className="w-3.5 h-3.5 text-[var(--debit-green)]" />
-            <span>{toastMsg}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* DETAIL VIEW: Person Multi-Loan Hub */}
       {selectedGroup ? (
         <motion.div
@@ -455,9 +469,9 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                 haptics.tap();
                 setSelectedPersonKey(null);
               }}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-full liquid-glass text-xs font-semibold text-[var(--ink)] active:scale-95 transition shrink-0"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-full ios-liquid-glass-regular text-xs font-semibold text-[var(--ink)] active:scale-[0.965] transition shrink-0"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
+              <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.6} />
               <span>All People</span>
             </button>
 
@@ -468,9 +482,9 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                   haptics.tap();
                   openAddLoanModal(selectedGroup.personName, selectedGroup.personPhone || '');
                 }}
-                className="min-h-[40px] inline-flex items-center gap-1 px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold tactile-key-primary active:scale-95 transition"
+                className="min-h-[40px] inline-flex items-center gap-1 px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold tactile-key-primary active:scale-[0.965] transition"
               >
-                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                <Plus className="w-3.5 h-3.5" strokeWidth={1.6} />
                 <span>Add Loan</span>
               </button>
               <button
@@ -482,10 +496,10 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                   )
                 }
                 aria-label="Share Combined Statement"
-                className="w-10 h-10 rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)] border border-[var(--glass-border)] flex items-center justify-center active:scale-95 transition shrink-0"
+                className="w-10 h-10 rounded-full ios-liquid-glass-tinted-jama text-[var(--debit-green)] flex items-center justify-center active:scale-[0.965] transition shrink-0"
                 title="Share Combined Statement"
               >
-                <Share2 className="w-4 h-4" />
+                <Share2 className="w-4 h-4" strokeWidth={1.6} />
               </button>
             </div>
           </div>
@@ -731,12 +745,12 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                           haptics.tap();
                           openPaymentModal(loan.id);
                         }}
-                        className="min-h-[40px] rounded-xl bg-[var(--debit-tint)] border border-[var(--glass-border)] text-[var(--debit-green)] font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
+                        className="min-h-[40px] rounded-xl ios-liquid-glass-tinted-jama text-[var(--debit-green)] font-bold text-[11px] flex items-center justify-center gap-1 active:scale-[0.965] transition"
                       >
                         {isGiven ? (
-                          <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
+                          <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
                         ) : (
-                          <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                          <ArrowUpRight className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
                         )}
                         <span className="truncate">{isGiven ? 'Receive Payment' : 'Make Payment'}</span>
                       </button>
@@ -747,9 +761,9 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                           haptics.tap();
                           openAddPrincipal(loan.id);
                         }}
-                        className="min-h-[40px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
+                        className="min-h-[40px] rounded-xl ios-liquid-glass-regular text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-[0.965] transition"
                       >
-                        <Plus className="w-3.5 h-3.5 shrink-0" />
+                        <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
                         <span className="truncate">Top Up Principal</span>
                       </button>
 
@@ -900,28 +914,34 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                   : `${portfolio.activeCount} active ${portfolio.activeCount === 1 ? 'loan' : 'loans'} · ${personGroups.length} ${personGroups.length === 1 ? 'person' : 'people'}`}
               </p>
             </div>
-            <button
+            <motion.button
+              whileTap={{ scale: 0.965 }}
+              transition={IOS26_SPRING}
               type="button"
-              onClick={() => {
-                haptics.tap();
+              onPointerDown={(e) => haptics.pointerTap(e)}
+              onClick={(e) => {
+                haptics.clickFallbackTap(e.detail);
                 openAddLoanModal();
               }}
-              className="min-h-[42px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1.5 tactile-key-primary active:scale-95 transition shrink-0"
+              className="min-h-[42px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1.5 tactile-key-primary transition shrink-0 will-change-transform"
             >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
+              <Plus className="w-4 h-4" strokeWidth={1.6} />
               <span>{copy.isHindi ? 'जोड़ें' : 'Add Loan'}</span>
-            </button>
+            </motion.button>
           </div>
 
           {/* Top Portfolio Summary Dashboard */}
-          <div className="rounded-[24px] ios27-ceramic-tile p-4 space-y-3 font-tabular">
+          <div className="rounded-[24px] ios-liquid-glass-thick p-4 space-y-3 font-tabular">
             <div className="grid grid-cols-2 gap-3 border-b border-[var(--glass-border)] pb-3">
               <div className="min-w-0">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block truncate">
                   {copy.isHindi ? 'मूलधन' : 'Total Principal'}
                 </span>
                 <span className="font-display text-base sm:text-lg font-bold text-[var(--ink)] mt-0.5 block truncate">
-                  ₹{portfolio.totalPrincipal.toLocaleString('en-IN')}
+                  <OdometerNumber
+                    value={portfolio.totalPrincipal}
+                    compact={portfolio.totalPrincipal >= 10000000}
+                  />
                 </span>
               </div>
               <div className="min-w-0">
@@ -929,7 +949,11 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                   {copy.isHindi ? 'ब्याज' : 'Live Interest Accrued'}
                 </span>
                 <span className="font-display text-base sm:text-lg font-bold text-[var(--debit-green)] mt-0.5 block truncate">
-                  +₹{portfolio.totalLiveInterest.toLocaleString('en-IN')}
+                  <OdometerNumber
+                    value={portfolio.totalLiveInterest}
+                    prefix="+"
+                    compact={portfolio.totalLiveInterest >= 10000000}
+                  />
                 </span>
               </div>
             </div>
@@ -944,53 +968,43 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                 </span>
               </div>
               <span className="font-display text-2xl font-extrabold text-[var(--ink)] shrink-0">
-                ₹{portfolio.totalDue.toLocaleString('en-IN')}
+                <OdometerNumber
+                  value={portfolio.totalDue}
+                  compact={portfolio.totalDue >= 10000000}
+                />
               </span>
             </div>
           </div>
 
           {/* Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
-            {(
-              [
-                { id: 'all', label: copy.all },
-                { id: 'given', label: copy.isHindi ? 'दिया' : 'Given (Lent)' },
-                { id: 'taken', label: copy.isHindi ? 'लिया' : 'Taken (Borrowed)' },
-                { id: 'overdue', label: copy.overdue },
-                { id: 'settled', label: copy.settled },
-              ] as const
-            ).map((tab) => {
-              const active = activeFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    haptics.select();
-                    setActiveFilter(tab.id);
-                  }}
-                  className={`min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition shrink-0 ${
-                    active
-                      ? 'bg-[var(--brand)] text-[var(--brand-fg)] shadow-xs'
-                      : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedGlassStrip
+            ariaLabel="Filter interest ledger"
+            items={[
+              { id: 'all', label: copy.all },
+              { id: 'given', label: copy.isHindi ? 'दिया' : 'Given (Lent)' },
+              { id: 'taken', label: copy.isHindi ? 'लिया' : 'Taken (Borrowed)' },
+              { id: 'overdue', label: copy.overdue },
+              { id: 'settled', label: copy.settled },
+            ]}
+            activeId={activeFilter}
+            onSelect={(id) => setActiveFilter(id as FilterTab)}
+            layoutId="interestFilterPill"
+            variant="pills"
+            scrollMask
+          />
 
           {/* Person Cards List (Groups Multiple Loans Per Person) */}
-          <div className="space-y-2">
+          <SmoothListContainer className="space-y-2">
             {filteredGroups.length === 0 ? (
-              <div className="rounded-[22px] bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-6 text-center space-y-2">
-                <Percent className="w-8 h-8 text-[var(--ink-muted)] mx-auto opacity-50" />
-                <p className="text-xs font-semibold text-[var(--ink)]">No interest loans found</p>
-                <p className="text-[11px] text-[var(--ink-muted)]">
-                  Tap &ldquo;Add Loan&rdquo; to track money given or taken with exact daily interest.
-                </p>
-              </div>
+              <SmoothListItem key="interest-empty">
+                <div className="rounded-[22px] ios-liquid-glass-regular p-6 text-center space-y-2">
+                  <Percent className="w-8 h-8 text-[var(--ink-muted)] mx-auto opacity-50" strokeWidth={1.6} />
+                  <p className="text-xs font-semibold text-[var(--ink)]">No interest loans found</p>
+                  <p className="text-[11px] text-[var(--ink-muted)]">
+                    Tap &ldquo;Add Loan&rdquo; to track money given or taken with exact daily interest.
+                  </p>
+                </div>
+              </SmoothListItem>
             ) : (
               filteredGroups.map((group) => {
                 const rateLabels = Array.from(
@@ -1002,90 +1016,122 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                 ).join(' · ');
 
                 return (
-                  <motion.button
-                    key={group.personKey}
-                    type="button"
-                    whileTap={{ scale: 0.98 }}
-                    onClick={() => {
-                      haptics.tap();
-                      setSelectedPersonKey(group.personKey);
-                    }}
-                    className="w-full rounded-[22px] ios27-ceramic-tile p-3.5 text-left transition flex items-center justify-between gap-3 font-tabular"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="font-semibold text-sm text-[var(--ink)] truncate">
-                          {group.personName}
-                        </span>
-                        <span className="text-[var(--ink-muted)]">·</span>
-                        <span
-                          className={`font-semibold ${
-                            group.takenDue > 0 && group.givenDue === 0
-                              ? 'text-[var(--credit-red)]'
-                              : 'text-[var(--debit-green)]'
-                          }`}
-                        >
-                          {group.takenDue > 0 && group.givenDue === 0 ? 'Borrowed' : 'Lent'}
-                        </span>
-                        {group.loans.length > 1 && (
-                          <>
-                            <span className="text-[var(--ink-muted)]">·</span>
-                            <span className="text-[var(--ink-muted)] font-medium">
-                              {group.loans.length} loans
-                            </span>
-                          </>
-                        )}
-                        {group.isAllPaused && (
-                          <>
-                            <span className="text-[var(--ink-muted)]">·</span>
-                            <span className="text-[var(--alert-amber)] font-semibold">Paused</span>
-                          </>
-                        )}
-                        {group.overdueCount > 0 && (
-                          <>
-                            <span className="text-[var(--ink-muted)]">·</span>
-                            <span className="text-[var(--credit-red)] font-semibold">Overdue</span>
-                          </>
-                        )}
+                  <SmoothListItem key={group.personKey}>
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.965 }}
+                      transition={IOS26_SPRING}
+                      onClick={() => {
+                        haptics.tap();
+                        setSelectedPersonKey(group.personKey);
+                      }}
+                      className="w-full rounded-[22px] ios-liquid-glass-regular p-3.5 text-left transition flex items-center justify-between gap-3 font-tabular will-change-transform"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="font-semibold text-sm text-[var(--ink)] truncate">
+                            {group.personName}
+                          </span>
+                          <span className="text-[var(--ink-muted)]">·</span>
+                          <span
+                            className={`font-semibold ${
+                              group.takenDue > 0 && group.givenDue === 0
+                                ? 'text-[var(--credit-red)]'
+                                : 'text-[var(--debit-green)]'
+                            }`}
+                          >
+                            {group.takenDue > 0 && group.givenDue === 0 ? 'Borrowed' : 'Lent'}
+                          </span>
+                          {group.loans.length > 1 && (
+                            <>
+                              <span className="text-[var(--ink-muted)]">·</span>
+                              <span className="text-[var(--ink-muted)] font-medium">
+                                {group.loans.length} loans
+                              </span>
+                            </>
+                          )}
+                          {group.isAllPaused && (
+                            <>
+                              <span className="text-[var(--ink-muted)]">·</span>
+                              <span className="text-[var(--alert-amber)] font-semibold">Paused</span>
+                            </>
+                          )}
+                          {group.overdueCount > 0 && (
+                            <>
+                              <span className="text-[var(--ink-muted)]">·</span>
+                              <span className="text-[var(--credit-red)] font-semibold">Overdue</span>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 text-xs text-[var(--ink-muted)] truncate">
+                          <span className="shrink-0">₹{group.totalPrincipal.toLocaleString('en-IN')}</span>
+                          <span>·</span>
+                          <span className="truncate">{rateLabels}</span>
+                          <span>·</span>
+                          <span className="text-[var(--debit-green)] shrink-0">
+                            +{formatINR(group.totalDailyRate)}/day
+                          </span>
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 text-xs text-[var(--ink-muted)] truncate">
-                        <span className="shrink-0">₹{group.totalPrincipal.toLocaleString('en-IN')}</span>
-                        <span>·</span>
-                        <span className="truncate">{rateLabels}</span>
-                        <span>·</span>
-                        <span className="text-[var(--debit-green)] shrink-0">
-                          +{formatINR(group.totalDailyRate)}/day
+                      <div className="text-right shrink-0">
+                        <span className="text-[10px] font-medium text-[var(--ink-muted)] block">
+                          Total Due
+                        </span>
+                        <span className="font-display text-base font-extrabold text-[var(--ink)]">
+                          <OdometerNumber
+                            value={group.totalDue}
+                            compact={group.totalDue >= 10000000}
+                          />
                         </span>
                       </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <span className="text-[10px] font-medium text-[var(--ink-muted)] block">
-                        Total Due
-                      </span>
-                      <span className="font-display text-base font-extrabold text-[var(--ink)]">
-                        ₹{group.totalDue.toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                  </motion.button>
+                    </motion.button>
+                  </SmoothListItem>
                 );
               })
             )}
-          </div>
+          </SmoothListContainer>
         </motion.div>
       )}
 
-      {/* MODAL 1: Add New Interest Loan */}
-      <AnimatePresence>
-        {showAddModal && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-xs">
+      {isClient &&
+        createPortal(
+          <>
+            {/* MODAL 1: Add New Interest Loan */}
+            <AnimatePresence>
+              {showAddModal && (
+          <>
             <motion.div
-              initial={{ opacity: 0, y: 100 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 100 }}
-              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 pb-safe space-y-4 max-h-[90dvh] overflow-y-auto no-scrollbar shadow-2xl"
-            >
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowAddModal(false)}
+              className="fixed inset-0 z-40 ios-glass-scrim"
+            />
+            <div className="fixed inset-0 z-50 pointer-events-none flex items-end sm:items-center justify-center p-0 sm:p-4">
+              <motion.div
+                initial={{ opacity: 0, y: 100 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 100 }}
+                transition={IOS26_SPRING}
+                drag="y"
+                dragConstraints={{ top: 0, bottom: 0 }}
+                dragElastic={{ top: 0.12, bottom: 0.42 }}
+                onDrag={(_, info) =>
+                  setSheetDragProgress(computeSheetDragRatio(info.offset.y))
+                }
+                onDragEnd={(_, info) => {
+                  setSheetDragProgress(0);
+                  if (shouldDismissSheetDrag({ offsetY: info.offset.y, velocityY: info.velocity.y })) {
+                    haptics.swipe();
+                    setShowAddModal(false);
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-[440px] rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet p-5 pb-safe space-y-4 max-h-[90dvh] overflow-y-auto ios-bounce-scroll no-scrollbar"
+              >
+                <div className="w-10 h-1.5 rounded-full bg-[var(--ink-subtle)]/35 mx-auto -mt-1" />
               <div className="flex items-center justify-between pb-1 border-b border-[var(--glass-border)]">
                 <h2 className="font-display text-base font-bold text-[var(--ink)]">Add Interest Loan</h2>
                 <button
@@ -1296,19 +1342,44 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
               </form>
             </motion.div>
           </div>
+          </>
         )}
       </AnimatePresence>
 
       {/* MODAL 2: Smart Receive / Make Payment (Multi-Loan Selector + 3-Way Allocation) */}
       <AnimatePresence>
         {showPaymentSheet && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-xs">
+          <>
             <motion.div
-              initial={{ opacity: 0, y: 100 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 100 }}
-              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 pb-safe space-y-4 max-h-[90dvh] overflow-y-auto no-scrollbar shadow-2xl"
-            >
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowPaymentSheet(false)}
+              className="fixed inset-0 z-40 ios-glass-scrim"
+            />
+            <div className="fixed inset-0 z-50 pointer-events-none flex items-end sm:items-center justify-center p-0 sm:p-4">
+              <motion.div
+                initial={{ opacity: 0, y: 100 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 100 }}
+                transition={IOS26_SPRING}
+                drag="y"
+                dragConstraints={{ top: 0, bottom: 0 }}
+                dragElastic={{ top: 0.12, bottom: 0.42 }}
+                onDrag={(_, info) =>
+                  setSheetDragProgress(computeSheetDragRatio(info.offset.y))
+                }
+                onDragEnd={(_, info) => {
+                  setSheetDragProgress(0);
+                  if (shouldDismissSheetDrag({ offsetY: info.offset.y, velocityY: info.velocity.y })) {
+                    haptics.swipe();
+                    setShowPaymentSheet(false);
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-[440px] rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet p-5 pb-safe space-y-4 max-h-[90dvh] overflow-y-auto ios-bounce-scroll no-scrollbar"
+              >
+                <div className="w-10 h-1.5 rounded-full bg-[var(--ink-subtle)]/35 mx-auto -mt-1" />
               <div className="flex items-center justify-between pb-1 border-b border-[var(--glass-border)]">
                 <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-[var(--ink)]">
@@ -1535,19 +1606,44 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
               </form>
             </motion.div>
           </div>
+          </>
         )}
       </AnimatePresence>
 
       {/* MODAL 3: Top Up Principal */}
       <AnimatePresence>
         {showAddPrincipalModal && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-xs">
+          <>
             <motion.div
-              initial={{ opacity: 0, y: 100 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 100 }}
-              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 pb-safe space-y-4 shadow-2xl"
-            >
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowAddPrincipalModal(false)}
+              className="fixed inset-0 z-40 ios-glass-scrim"
+            />
+            <div className="fixed inset-0 z-50 pointer-events-none flex items-end sm:items-center justify-center p-0 sm:p-4">
+              <motion.div
+                initial={{ opacity: 0, y: 100 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 100 }}
+                transition={IOS26_SPRING}
+                drag="y"
+                dragConstraints={{ top: 0, bottom: 0 }}
+                dragElastic={{ top: 0.12, bottom: 0.42 }}
+                onDrag={(_, info) =>
+                  setSheetDragProgress(computeSheetDragRatio(info.offset.y))
+                }
+                onDragEnd={(_, info) => {
+                  setSheetDragProgress(0);
+                  if (shouldDismissSheetDrag({ offsetY: info.offset.y, velocityY: info.velocity.y })) {
+                    haptics.swipe();
+                    setShowAddPrincipalModal(false);
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-[440px] rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet p-5 pb-safe space-y-4"
+              >
+                <div className="w-10 h-1.5 rounded-full bg-[var(--ink-subtle)]/35 mx-auto -mt-1" />
               <div className="flex items-center justify-between pb-1 border-b border-[var(--glass-border)]">
                 <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-[var(--ink)]">Top Up Principal</h2>
@@ -1615,19 +1711,44 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
               </form>
             </motion.div>
           </div>
+          </>
         )}
       </AnimatePresence>
 
       {/* MODAL 4: Revise Interest Rate */}
       <AnimatePresence>
         {showReviseRateModal && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-xs">
+          <>
             <motion.div
-              initial={{ opacity: 0, y: 100 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 100 }}
-              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 pb-safe space-y-4 shadow-2xl"
-            >
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowReviseRateModal(false)}
+              className="fixed inset-0 z-40 ios-glass-scrim"
+            />
+            <div className="fixed inset-0 z-50 pointer-events-none flex items-end sm:items-center justify-center p-0 sm:p-4">
+              <motion.div
+                initial={{ opacity: 0, y: 100 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 100 }}
+                transition={IOS26_SPRING}
+                drag="y"
+                dragConstraints={{ top: 0, bottom: 0 }}
+                dragElastic={{ top: 0.12, bottom: 0.42 }}
+                onDrag={(_, info) =>
+                  setSheetDragProgress(computeSheetDragRatio(info.offset.y))
+                }
+                onDragEnd={(_, info) => {
+                  setSheetDragProgress(0);
+                  if (shouldDismissSheetDrag({ offsetY: info.offset.y, velocityY: info.velocity.y })) {
+                    haptics.swipe();
+                    setShowReviseRateModal(false);
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-[440px] rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet p-5 pb-safe space-y-4"
+              >
+                <div className="w-10 h-1.5 rounded-full bg-[var(--ink-subtle)]/35 mx-auto -mt-1" />
               <div className="flex items-center justify-between pb-1 border-b border-[var(--glass-border)]">
                 <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-[var(--ink)]">
@@ -1738,19 +1859,30 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
               </form>
             </motion.div>
           </div>
+          </>
         )}
       </AnimatePresence>
 
       {/* MODAL 5: Pause / Resume Interest From Date */}
       <AnimatePresence>
         {showPauseModal && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <>
             <motion.div
-              initial={{ opacity: 0, scale: 0.94 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.94 }}
-              className="w-full max-w-[360px] rounded-[24px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 space-y-4 shadow-2xl"
-            >
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowPauseModal(false)}
+              className="fixed inset-0 z-40 ios-glass-scrim"
+            />
+            <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center p-4">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.94 }}
+                transition={IOS26_SPRING}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-[360px] rounded-[32px] ios-glass-sheet p-5 space-y-4"
+              >
               <div className="flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-[var(--alert-amber)]" />
                 <h3 className="text-base font-bold text-[var(--ink)]">
@@ -1797,19 +1929,44 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
               </form>
             </motion.div>
           </div>
+          </>
         )}
       </AnimatePresence>
 
       {/* MODAL 6: Settle & Waive Off Remaining Balance */}
       <AnimatePresence>
         {showSettleModal && actionLoan && (
-          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-xs">
+          <>
             <motion.div
-              initial={{ opacity: 0, y: 100 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 100 }}
-              className="w-full max-w-[440px] rounded-t-[28px] sm:rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 pb-safe space-y-4 shadow-2xl"
-            >
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowSettleModal(false)}
+              className="fixed inset-0 z-40 ios-glass-scrim"
+            />
+            <div className="fixed inset-0 z-50 pointer-events-none flex items-end sm:items-center justify-center p-0 sm:p-4">
+              <motion.div
+                initial={{ opacity: 0, y: 100 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 100 }}
+                transition={IOS26_SPRING}
+                drag="y"
+                dragConstraints={{ top: 0, bottom: 0 }}
+                dragElastic={{ top: 0.12, bottom: 0.42 }}
+                onDrag={(_, info) =>
+                  setSheetDragProgress(computeSheetDragRatio(info.offset.y))
+                }
+                onDragEnd={(_, info) => {
+                  setSheetDragProgress(0);
+                  if (shouldDismissSheetDrag({ offsetY: info.offset.y, velocityY: info.velocity.y })) {
+                    haptics.swipe();
+                    setShowSettleModal(false);
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-[440px] rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet p-5 pb-safe space-y-4"
+              >
+                <div className="w-10 h-1.5 rounded-full bg-[var(--ink-subtle)]/35 mx-auto -mt-1" />
               <div className="flex items-center justify-between pb-1 border-b border-[var(--glass-border)]">
                 <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-[var(--ink)]">
@@ -1901,45 +2058,60 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
               })()}
             </motion.div>
           </div>
+          </>
         )}
       </AnimatePresence>
 
       {/* CONFIRMATION DIALOG: Delete Loan */}
       <AnimatePresence>
         {deleteTargetLoan && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <>
             <motion.div
-              initial={{ opacity: 0, scale: 0.94 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.94 }}
-              className="w-full max-w-[360px] rounded-[24px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 space-y-3 text-center shadow-2xl"
-            >
-              <h3 className="text-base font-bold text-[var(--ink)]">Delete This Loan?</h3>
-              <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-                This will permanently remove this ₹
-                {deleteTargetLoan.principal.toLocaleString('en-IN')} loan for{' '}
-                {deleteTargetLoan.personName} and its payment history.
-              </p>
-              <div className="grid grid-cols-2 gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setDeleteTargetLoan(null)}
-                  className="min-h-[42px] rounded-xl bg-[var(--surface-subtle)] text-[var(--ink)] font-semibold text-xs active:scale-95 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDeleteLoan}
-                  className="min-h-[42px] rounded-xl bg-[var(--credit-red)] text-white font-bold text-xs active:scale-95 transition shadow-sm"
-                >
-                  Delete
-                </button>
-              </div>
-            </motion.div>
-          </div>
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setDeleteTargetLoan(null)}
+              className="fixed inset-0 z-40 ios-glass-scrim"
+            />
+            <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center p-4">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.94 }}
+                transition={IOS26_SPRING}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-[360px] rounded-[32px] ios-glass-sheet p-5 space-y-3 text-center"
+              >
+                <h3 className="text-base font-bold text-[var(--ink)]">Delete This Loan?</h3>
+                <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
+                  This will permanently remove this ₹
+                  {deleteTargetLoan.principal.toLocaleString('en-IN')} loan for{' '}
+                  {deleteTargetLoan.personName} and its payment history.
+                </p>
+                <div className="grid grid-cols-2 gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTargetLoan(null)}
+                    className="min-h-[42px] rounded-xl bg-[var(--surface-subtle)] text-[var(--ink)] font-semibold text-xs active:scale-95 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteLoan}
+                    className="min-h-[42px] rounded-xl bg-[var(--credit-red)] text-white font-bold text-xs active:scale-95 transition shadow-sm"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          </>
         )}
-      </AnimatePresence>
+              </AnimatePresence>
+            </>,
+            document.body
+          )}
     </div>
   );
 };

@@ -13,7 +13,7 @@ export interface OdometerNumberProps {
 }
 
 const DIGIT_STRIP = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
-const REEL_SPRING = { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.78 };
+const REEL_SPRING = { type: 'spring' as const, stiffness: 520, damping: 34, mass: 0.65 };
 
 interface DigitReelProps {
   digit: number;

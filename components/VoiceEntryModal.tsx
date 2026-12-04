@@ -58,7 +58,16 @@ import {
   stopSpeaking,
 } from '@/lib/i18n';
 import { haptic } from '@/utils/haptics';
+import {
+  computeSheetDragRatio,
+  shouldDismissSheetDrag,
+} from '@/lib/motion-physics';
 import { getPersonaAdaptation, type PersonaAdaptation } from '@/lib/persona';
+import {
+  IOS26_SPRING,
+  setSheetDragProgress,
+  useModalDepthRegistration,
+} from '@/src/components/LiquidGlassSystem';
 import type {
   AccountKind,
   BillLineItem,
@@ -225,6 +234,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       onClose();
     }
   });
+  useModalDepthRegistration(open);
   const [savedSnapshot, setSavedSnapshot] = useState<{
     partyName: string;
     previousBalance: number;
@@ -646,8 +656,8 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
         setListening(true);
         setStatusText(
           isAgriculture
-            ? 'Listening... speak clearly (e.g. 4 bags urea 1100 for Wheat)'
-            : 'Listening... speak clearly (e.g. Sharma 500 udhar)'
+            ? 'Listening... speak farm expense, labour or sale'
+            : 'Listening... speak your entry clearly'
         );
       };
 
@@ -722,8 +732,8 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       setListening(true);
       setStatusText(
         isAgriculture
-          ? 'Listening... speak clearly (e.g. 4 bags urea 1100 for Wheat)'
-          : 'Listening... speak clearly (e.g. Sharma 500 udhar)'
+          ? 'Listening... speak farm expense, labour or sale'
+          : 'Listening... speak your entry clearly'
       );
     } catch (err: unknown) {
       setListening(false);
@@ -932,53 +942,75 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
   return (
     <AnimatePresence>
       {open && (
-        <motion.div
-          key="voice-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Voice Ledger and Counter Entry"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0, transition: { duration: 0.18, ease: 'easeOut' } }}
-          transition={{ duration: 0.18, ease: 'easeOut' }}
-          onClick={() => {
-            if (!saving) onClose();
-          }}
-          className={`fixed inset-0 z-50 bg-black/60 flex justify-center ${
-            stage === 'confirm' || stage === 'saved'
-              ? 'items-end sm:items-center pt-[max(12px,var(--safe-top))] pb-[max(8px,var(--safe-bottom))] px-2 sm:p-4'
-              : 'items-end pt-[max(12px,var(--safe-top))]'
-          }`}
-        >
+        <>
           <motion.div
-            key="voice-modal-sheet"
-            initial={{ opacity: 0, y: 28, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={
-              stage === 'saved'
-                ? {
-                    opacity: 0,
-                    scale: 0.9,
-                    y: 40,
-                    transition: { duration: 0.18, ease: APPLE_EASE },
-                  }
-                : {
-                    opacity: 0,
-                    y: 28,
-                    scale: 0.96,
-                    transition: { duration: 0.18, ease: APPLE_EASE },
-                  }
-            }
-            transition={SPRING_SHEET}
-            onClick={(e) => e.stopPropagation()}
-            className={`relative w-full liquid-glass-elevated space-y-4 max-h-[88dvh] overflow-y-auto no-scrollbar ${
+            key="voice-modal-scrim"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.18, ease: 'easeOut' } }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            onClick={() => {
+              if (!saving) onClose();
+            }}
+            className="fixed inset-0 z-40 ios-glass-scrim select-none"
+          />
+
+          <div
+            key="voice-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Voice Ledger and Counter Entry"
+            className={`fixed inset-0 z-50 pointer-events-none flex justify-center ${
               stage === 'confirm' || stage === 'saved'
-                ? 'p-5 max-w-[400px] rounded-[28px]'
-                : 'px-6 pt-4 pb-6 max-w-[430px] rounded-t-[32px] pb-safe'
+                ? 'items-end sm:items-center pt-[max(12px,var(--safe-top))] pb-[max(8px,var(--safe-bottom))] px-2 sm:p-4'
+                : 'items-end pt-[max(12px,var(--safe-top))]'
             }`}
           >
+            <motion.div
+              key="voice-modal-sheet"
+              initial={{ opacity: 0, y: 36, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={
+                stage === 'saved'
+                  ? {
+                      opacity: 0,
+                      scale: 0.9,
+                      y: 40,
+                      transition: { duration: 0.18, ease: APPLE_EASE },
+                    }
+                  : {
+                      opacity: 0,
+                      y: 36,
+                      scale: 0.96,
+                      transition: { duration: 0.18, ease: APPLE_EASE },
+                    }
+              }
+              transition={IOS26_SPRING}
+              drag={stage === 'listen' ? 'y' : false}
+              dragConstraints={{ top: 0, bottom: 0 }}
+              dragElastic={{ top: 0.12, bottom: 0.42 }}
+              onDrag={(_, info) => {
+                setSheetDragProgress(computeSheetDragRatio(info.offset.y));
+              }}
+              onDragEnd={(_, info) => {
+                setSheetDragProgress(0);
+                if (
+                  shouldDismissSheetDrag({ offsetY: info.offset.y, velocityY: info.velocity.y }) &&
+                  !saving
+                ) {
+                  haptic.swipe();
+                  onClose();
+                }
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className={`pointer-events-auto relative w-full ios-glass-sheet space-y-4 max-h-[88dvh] overflow-y-auto ios-bounce-scroll no-scrollbar ${
+                stage === 'confirm' || stage === 'saved'
+                  ? 'p-5 max-w-[400px] rounded-[32px]'
+                  : 'px-6 pt-4 pb-6 max-w-[430px] rounded-t-[32px] pb-safe'
+              }`}
+            >
 
-            <div className="w-10 h-1 rounded-full bg-[var(--ink-subtle)]/35 mx-auto" />
+              <div className="w-10 h-1.5 rounded-full bg-[var(--ink-subtle)]/35 mx-auto" />
 
             {stage === 'listen' && (
               <div className="relative z-10 flex flex-col gap-3.5">
@@ -989,7 +1021,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       style={{ background: 'var(--munim-gradient)' }}
                       className="w-10 h-10 rounded-2xl text-white flex items-center justify-center shadow-md shrink-0"
                     >
-                      <Mic className="w-5 h-5" />
+                      <Mic className="w-5 h-5" strokeWidth={1.6} />
                     </span>
                     <div className="min-w-0">
                       <h2 className="font-display text-lg font-extrabold text-[var(--ink)] truncate">
@@ -1003,7 +1035,9 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      onClick={() => {
+                      onPointerDown={(e) => haptic.pointerTap(e)}
+                      onClick={(e) => {
+                        haptic.clickFallbackTap(e.detail);
                         const next = !ttsMuted;
                         setTtsMuted(next);
                         if (next) stopSpeaking();
@@ -1014,27 +1048,35 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         }
                       }}
                       aria-label={ttsMuted ? 'Unmute voice readback' : 'Mute voice readback'}
-                      className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
+                      className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-[0.965] transition"
                     >
-                      {ttsMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                      {ttsMuted ? <VolumeX className="w-4 h-4" strokeWidth={1.6} /> : <Volume2 className="w-4 h-4" strokeWidth={1.6} />}
                     </button>
                     <button
                       type="button"
-                      onClick={onClose}
+                      onPointerDown={(e) => haptic.pointerTap(e)}
+                      onClick={(e) => {
+                        haptic.clickFallbackTap(e.detail);
+                        onClose();
+                      }}
                       aria-label="Close voice entry"
-                      className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
+                      className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-[0.965] transition"
                     >
-                      <X className="w-5 h-5" />
+                      <X className="w-5 h-5" strokeWidth={1.6} />
                     </button>
                   </div>
                 </div>
 
                 {/* Hands-Free Counter Mode Toggle Pill */}
-                <div className="flex items-center justify-between gap-2 rounded-2xl bg-[var(--app-bg)] px-3.5 py-1.5">
+                <div className="flex items-center justify-between gap-2 rounded-2xl ios-liquid-glass-regular px-3.5 py-1.5">
                   <button
                     type="button"
-                    onClick={() => setContinuousMode((v) => !v)}
-                    className="flex items-center gap-2 text-xs font-bold text-[var(--ink)] min-h-[44px] active:scale-95 transition"
+                    onPointerDown={(e) => haptic.pointerSelect(e)}
+                    onClick={(e) => {
+                      haptic.clickFallbackSelect(e.detail);
+                      setContinuousMode((v) => !v);
+                    }}
+                    className="flex items-center gap-2 text-xs font-bold text-[var(--ink)] min-h-[44px] active:scale-[0.965] transition"
                   >
                     <Repeat
                       className={`w-4 h-4 ${
@@ -1200,13 +1242,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     <div className="rounded-[22px] bg-[var(--app-bg)] p-4 min-h-[68px] flex items-center justify-center text-center">
                       <p className="text-sm font-bold text-[var(--ink)] leading-relaxed">
                         {transcript ||
-                          (isAgriculture
-                            ? 'Say "Gehu mein 2 bori urea 600 udhaar Sharma ji se", "Aaj 3 majdoor soyabean 400 ke hisaab se", or "20 quintal gehu becha 2400 ke bhav se"...'
-                            : isPersonal
-                              ? 'Say "Gave 500 to Naitik" or "Gave 10000 to Naitik at 2% interest"...'
-                              : allowBills
-                                ? 'Speak entry, multi-item bill, balance check, or "Today summary"...'
-                                : 'Speak entry, balance check, or "Today summary"...')}
+                          (listening
+                            ? isAgriculture
+                              ? 'Listening for crop expense, labour, or harvest sale...'
+                              : isPersonal
+                                ? 'Listening for entry or interest record...'
+                                : 'Listening for entry or bill...'
+                            : 'Tap Mic below or type your entry')}
                       </p>
                     </div>
                   )}
@@ -1307,7 +1349,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   </div>
                 )}
 
-                {/* Manual Typing + Sample Quick-Tap Strip */}
+                {/* Manual Entry Input */}
                 <div className="space-y-2">
                   <div className="flex gap-2">
                     <input
@@ -1323,10 +1365,8 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       }}
                       placeholder={
                         prefillCustomerName
-                          ? isAgriculture
-                            ? `${prefillCustomerName} 500`
-                            : `${prefillCustomerName} paanch sau udhaar`
-                          : activeAdaptation.voicePlaceholder
+                          ? `${prefillCustomerName} · Enter amount & note`
+                          : 'Type or speak entry...'
                       }
                       className="flex-1 min-w-0 min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-medium text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
                     />
@@ -1341,22 +1381,6 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     >
                       Next
                     </button>
-                  </div>
-
-                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-                    {activeAdaptation.voiceSamples.map((sample) => (
-                      <button
-                        key={sample}
-                        type="button"
-                        onClick={() => {
-                          haptic.tap();
-                          applyTranscriptToConfirm(sample);
-                        }}
-                        className="min-h-[40px] px-3 rounded-xl bg-[var(--app-bg)] text-xs font-bold text-[var(--ink-muted)] hover:text-[var(--brand-accent)] whitespace-nowrap shrink-0 active:scale-95 transition"
-                      >
-                        {sample}
-                      </button>
-                    ))}
                   </div>
                 </div>
 
@@ -2777,7 +2801,8 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
               />
             )}
           </motion.div>
-        </motion.div>
+        </div>
+        </>
       )}
     </AnimatePresence>
   );

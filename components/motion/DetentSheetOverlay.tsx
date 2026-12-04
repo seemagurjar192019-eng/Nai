@@ -13,6 +13,14 @@ import {
 import { Maximize2, Minimize2, X } from 'lucide-react';
 import { useNativeViewport } from '@/hooks/useNativeViewport';
 import { haptics } from '@/utils/haptics';
+import {
+  computeSheetDragRatio,
+  shouldDismissSheetDrag,
+} from '@/lib/motion-physics';
+import {
+  setSheetDragProgress,
+  useModalDepthRegistration,
+} from '@/src/components/LiquidGlassSystem';
 import { APPLE_EASE, SNAPPY_SPRING, SPATIAL_SPRING } from './SpatialMotionEngine';
 
 export type SheetDetent = 'peek' | 'full';
@@ -52,9 +60,12 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
   const dragY = useMotionValue(0);
   const backdropFade = useTransform(dragY, [0, 260], [1, 0.25]);
 
+  useModalDepthRegistration(open);
+
   const detent = manualDetent ?? initialDetent;
 
   const handleClose = React.useCallback(() => {
+    setSheetDragProgress(0);
     setManualDetent(null);
     onClose();
   }, [onClose]);
@@ -62,6 +73,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
   useEffect(() => {
     if (!open) return;
     dragY.set(0);
+    setSheetDragProgress(0);
 
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -76,6 +88,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
+      setSheetDragProgress(0);
     };
   }, [open, dragY, handleClose]);
 
@@ -97,121 +110,133 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
   return createPortal(
     <AnimatePresence>
       {open && (
-        <motion.div
-          key="ios27-detent-backdrop"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0, transition: { duration: 0.16, ease: APPLE_EASE } }}
-          style={prefersReducedMotion ? undefined : { opacity: backdropFade }}
-          onClick={handleClose}
-          className="fixed inset-0 z-[100] bg-black/60 flex items-end justify-center p-0 sm:p-4 sm:items-center select-none"
-        >
-          <motion.section
-            role="dialog"
-            aria-modal="true"
-            aria-label={title}
-            initial={prefersReducedMotion ? { opacity: 0 } : { y: '100%', opacity: 0.9 }}
-            animate={prefersReducedMotion ? { opacity: 1 } : { y: 0, opacity: 1 }}
-            exit={
-              prefersReducedMotion
-                ? { opacity: 0 }
-                : { y: '100%', opacity: 0.85, transition: { duration: 0.2, ease: APPLE_EASE } }
-            }
-            transition={SPATIAL_SPRING}
-            drag={prefersReducedMotion || isKeyboardOpen ? false : 'y'}
-            dragControls={dragControls}
-            dragListener={false}
-            dragConstraints={{ top: 0, bottom: 0 }}
-            dragElastic={{ top: 0.08, bottom: 0.42 }}
-            onDrag={(_, info) => {
-              dragY.set(Math.max(0, info.offset.y));
-            }}
-            onDragEnd={(_, info) => {
-              dragY.set(0);
-              if (isKeyboardOpen) return;
-              if (info.offset.y > 120 || info.velocity.y > 460) {
-                haptics.swipe();
-                handleClose();
-              } else if (info.offset.y < -65 || info.velocity.y < -360) {
-                if (allowDetentToggle && detent !== 'full') {
-                  haptics.tap();
-                  setManualDetent('full');
-                }
-              } else if (info.offset.y > 55 && detent === 'full' && allowDetentToggle) {
-                haptics.tap();
-                setManualDetent('peek');
-              }
-            }}
-            onClick={(e) => e.stopPropagation()}
-            style={keyboardAwareStyle}
-            className={`w-full ${maxWidthClass} ${sheetHeightClass} rounded-t-[30px] sm:rounded-[30px] liquid-glass-elevated flex flex-col overflow-hidden pb-safe will-change-transform touch-auto select-auto`}
-          >
-            <div
-              onPointerDown={(e) => dragControls.start(e)}
-              className="pt-2.5 pb-1 flex justify-center cursor-grab active:cursor-grabbing touch-none shrink-0"
-            >
-              <span className="w-10 h-1 rounded-full bg-[var(--ink-muted)]/30" />
-            </div>
+        <>
+          <motion.div
+            key="ios27-detent-scrim"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.16, ease: APPLE_EASE } }}
+            style={prefersReducedMotion ? undefined : { opacity: backdropFade }}
+            onClick={handleClose}
+            className="fixed inset-0 z-40 ios-glass-scrim select-none"
+          />
 
-            <div
-              onPointerDown={(e) => {
-                if ((e.target as HTMLElement).closest('button, input, a')) return;
-                dragControls.start(e);
+          <div
+            key="ios27-detent-container"
+            className="fixed inset-0 z-50 pointer-events-none flex items-end justify-center p-0 sm:p-4 sm:items-center select-none"
+          >
+            <motion.section
+              role="dialog"
+              aria-modal="true"
+              aria-label={title}
+              initial={prefersReducedMotion ? { opacity: 0 } : { y: '100%', opacity: 0.9 }}
+              animate={prefersReducedMotion ? { opacity: 1 } : { y: 0, opacity: 1 }}
+              exit={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { y: '100%', opacity: 0.85, transition: { duration: 0.2, ease: APPLE_EASE } }
+              }
+              transition={SPATIAL_SPRING}
+              drag={prefersReducedMotion || isKeyboardOpen ? false : 'y'}
+              dragControls={dragControls}
+              dragListener={false}
+              dragConstraints={{ top: 0, bottom: 0 }}
+              dragElastic={{ top: 0.12, bottom: 0.44 }}
+              onDrag={(_, info) => {
+                const offset = Math.max(0, info.offset.y);
+                dragY.set(offset);
+                setSheetDragProgress(computeSheetDragRatio(offset));
               }}
-              className="px-5 pt-1 pb-3 flex items-center justify-between gap-3 border-b border-[var(--glass-border)] shrink-0 touch-none"
+              onDragEnd={(_, info) => {
+                dragY.set(0);
+                setSheetDragProgress(0);
+                if (isKeyboardOpen) return;
+                if (shouldDismissSheetDrag({ offsetY: info.offset.y, velocityY: info.velocity.y })) {
+                  haptics.swipe();
+                  handleClose();
+                } else if (info.offset.y < -65 || info.velocity.y < -360) {
+                  if (allowDetentToggle && detent !== 'full') {
+                    haptics.tap();
+                    setManualDetent('full');
+                  }
+                } else if (info.offset.y > 55 && detent === 'full' && allowDetentToggle) {
+                  haptics.tap();
+                  setManualDetent('peek');
+                }
+              }}
+              onClick={(e) => e.stopPropagation()}
+              style={keyboardAwareStyle}
+              className={`pointer-events-auto w-full ${maxWidthClass} ${sheetHeightClass} rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet flex flex-col overflow-hidden pb-safe will-change-transform touch-auto select-auto`}
             >
-              <div className="min-w-0">
-                <h3 className="font-display text-base font-extrabold text-[var(--ink)] truncate">
-                  {title}
-                </h3>
-                {subtitle && (
-                  <p className="text-[11px] font-semibold text-[var(--ink-muted)] truncate">
-                    {subtitle}
-                  </p>
-                )}
+              <div
+                onPointerDown={(e) => dragControls.start(e)}
+                className="pt-2.5 pb-1 flex justify-center cursor-grab active:cursor-grabbing touch-none shrink-0"
+              >
+                <span className="w-10 h-1.5 rounded-full bg-[var(--ink-muted)]/35" />
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                {allowDetentToggle && (
+              <div
+                onPointerDown={(e) => {
+                  if ((e.target as HTMLElement).closest('button, input, a')) return;
+                  dragControls.start(e);
+                }}
+                className="px-5 pt-1 pb-3 flex items-center justify-between gap-3 border-b border-[var(--glass-border)] shrink-0 touch-none"
+              >
+                <div className="min-w-0">
+                  <h3 className="font-display text-base font-extrabold text-[var(--ink)] truncate">
+                    {title}
+                  </h3>
+                  {subtitle && (
+                    <p className="text-[11px] font-semibold text-[var(--ink-muted)] truncate">
+                      {subtitle}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {allowDetentToggle && (
+                    <motion.button
+                      whileTap={{ scale: 0.965 }}
+                      transition={SNAPPY_SPRING}
+                      type="button"
+                      onPointerDown={(e) => haptics.pointerTap(e)}
+                      onClick={(e) => {
+                        haptics.clickFallbackTap(e.detail);
+                        setManualDetent(detent === 'full' ? 'peek' : 'full');
+                      }}
+                      aria-label={detent === 'full' ? 'Compact sheet size' : 'Expand sheet'}
+                      className="w-11 h-11 rounded-full ios-liquid-glass-clear text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center transition"
+                    >
+                      {detent === 'full' ? (
+                        <Minimize2 className="w-4 h-4" strokeWidth={1.6} />
+                      ) : (
+                        <Maximize2 className="w-4 h-4" strokeWidth={1.6} />
+                      )}
+                    </motion.button>
+                  )}
                   <motion.button
-                    whileTap={{ scale: 0.92 }}
+                    whileTap={{ scale: 0.965 }}
                     transition={SNAPPY_SPRING}
                     type="button"
-                    onClick={() => {
-                      haptics.tap();
-                      setManualDetent(detent === 'full' ? 'peek' : 'full');
+                    onPointerDown={(e) => haptics.pointerTap(e)}
+                    onClick={(e) => {
+                      haptics.clickFallbackTap(e.detail);
+                      handleClose();
                     }}
-                    aria-label={detent === 'full' ? 'Compact sheet size' : 'Expand sheet'}
-                    className="w-11 h-11 rounded-full bg-[var(--surface-subtle)]/80 text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center transition"
+                    aria-label={`Close ${title}`}
+                    className="w-11 h-11 rounded-full ios-liquid-glass-clear text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center transition"
                   >
-                    {detent === 'full' ? (
-                      <Minimize2 className="w-4 h-4" />
-                    ) : (
-                      <Maximize2 className="w-4 h-4" />
-                    )}
+                    <X className="w-4 h-4" strokeWidth={1.6} />
                   </motion.button>
-                )}
-                <motion.button
-                  whileTap={{ scale: 0.92 }}
-                  transition={SNAPPY_SPRING}
-                  type="button"
-                  onClick={() => {
-                    haptics.tap();
-                    handleClose();
-                  }}
-                  aria-label={`Close ${title}`}
-                  className="w-11 h-11 rounded-full bg-[var(--surface-subtle)]/80 text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center transition"
-                >
-                  <X className="w-4 h-4" />
-                </motion.button>
+                </div>
               </div>
-            </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 pt-4 pb-10 scroll-pb-10 overscroll-contain">
-              {children}
-            </div>
-          </motion.section>
-        </motion.div>
+              <div className="flex-1 min-h-0 overflow-y-auto ios-bounce-scroll no-scrollbar px-5 pt-4 pb-10 scroll-pb-10">
+                {children}
+              </div>
+            </motion.section>
+          </div>
+        </>
       )}
     </AnimatePresence>,
     document.body

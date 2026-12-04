@@ -370,12 +370,12 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
         />
 
         {!thumbDataUrl ? (
-          <div className="rounded-[26px] bg-[var(--app-bg)] p-7 text-center space-y-4">
+          <div className="rounded-[26px] ios-liquid-glass-regular p-7 text-center space-y-4">
             <div
               style={{ background: 'var(--munim-gradient)' }}
               className="mx-auto w-14 h-14 rounded-2xl text-white flex items-center justify-center shadow-lg"
             >
-              <Camera className="w-7 h-7" />
+              <Camera className="w-7 h-7" strokeWidth={1.6} />
             </div>
             <div className="space-y-1">
               <p className="font-display text-base font-extrabold text-[var(--ink)]">
@@ -389,17 +389,17 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
               <button
                 type="button"
                 onClick={() => handleNativeOrWebCapture(false)}
-                className="min-h-[48px] px-4 rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-extrabold text-sm inline-flex items-center justify-center gap-2 tactile-key-primary active:scale-95 transition"
+                className="min-h-[48px] px-4 rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-extrabold text-sm inline-flex items-center justify-center gap-2 tactile-key-primary active:scale-[0.965] transition"
               >
-                <Camera className="w-4 h-4" />
+                <Camera className="w-4 h-4" strokeWidth={1.6} />
                 <span>Take Photo</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleNativeOrWebCapture(true)}
-                className="min-h-[48px] px-4 rounded-2xl liquid-glass font-extrabold text-sm text-[var(--ink)] inline-flex items-center justify-center gap-2 active:scale-95 transition"
+                className="min-h-[48px] px-4 rounded-2xl ios-liquid-glass-regular font-extrabold text-sm text-[var(--ink)] inline-flex items-center justify-center gap-2 active:scale-[0.965] transition"
               >
-                <Upload className="w-4 h-4 text-[var(--brand-accent)]" />
+                <Upload className="w-4 h-4 text-[var(--brand-accent)]" strokeWidth={1.6} />
                 <span>Upload</span>
               </button>
             </div>
@@ -485,10 +485,10 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
             {scanError && (
               <div
                 role="alert"
-                className="rounded-2xl bg-[var(--credit-tint)] p-4 space-y-2"
+                className="rounded-2xl ios-liquid-glass-tinted-udhar p-4 space-y-2"
               >
                 <div className="flex items-start gap-2 text-xs font-bold text-[var(--credit-red)]">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
                   <span>{scanError}</span>
                 </div>
                 <div className="flex gap-2">

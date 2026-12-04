@@ -102,3 +102,47 @@ describe('DriveAuthError Classification', () => {
     );
   });
 });
+
+import {
+  buildUnifiedDeviceBackup,
+  mergeUnifiedDeviceSnapshots,
+  parseUnifiedDeviceBackup,
+} from './drive-backup';
+import { createInitialGuestVault } from './guest-store';
+
+describe('Custom Profile & Business Photo Backup Roundtrip', () => {
+  it('preserves valid profilePhoto and business logoImage across parse and merge', () => {
+    const validPng = `data:image/png;base64,${Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    ]).toString('base64')}`;
+
+    const vault = createInitialGuestVault();
+    vault.profile.profilePhoto = validPng;
+    vault.businesses[0].logoImage = validPng;
+
+    const snap = buildUnifiedDeviceBackup({
+      uid: 'uid_test',
+      guestVault: vault,
+      interestLoans: [],
+      agriState: { version: 2, crops: [], expenses: [], sales: [], workers: [], workerEntries: [] },
+      personaPrefs: { onboarded: true, categories: ['personal'], activeFocus: 'personal' },
+    });
+
+    const parsed = parseUnifiedDeviceBackup(JSON.parse(JSON.stringify(snap)));
+    assert.equal(parsed.guestVault.profile.profilePhoto, validPng);
+    assert.equal(parsed.guestVault.businesses[0].logoImage, validPng);
+
+    const localNoPhoto = createInitialGuestVault();
+    const localSnap = buildUnifiedDeviceBackup({
+      uid: 'uid_test',
+      guestVault: localNoPhoto,
+      interestLoans: [],
+      agriState: { version: 2, crops: [], expenses: [], sales: [], workers: [], workerEntries: [] },
+      personaPrefs: { onboarded: true, categories: ['personal'], activeFocus: 'personal' },
+    });
+
+    const merged = mergeUnifiedDeviceSnapshots(localSnap, parsed);
+    assert.equal(merged.guestVault.profile.profilePhoto, validPng);
+  });
+});
+

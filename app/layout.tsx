@@ -46,7 +46,7 @@ function resolveMetadataBase(): URL {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#FFFFFF' },
+    { media: '(prefers-color-scheme: light)', color: '#F2F2F7' },
     { media: '(prefers-color-scheme: dark)', color: '#000000' },
   ],
   width: 'device-width',
@@ -120,6 +120,7 @@ const jsonLd = {
 };
 
 import { CapacitorInitializer } from '@/components/CapacitorInitializer';
+import { LiquidGlassFilter } from '@/src/components/LiquidGlassSystem';
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -129,6 +130,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
     >
       <body className="min-h-screen bg-[var(--outer-frame)] text-[var(--ink)]" suppressHydrationWarning>
+        <LiquidGlassFilter />
         <CapacitorInitializer />
         <script
           type="application/ld+json"

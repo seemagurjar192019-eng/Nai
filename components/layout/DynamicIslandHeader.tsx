@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState } from 'react';
-import Image from 'next/image';
 import { AnimatePresence, motion, useReducedMotion, type MotionValue } from 'framer-motion';
 import {
   ArrowDown,
@@ -10,6 +9,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   MessageCircle,
   Search,
   SlidersHorizontal,
@@ -35,6 +35,7 @@ import {
   type PersonaPrefs,
 } from '@/lib/persona';
 import type { Business, LanguageCode } from '@/types';
+import { ProfileAvatar } from '../motion/ProfileAvatar';
 import {
   APPLE_EASE,
   SNAPPY_SPRING,
@@ -44,11 +45,11 @@ import {
 
 export interface DynamicIslandToast {
   id: string;
-  kind: 'added' | 'deleted';
+  kind: 'added' | 'deleted' | 'info' | 'error';
   title: string;
-  subtitle: string;
+  subtitle?: string;
   whatsappUrl?: string;
-  onUndo: () => void;
+  onUndo?: () => void;
   onDismiss: () => void;
 }
 
@@ -73,6 +74,11 @@ export interface DynamicIslandHeaderProps {
   islandToast?: DynamicIslandToast | null;
   undoBusy?: boolean;
   isHeaderVisible?: boolean;
+  profilePhoto?: string;
+  scrollProgress?: MotionValue<number>;
+  recentSearches?: string[];
+  onApplyRecentSearch?: (query: string) => void;
+  onClearRecentSearches?: () => void;
   language?: LanguageCode;
   onOpenBusinessSwitcher: () => void;
   onToggleSearch: () => void;
@@ -113,6 +119,11 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
   islandToast = null,
   undoBusy = false,
   isHeaderVisible = true,
+  profilePhoto,
+  scrollProgress,
+  recentSearches = [],
+  onApplyRecentSearch,
+  onClearRecentSearches,
   language = 'en',
   onOpenBusinessSwitcher,
   onToggleSearch,
@@ -127,6 +138,8 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
   const [islandExpanded, setIslandExpanded] = useState(false);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const copy = getAppCopy(language);
+  void onOpenNotifications;
+  void unreadCount;
 
   const absNet = Math.abs(netBalance);
   const netSign = netBalance < 0 ? '-' : '';
@@ -135,7 +148,6 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
     capabilities.focus,
     language
   );
-  const initialLetter = (headerTitle || 'U').charAt(0).toUpperCase();
 
   // Auto-focus search input cleanly when Search Mode opens
   React.useEffect(() => {
@@ -165,11 +177,29 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
   }, [onChangeSearch, onToggleSearch, searchOpen]);
 
   const showFocusSearchBar = searchOpen && !islandToast && !voiceModalOpen;
-  // Keep dedicated flex header pinned cleanly in layout flow so content never overlaps status bar
-  void isHeaderVisible;
+  const effectiveHeaderVisible =
+    isHeaderVisible || searchOpen || voiceModalOpen || Boolean(islandToast) || islandExpanded;
+  const resolvedProfileAvatar = profilePhoto || business.logoImage;
 
   return (
-    <header className="no-print relative shrink-0 z-40 w-full px-4 lg:px-6 pt-[max(10px,var(--safe-top))] pb-2 bg-[var(--app-bg)]">
+    <motion.header
+      initial={false}
+      animate={
+        prefersReducedMotion
+          ? { opacity: effectiveHeaderVisible ? 1 : 0, y: 0 }
+          : { opacity: effectiveHeaderVisible ? 1 : 0, y: effectiveHeaderVisible ? 0 : -156 }
+      }
+      transition={getChromeGlideTransition(effectiveHeaderVisible)}
+      style={{ pointerEvents: effectiveHeaderVisible ? 'auto' : 'none' }}
+      className="no-print ios-progressive-header absolute top-0 inset-x-0 z-30 w-full px-4 lg:px-6 pt-[max(10px,var(--safe-top))] pb-2 bg-transparent will-change-transform"
+    >
+      {scrollProgress && !showFocusSearchBar && (
+        <motion.div
+          aria-hidden="true"
+          style={{ scaleX: scrollProgress }}
+          className="pointer-events-none absolute top-0 inset-x-0 h-[2px] origin-left bg-[var(--brand)]/45 will-change-transform"
+        />
+      )}
       <div className="w-full max-w-[1120px] mx-auto space-y-2">
         <AnimatePresence mode="wait" initial={false}>
           {showFocusSearchBar ? (
@@ -197,7 +227,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                   aria-label="Exit search mode"
                   className="absolute left-1.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full text-[var(--ink)] hover:bg-[var(--surface-subtle)] flex items-center justify-center active:scale-95 transition z-10"
                 >
-                  <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
+                  <ArrowLeft className="w-4 h-4" strokeWidth={1.6} />
                 </button>
                 <input
                   ref={searchInputRef}
@@ -213,7 +243,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                         ? 'Search party name or phone...'
                         : 'Search contact name or phone...'
                   }
-                  className="w-full min-h-[46px] rounded-[20px] liquid-glass-elevated pl-11 pr-11 text-base font-medium text-[var(--ink)] placeholder:text-[var(--ink-muted)] outline-none focus:ring-2 focus:ring-[var(--brand)] [&::-webkit-search-cancel-button]:hidden"
+                  className="w-full min-h-[46px] rounded-[20px] ios-liquid-glass-regular pl-11 pr-11 text-base font-medium text-[var(--ink)] placeholder:text-[var(--ink-muted)] outline-none focus:ring-2 focus:ring-[var(--brand)] [&::-webkit-search-cancel-button]:hidden"
                 />
                 {searchQuery ? (
                   <button
@@ -234,6 +264,41 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                   </span>
                 )}
               </div>
+              {!searchQuery && recentSearches.length > 0 && (
+                <div className="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar px-0.5">
+                  <span className="text-[10px] font-bold text-[var(--ink-muted)] inline-flex items-center gap-1 shrink-0">
+                    <Clock className="w-3 h-3" />
+                    <span>{copy.isHindi ? 'हाल में:' : 'Recent:'}</span>
+                  </span>
+                  {recentSearches.map((term) => (
+                    <button
+                      key={term}
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        onChangeSearch(term);
+                        onApplyRecentSearch?.(term);
+                      }}
+                      className="min-h-[30px] px-2.5 rounded-full ios-glass-regular text-[11px] font-semibold text-[var(--ink)] whitespace-nowrap shrink-0 active:scale-95 transition"
+                    >
+                      {term}
+                    </button>
+                  ))}
+                  {onClearRecentSearches && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        onClearRecentSearches();
+                      }}
+                      aria-label={copy.isHindi ? 'खोज इतिहास साफ करें' : 'Clear recent searches'}
+                      className="min-h-[30px] px-2 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--ink)] shrink-0"
+                    >
+                      {copy.isHindi ? 'साफ करें' : 'Clear'}
+                    </button>
+                  )}
+                </div>
+              )}
             </motion.div>
           ) : (
             <motion.div
@@ -311,9 +376,9 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                           animate={{ scale: 1, opacity: 1 }}
                           transition={SNAPPY_SPRING}
                           className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                            islandToast.kind === 'added'
-                              ? 'bg-[#15803D] text-white'
-                              : 'bg-[#B91C1C] text-white'
+                            islandToast.kind === 'deleted' || islandToast.kind === 'error'
+                              ? 'bg-[#B91C1C] text-white'
+                              : 'bg-[#15803D] text-white'
                           }`}
                         >
                           <Check className="w-4 h-4 stroke-[2.5]" />
@@ -322,9 +387,11 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                           <p className="text-xs font-semibold truncate font-tabular leading-tight">
                             {islandToast.title}
                           </p>
-                          <p className="text-[10px] text-white/70 truncate font-tabular leading-tight">
-                            {islandToast.subtitle}
-                          </p>
+                          {islandToast.subtitle && (
+                            <p className="text-[10px] text-white/70 truncate font-tabular leading-tight">
+                              {islandToast.subtitle}
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -343,20 +410,22 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                           </button>
                         )}
 
-                        <motion.button
-                          whileTap={{ scale: 0.94 }}
-                          transition={SNAPPY_SPRING}
-                          type="button"
-                          disabled={undoBusy}
-                          onClick={() => {
-                            haptics.tap();
-                            islandToast.onUndo();
-                          }}
-                          className="min-h-[36px] px-3 rounded-full bg-white text-[#0A0A0A] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
-                        >
-                          <Undo2 className="w-3.5 h-3.5 shrink-0" />
-                          <span>{copy.isHindi ? 'वापस' : 'Undo'}</span>
-                        </motion.button>
+                        {islandToast.onUndo && (
+                          <motion.button
+                            whileTap={{ scale: 0.94 }}
+                            transition={SNAPPY_SPRING}
+                            type="button"
+                            disabled={undoBusy}
+                            onClick={() => {
+                              haptics.tap();
+                              islandToast.onUndo?.();
+                            }}
+                            className="min-h-[36px] px-3 rounded-full bg-white text-[#0A0A0A] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-50"
+                          >
+                            <Undo2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>{copy.isHindi ? 'वापस' : 'Undo'}</span>
+                          </motion.button>
+                        )}
 
                         <button
                           type="button"
@@ -379,7 +448,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                     >
                       {/* Zone 1: Minimal Monochrome Store Switcher Pill */}
                       <motion.button
-                        whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                        whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                         transition={SNAPPY_SPRING}
                         type="button"
                         aria-label={`${headerTitle} — Switch profile`}
@@ -390,21 +459,22 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                               : 'Saved on device'
                             : copy.backupActive
                         }
-                        onClick={() => {
-                          haptics.tap();
+                        onPointerDown={(e) => haptics.pointerTap(e)}
+                        onClick={(e) => {
+                          haptics.clickFallbackTap(e.detail);
                           setIslandExpanded(false);
                           onOpenBusinessSwitcher();
                         }}
-                        className="liquid-glass min-h-[44px] pl-1.5 pr-2.5 py-1 rounded-full inline-flex items-center gap-1.5 min-w-0 max-w-full text-left"
+                        className="relative ios-liquid-glass-regular ios-liquid-lens-refraction min-h-[44px] pl-1.5 pr-2.5 py-1 rounded-full inline-flex items-center gap-1.5 min-w-0 max-w-full text-left will-change-transform"
                       >
-                        <div className="relative w-7 h-7 rounded-full overflow-hidden shrink-0 bg-[var(--surface-subtle)] border border-[var(--glass-border)] grayscale contrast-125">
-                          <Image
-                            src={UCRED_LOGO_PATH}
-                            alt="Ucred"
-                            width={28}
-                            height={28}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
+                        <div className="relative w-7 h-7 rounded-full overflow-hidden shrink-0 bg-[var(--surface-subtle)] border border-[var(--glass-border)]">
+                          <ProfileAvatar
+                            src={business.logoImage}
+                            fallbackSrc={UCRED_LOGO_PATH}
+                            name={headerTitle}
+                            sizeClass="w-7 h-7"
+                            textClass="text-[11px]"
+                            monochromeFallback={!business.logoImage}
                           />
                         </div>
                         <div className="flex items-center gap-1 min-w-0">
@@ -426,13 +496,14 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                           y: islandExpanded ? 0 : dockedPillY,
                           pointerEvents: isHeroDocked || islandExpanded ? 'auto' : 'none',
                         }}
-                        whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
+                        whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                         transition={SNAPPY_SPRING}
-                        onClick={() => {
-                          haptics.tap();
+                        onPointerDown={(e) => haptics.pointerTap(e)}
+                        onClick={(e) => {
+                          haptics.clickFallbackTap(e.detail);
                           setIslandExpanded((v) => !v);
                         }}
-                        className={`liquid-glass min-h-[40px] max-w-[108px] px-2.5 rounded-full text-[var(--ink)] items-center gap-1 text-xs font-semibold font-tabular shrink-0 whitespace-nowrap truncate ${
+                        className={`relative ios-liquid-glass-regular min-h-[40px] max-w-[108px] px-2.5 rounded-full text-[var(--ink)] items-center gap-1 text-xs font-semibold font-tabular shrink-0 whitespace-nowrap truncate will-change-transform ${
                           isHeroDocked || islandExpanded ? 'inline-flex' : 'hidden'
                         }`}
                       >
@@ -451,6 +522,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                           className={`w-3 h-3 text-[var(--ink-muted)] shrink-0 transition-transform ${
                             islandExpanded ? 'rotate-180' : ''
                           }`}
+                          strokeWidth={1.6}
                         />
                       </motion.button>
 
@@ -458,33 +530,40 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                       <div className="flex items-center gap-1 shrink-0">
                         <motion.button
                           type="button"
-                          whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
+                          whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                           transition={SNAPPY_SPRING}
-                          onClick={() => {
-                            haptics.tap();
+                          onPointerDown={(e) => haptics.pointerTap(e)}
+                          onClick={(e) => {
+                            haptics.clickFallbackTap(e.detail);
                             setIslandExpanded(false);
                             onToggleSearch();
                           }}
                           aria-label="Search accounts"
-                          className="w-11 h-11 rounded-full liquid-glass-orb text-[var(--ink)] flex items-center justify-center transition-colors"
+                          className="relative w-11 h-11 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center transition-colors will-change-transform"
                         >
-                          <Search className="w-[18px] h-[18px] stroke-[1.9]" />
+                          <Search className="w-[18px] h-[18px]" strokeWidth={1.6} />
                         </motion.button>
 
                         <motion.button
-                          whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
+                          whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                           transition={SNAPPY_SPRING}
                           type="button"
-                          onClick={() => {
-                            haptics.tap();
+                          onPointerDown={(e) => haptics.pointerTap(e)}
+                          onClick={(e) => {
+                            haptics.clickFallbackTap(e.detail);
                             onOpenProfileTools();
                           }}
                           aria-label="Open Settings"
-                          className="w-11 h-11 rounded-full liquid-glass-orb flex items-center justify-center"
+                          className="relative w-11 h-11 rounded-full ios-liquid-glass-regular flex items-center justify-center will-change-transform"
                         >
-                          <span className="w-8 h-8 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-display text-xs font-semibold flex items-center justify-center">
-                            {initialLetter}
-                          </span>
+                          <ProfileAvatar
+                            src={resolvedProfileAvatar}
+                            name={headerTitle}
+                            sizeClass="w-8 h-8"
+                            textClass="text-xs"
+                            monochromeFallback
+                            pulseOnUpdate
+                          />
                         </motion.button>
                       </div>
                     </motion.div>
@@ -496,7 +575,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
               {personaPrefs.categories.filter((c) => !isPersonaComingSoon(c)).length > 1 && (
                 <div
                   aria-label="Active workspace mode switcher"
-                  className="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-0.5"
+                  className="flex items-center gap-1.5 overflow-x-auto no-scrollbar ios-pill-scroll-mask px-1.5"
                 >
                   {personaPrefs.categories
                     .filter((catId) => !isPersonaComingSoon(catId))
@@ -505,45 +584,51 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                       if (!meta) return null;
                       const isActive = personaPrefs.activeFocus === catId;
                       return (
-                        <button
+                        <motion.button
                           key={catId}
                           type="button"
                           aria-pressed={isActive}
-                          onClick={() => {
+                          whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
+                          transition={SPATIAL_SPRING}
+                          onPointerDown={(e) => haptics.pointerSelect(e)}
+                          onClick={(e) => {
                             if (isPersonaComingSoon(catId)) return;
-                            haptics.tap();
+                            haptics.clickFallbackSelect(e.detail);
                             onSwitchPersonaFocus(catId);
                           }}
-                        className={`relative min-h-[34px] px-3.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 active:scale-95 transition-colors ${
-                          isActive
-                            ? 'text-[var(--brand-fg)]'
-                            : 'liquid-glass text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        {isActive && (
-                          <motion.span
-                            layoutId={prefersReducedMotion ? undefined : 'dynamicModePill'}
-                            transition={SPATIAL_SPRING}
-                            className="absolute inset-0 rounded-full bg-[var(--brand)] shadow-xs"
-                          />
-                        )}
-                        <span className="relative z-10">
-                          {localizeWorkspaceLabel(catId, language)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  <button
+                          className={`relative min-h-[34px] px-3.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors will-change-transform ${
+                            isActive
+                              ? 'text-[var(--brand-fg)]'
+                              : 'ios-glass-regular text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                          }`}
+                        >
+                          {isActive && (
+                            <motion.span
+                              layoutId={prefersReducedMotion ? undefined : 'dynamicModePill'}
+                              transition={SPATIAL_SPRING}
+                              className="absolute inset-0 rounded-full bg-[var(--brand)] shadow-xs will-change-transform"
+                            />
+                          )}
+                          <span className="relative z-10">
+                            {localizeWorkspaceLabel(catId, language)}
+                          </span>
+                        </motion.button>
+                      );
+                    })}
+                  <motion.button
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
+                    transition={SPATIAL_SPRING}
                     type="button"
-                    onClick={() => {
-                      haptics.tap();
+                    onPointerDown={(e) => haptics.pointerTap(e)}
+                    onClick={(e) => {
+                      haptics.clickFallbackTap(e.detail);
                       onEditPersonaModes();
                     }}
                     aria-label="Edit workspaces"
-                    className="min-h-[34px] px-3 rounded-full liquid-glass text-[11px] font-bold text-[var(--ink-muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0 active:scale-95 transition"
+                    className="min-h-[34px] px-3 rounded-full ios-glass-regular text-[11px] font-bold text-[var(--ink-muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0 transition will-change-transform"
                   >
                     {copy.workspaces}
-                  </button>
+                  </motion.button>
                 </div>
               )}
             </motion.div>
@@ -564,7 +649,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                 : { opacity: 0, y: -8, scale: 0.97, transition: { duration: 0.16, ease: APPLE_EASE } }
             }
             transition={SPATIAL_SPRING}
-            className="absolute inset-x-4 lg:inset-x-6 top-full mt-1 z-50 max-w-[1120px] mx-auto liquid-glass-elevated rounded-[24px] p-3 space-y-3 will-change-transform shadow-2xl"
+            className="absolute inset-x-4 lg:inset-x-6 top-full mt-1 z-50 max-w-[1120px] mx-auto ios-liquid-glass-thick rounded-[28px] p-3.5 space-y-3 will-change-transform shadow-2xl"
           >
             <div
               className={`grid gap-2 ${
@@ -646,6 +731,6 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
-    </header>
+    </motion.header>
   );
 };

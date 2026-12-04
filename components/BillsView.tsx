@@ -697,15 +697,15 @@ export const BillsView: React.FC<BillsViewProps> = ({
             if (onOpenVoiceBill) onOpenVoiceBill();
             else setCreating(true);
           }}
-          className="min-h-[40px] px-3.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 active:scale-95 transition"
+          className="min-h-[40px] px-3.5 rounded-full ios-liquid-glass-regular text-[var(--ink)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 active:scale-[0.965] transition"
         >
-          <Mic className="w-3.5 h-3.5 shrink-0" />
+          <Mic className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
           <span>Speak</span>
         </button>
       </div>
 
       {/* Unified Pill Segmented Bills/Quotes Tabs */}
-      <div className="relative grid grid-cols-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 max-w-[240px]">
+      <div className="relative grid grid-cols-2 rounded-full ios-liquid-glass-regular p-1 max-w-[240px]">
         {(['bill', 'quote'] as const).map((tab) => {
           const active = docTypeFilter === tab;
           return (
@@ -725,7 +725,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 <motion.span
                   layoutId={prefersReducedMotion ? undefined : 'billsDocTypeSeg'}
                   transition={SNAPPY_SPRING}
-                  className="absolute inset-0 rounded-full bg-[var(--surface)] shadow-xs border border-[var(--glass-border)]"
+                  className="absolute inset-0 rounded-full ios-liquid-glass-thick shadow-xs"
                 />
               )}
               <span className="relative z-10">{tab === 'bill' ? 'Bills' : 'Quotes'}</span>
@@ -737,27 +737,27 @@ export const BillsView: React.FC<BillsViewProps> = ({
       {/* Search Bills / Quotes */}
       {typeBills.length > 0 && (
         <div className="relative">
-          <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.6} />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={`Search ${docTypeFilter === 'bill' ? 'bills' : 'quotes'} by number, customer, or mobile...`}
-            className="w-full min-h-[46px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] pl-10 pr-4 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)] transition"
+            className="w-full min-h-[46px] rounded-full ios-liquid-glass-regular pl-10 pr-4 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)] transition"
           />
         </div>
       )}
 
       {deductNotice && (
-        <div className="rounded-2xl bg-[var(--debit-tint)] px-4 py-3 text-xs font-bold text-[var(--debit-green)] flex items-center justify-between gap-2 shadow-xs">
+        <div className="rounded-2xl ios-liquid-glass-tinted-jama px-4 py-3 text-xs font-bold text-[var(--debit-green)] flex items-center justify-between gap-2 shadow-xs">
           <span>{deductNotice}</span>
           <button
             type="button"
             onClick={() => setDeductNotice('')}
             aria-label="Dismiss notice"
-            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center"
+            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center active:scale-[0.965] transition"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" strokeWidth={1.6} />
           </button>
         </div>
       )}

@@ -85,8 +85,13 @@ import { openExternalNativeUrl } from '@/lib/native-permissions';
 import type { AccountKind, LanguageCode, LedgerAccount, TxDirection } from '@/types';
 import { haptics } from '@/utils/haptics';
 import { useBackStack } from '@/hooks/useBackStack';
+import {
+  SegmentedGlassStrip,
+  dispatchIslandToast,
+} from '@/src/components/LiquidGlassSystem';
 import { DetentSheetOverlay } from '../motion/DetentSheetOverlay';
 import { OdometerNumber } from '../motion/OdometerNumber';
+import { SmoothListContainer, SmoothListItem } from '../motion/SmoothListContainer';
 import { SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
 
 export interface AgricultureHomeViewProps {
@@ -149,7 +154,6 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
   const [agriState, setAgriState] = useState<AgriStoreState>(() => loadAgriState());
   const [selectedCropId, setSelectedCropId] = useState<string | null>(null);
   const [homeFilter, setHomeFilter] = useState<HomeFilterPill>('active');
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
 
   // Add / Edit Crop modal
@@ -261,8 +265,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
   }, [refresh]);
 
   const showToast = (msg: string) => {
-    setToastMsg(msg);
-    window.setTimeout(() => setToastMsg(null), 3000);
+    dispatchIslandToast({ kind: 'info', title: msg });
   };
 
   const businessCrops = useMemo(
@@ -846,12 +849,6 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
 
     return (
       <div className="space-y-4 pb-32 pt-1">
-        {toastMsg && (
-          <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold shadow-xl">
-            {toastMsg}
-          </div>
-        )}
-
         {/* Header */}
         <div className="flex items-center justify-between gap-2">
           <button
@@ -2584,12 +2581,6 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
 
   return (
     <div className="space-y-4 pb-32 pt-1">
-      {toastMsg && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold shadow-xl">
-          {toastMsg}
-        </div>
-      )}
-
       {/* TOP FARM SUMMARY CARD */}
       <div className="rounded-[26px] ios27-ceramic-tile p-5 space-y-4">
         <div className="flex items-start justify-between gap-2.5">
@@ -2627,31 +2618,38 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
 
           <div className="flex items-center gap-1.5 shrink-0">
             {onToggleSunlightMode && (
-              <button
+              <motion.button
+                whileTap={{ scale: 0.965 }}
+                transition={SNAPPY_SPRING}
                 type="button"
-                onClick={() => {
-                  haptics.tap();
+                onPointerDown={(e) => haptics.pointerTap(e)}
+                onClick={(e) => {
+                  haptics.clickFallbackTap(e.detail);
                   onToggleSunlightMode();
                 }}
                 aria-label={copy.sunlightMode}
                 title={copy.sunlightMode}
-                className={`min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center border transition ${
+                className={`min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center border transition will-change-transform ${
                   sunlightMode
                     ? 'bg-amber-400 text-black border-amber-500'
                     : 'bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink)]'
                 }`}
               >
-                <Sun className="w-4 h-4" />
-              </button>
+                <Sun className="w-4 h-4" strokeWidth={1.6} />
+              </motion.button>
             )}
             <motion.button
-              whileTap={{ scale: 0.96 }}
+              whileTap={{ scale: 0.965 }}
               transition={SNAPPY_SPRING}
               type="button"
-              onClick={openAddCropModal}
-              className="min-h-[42px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap shrink-0 tactile-key-primary"
+              onPointerDown={(e) => haptics.pointerTap(e)}
+              onClick={(e) => {
+                haptics.clickFallbackTap(e.detail);
+                openAddCropModal();
+              }}
+              className="min-h-[42px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap shrink-0 tactile-key-primary will-change-transform"
             >
-              <Plus className="w-4 h-4 shrink-0" />
+              <Plus className="w-4 h-4 shrink-0" strokeWidth={1.6} />
               <span>{hi ? 'फसल जोड़ें' : 'Add Crop'}</span>
             </motion.button>
           </div>
@@ -2663,7 +2661,11 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               {hi ? 'कुल खर्च' : 'Total Spent'}
             </p>
             <p className="text-base font-extrabold text-[var(--credit-red)] mt-0.5 truncate">
-              {masked(farmSummary.totalSpent)}
+              <OdometerNumber
+                value={farmSummary.totalSpent}
+                hidden={hideBalance}
+                compact={farmSummary.totalSpent >= 100000}
+              />
             </p>
           </div>
           <div className="min-w-0">
@@ -2671,7 +2673,11 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               {hi ? 'कुल बिक्री' : 'Total Sold'}
             </p>
             <p className="text-base font-extrabold text-[var(--debit-green)] mt-0.5 truncate">
-              {masked(farmSummary.totalSold)}
+              <OdometerNumber
+                value={farmSummary.totalSold}
+                hidden={hideBalance}
+                compact={farmSummary.totalSold >= 100000}
+              />
             </p>
           </div>
         </div>
@@ -2742,52 +2748,40 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
       )}
 
       {/* QUICK FILTER PILLS */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-        {(
-          [
-            { id: 'active', label: hi ? 'सभी' : 'Active Crops' },
-            {
-              id: 'due',
-              label:
-                farmSummary.dueReminderCount > 0
-                  ? hi
-                    ? `बाकी (${farmSummary.dueReminderCount})`
-                    : `Alerts (${farmSummary.dueReminderCount})`
-                  : hi
-                    ? 'अलर्ट'
-                    : 'Alerts',
-            },
-            { id: 'profitable', label: hi ? 'मुनाफा' : 'Profitable' },
-            {
-              id: 'archived',
-              label:
-                farmSummary.archivedCropCount > 0
-                  ? hi
-                    ? `पुराना (${farmSummary.archivedCropCount})`
-                    : `Past (${farmSummary.archivedCropCount})`
-                  : hi
-                    ? 'पुराना'
-                    : 'Past Seasons',
-            },
-          ] as Array<{ id: HomeFilterPill; label: string }>
-        ).map((pill) => (
-          <button
-            key={pill.id}
-            type="button"
-            onClick={() => {
-              setHomeFilter(pill.id);
-              haptics.tap();
-            }}
-            className={`min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition ${
-              homeFilter === pill.id
-                ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
-            }`}
-          >
-            {pill.label}
-          </button>
-        ))}
-      </div>
+      <SegmentedGlassStrip
+        ariaLabel="Filter crops"
+        items={[
+          { id: 'active', label: hi ? 'सभी' : 'Active Crops' },
+          {
+            id: 'due',
+            label:
+              farmSummary.dueReminderCount > 0
+                ? hi
+                  ? `बाकी (${farmSummary.dueReminderCount})`
+                  : `Alerts (${farmSummary.dueReminderCount})`
+                : hi
+                  ? 'अलर्ट'
+                  : 'Alerts',
+          },
+          { id: 'profitable', label: hi ? 'मुनाफा' : 'Profitable' },
+          {
+            id: 'archived',
+            label:
+              farmSummary.archivedCropCount > 0
+                ? hi
+                  ? `पुराना (${farmSummary.archivedCropCount})`
+                  : `Past (${farmSummary.archivedCropCount})`
+                : hi
+                  ? 'पुराना'
+                  : 'Past Seasons',
+          },
+        ]}
+        activeId={homeFilter}
+        onSelect={(id) => setHomeFilter(id as HomeFilterPill)}
+        layoutId="agriHomeFilterPill"
+        variant="pills"
+        scrollMask
+      />
 
       {/* CROP CARDS LIST */}
       {filteredCrops.length === 0 ? (
@@ -2831,7 +2825,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
           )}
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <SmoothListContainer className="space-y-2.5">
           {filteredCrops.map((crop) => {
             const sum = computeCropSummary(
               crop,
@@ -2845,17 +2839,18 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
             const dueCount = sum.dueReminders.filter((r) => r.isDue).length;
 
             return (
-              <motion.button
-                key={crop.id}
-                type="button"
-                whileTap={{ scale: 0.985 }}
-                transition={SNAPPY_SPRING}
-                onClick={() => {
-                  haptics.tap();
-                  setSelectedCropId(crop.id);
-                }}
-                className="w-full text-left rounded-[22px] ios27-ceramic-tile p-4 space-y-3 hover:bg-[var(--surface-subtle)]/70 transition-colors"
-              >
+              <SmoothListItem key={crop.id}>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.985 }}
+                  transition={SNAPPY_SPRING}
+                  onPointerDown={(e) => haptics.pointerTap(e)}
+                  onClick={(e) => {
+                    haptics.clickFallbackTap(e.detail);
+                    setSelectedCropId(crop.id);
+                  }}
+                  className="w-full text-left rounded-[22px] ios27-ceramic-tile p-4 space-y-3 hover:bg-[var(--surface-subtle)]/70 transition-colors"
+                >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -2942,10 +2937,11 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                     )}
                   </div>
                 </div>
-              </motion.button>
+                </motion.button>
+              </SmoothListItem>
             );
           })}
-        </div>
+        </SmoothListContainer>
       )}
 
       {/* ADD / EDIT CROP SHEET */}

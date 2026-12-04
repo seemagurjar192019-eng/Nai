@@ -22,7 +22,7 @@ import { Capacitor } from '@capacitor/core';
 import {
   AlertTriangle,
   ArrowLeft,
-  Check,
+  ChevronUp,
   Lock,
   ShieldCheck,
   X,
@@ -164,6 +164,22 @@ import { useOfflineSyncQueue } from '@/hooks/useOfflineSyncQueue';
 import { usePersonaGate } from '@/hooks/usePersonaGate';
 import { useSpatialMotion } from '@/hooks/useSpatialMotion';
 import { useVaultSecurity } from '@/hooks/useVaultSecurity';
+import {
+  loadRecentSearches,
+  pushRecentSearchTerm,
+  sanitizeAvatarDataUrl,
+  saveRecentSearches,
+} from '@/lib/ux-helpers';
+import {
+  AmbientGlassBackdrop,
+  IOS26_SPRING,
+  UCRED_ISLAND_TOAST_EVENT,
+  dispatchIslandToast,
+  playGlassSaveMicroSound,
+  registerModalDepth,
+  useSheetBackgroundScale,
+  type IslandNotificationPayload,
+} from '@/src/components/LiquidGlassSystem';
 import { haptics } from '@/utils/haptics';
 import {
   getPersonaCapabilities,
@@ -369,11 +385,13 @@ function BolBahiAppInner() {
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifPrefs, setNotifPrefs] = useState<NotifPrefsMap>({});
   const [bizSwitcherOpen, setBizSwitcherOpen] = useState(false);
   const [newBizName, setNewBizName] = useState('');
   const [creatingBiz, setCreatingBiz] = useState(false);
+  const tabScrollOffsetsRef = useRef<Partial<Record<MainTab, number>>>({});
 
   // Multi-Select Persona Mode & First-Launch Onboarding (Zero Forced Login)
   const [personaPrefs, setPersonaPrefs] = useState<PersonaPrefs>(() => loadPersonaPrefs());
@@ -465,8 +483,31 @@ function BolBahiAppInner() {
   >(null);
   const [undoBusy, setUndoBusy] = useState(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [islandAlert, setIslandAlert] = useState<
+    (IslandNotificationPayload & { id: string }) | null
+  >(null);
+  const islandAlertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recentHighlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingLaunchRef = useRef<{ action?: string | null; tab?: string | null } | null>(null);
+  const modalDepth = useSheetBackgroundScale();
+
+  useEffect(() => {
+    const handleIslandAlert = (event: Event) => {
+      const detail = (event as CustomEvent<IslandNotificationPayload>).detail;
+      if (!detail?.title) return;
+      if (islandAlertTimerRef.current) clearTimeout(islandAlertTimerRef.current);
+      const id = detail.id || `island-${Date.now()}`;
+      setIslandAlert({ ...detail, id });
+      islandAlertTimerRef.current = setTimeout(() => {
+        setIslandAlert((curr) => (curr?.id === id ? null : curr));
+      }, detail.durationMs ?? 2800);
+    };
+    window.addEventListener(UCRED_ISLAND_TOAST_EVENT, handleIslandAlert);
+    return () => {
+      window.removeEventListener(UCRED_ISLAND_TOAST_EVENT, handleIslandAlert);
+      if (islandAlertTimerRef.current) clearTimeout(islandAlertTimerRef.current);
+    };
+  }, []);
 
   // Strict privacy invariant: ALL active records remain 100% on-device (even when signed in with Gmail)
 
@@ -556,6 +597,44 @@ function BolBahiAppInner() {
   const spatialMotion = useSpatialMotion(mainScrollRef);
   const scopedCashflow = useMemo(() => computeNetCashflowSummary(scopedAccounts), [scopedAccounts]);
   const offlineSync = useOfflineSyncQueue(currentBusiness.id);
+
+  // Record genuine user searches into local recents after typing settles
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!searchOpen || trimmed.length < 2) return;
+    const t = window.setTimeout(() => {
+      setRecentSearches((prev) => {
+        const next = pushRecentSearchTerm(prev, trimmed);
+        saveRecentSearches(next);
+        return next;
+      });
+    }, 650);
+    return () => window.clearTimeout(t);
+  }, [searchOpen, searchQuery]);
+
+  const navigateMainTab = useCallback(
+    (targetTab: MainTab) => {
+      const scroller = mainScrollRef.current;
+      if (scroller) {
+        tabScrollOffsetsRef.current[mainTab] = scroller.scrollTop;
+      }
+      if (mainTab === targetTab && !secondaryRoute && !selectedAccountId) {
+        scroller?.scrollTo({ top: 0, behavior: 'smooth' });
+        spatialMotion.forceShowChrome();
+        return;
+      }
+      setSecondaryRoute(null);
+      setSelectedAccountId(null);
+      setMainTab(targetTab);
+      spatialMotion.forceShowChrome();
+      const targetOffset = tabScrollOffsetsRef.current[targetTab] ?? 0;
+      requestAnimationFrame(() => {
+        mainScrollRef.current?.scrollTo({ top: targetOffset, behavior: 'instant' });
+      });
+    },
+    [mainTab, secondaryRoute, selectedAccountId, spatialMotion]
+  );
+
   const [storageWarning, setStorageWarning] = useState<StorageWarningEvent | null>(null);
   const [backupTick, setBackupTick] = useState(0);
 
@@ -1445,6 +1524,25 @@ function BolBahiAppInner() {
     [currentBusiness.id, activeOperator.name, activeOperator.role, updateGuestVault]
   );
 
+  const handleSaveProfilePhoto = useCallback(
+    async (dataUrl: string) => {
+      const clean = dataUrl ? sanitizeAvatarDataUrl(dataUrl) || '' : '';
+      updateGuestVault((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          profilePhoto: clean || undefined,
+        },
+      }));
+      logActivity(
+        'account',
+        clean ? 'Updated profile picture' : 'Removed profile picture',
+        currentBusiness.name
+      );
+    },
+    [currentBusiness.name, logActivity, updateGuestVault]
+  );
+
   const {
     handleExportCsv: rawExportCsv,
     handleExportJson: rawExportJson,
@@ -1620,7 +1718,9 @@ function BolBahiAppInner() {
       await runRemoteUpload(user.uid, token, null);
       autoBackupReadyUidRef.current = user.uid;
       haptics.success();
-      setSyncSuccessMsg(language === 'hi' ? 'बैकअप सेव हो गया!' : 'Backup saved to Gmail!');
+      const savedMsg = language === 'hi' ? 'बैकअप सेव हो गया!' : 'Backup saved to Gmail!';
+      setSyncSuccessMsg(savedMsg);
+      dispatchIslandToast({ kind: 'info', title: savedMsg });
       setTimeout(() => setSyncSuccessMsg(''), 2500);
     } catch (err) {
       if (err instanceof DriveAuthError && err.reason === 'unauthorized') {
@@ -1891,6 +1991,9 @@ function BolBahiAppInner() {
         }
   ) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    if (next.kind === 'added') {
+      playGlassSaveMicroSound();
+    }
     setActionToast(next);
     toastTimerRef.current = setTimeout(() => {
       setActionToast(null);
@@ -2039,8 +2142,8 @@ function BolBahiAppInner() {
           : 'Hands-Free Counter Mode & Voice Bills',
       bullets: [
         capabilities.focus === 'personal'
-          ? 'Say "Rahul 500 udhaar aur Amit 300 mila" to record instantly.'
-          : 'Say "Ramesh 500 udhaar aur Suresh 300 mila" or "Ramesh ka bill 2kg chini 90".',
+          ? 'Tap the mic and speak naturally in Hindi, Hinglish, or English to record entries.'
+          : 'Speak ledger entries or bills naturally in Hindi, Hinglish, or English.',
       ],
       actionLabel: 'Try Voice Entry',
       targetAction: 'voice',
@@ -2507,6 +2610,11 @@ function BolBahiAppInner() {
 
   const { isKeyboardOpen } = useNativeViewport();
 
+  useEffect(() => {
+    if (!backupConfirmModal && !privacyCurtainVisible) return;
+    return registerModalDepth();
+  }, [backupConfirmModal, privacyCurtainVisible]);
+
   // Optional 4-ID PIN Lock Gate (when configured)
   if (appLockPin && !pinUnlocked) {
     return (
@@ -2570,9 +2678,12 @@ function BolBahiAppInner() {
     if (nextCaps.focus !== 'mandi' && mainTab === 'labour') setMainTab('ledger');
     if (!nextCaps.showGalla && secondaryRoute === 'galla') setSecondaryRoute(null);
     setSelectedAccountId(null);
+    spatialMotion.forceShowChrome();
+    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'instant' });
   };
 
   const handleBackToTop = () => {
+    spatialMotion.forceShowChrome();
     mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -2610,7 +2721,16 @@ function BolBahiAppInner() {
         onUndo: () => void handleUndoToast(),
         onDismiss: dismissActionToast,
       }
-    : null;
+    : islandAlert
+      ? {
+          id: islandAlert.id,
+          kind: islandAlert.kind || 'info',
+          title: islandAlert.title,
+          subtitle: islandAlert.subtitle,
+          whatsappUrl: islandAlert.whatsappUrl,
+          onDismiss: () => setIslandAlert(null),
+        }
+      : null;
 
   const activeDockDestination: DockDestination =
     effectiveMainTab === 'more' || effectiveSecondaryRoute === 'settings'
@@ -2637,17 +2757,29 @@ function BolBahiAppInner() {
     effectiveMainTab !== 'more';
   const hasForegroundOverlay = Boolean(selectedAccount || effectiveSecondaryRoute);
 
+  const hasMultiModeStrip =
+    personaPrefs.categories.filter((c) => !isPersonaComingSoon(c)).length > 1;
+  const mainTopPaddingClass =
+    hasForegroundOverlay || personaOnboardingOpen
+      ? 'pt-[max(12px,var(--safe-top))]'
+      : searchOpen
+        ? 'pt-[76px]'
+        : hasMultiModeStrip
+          ? 'pt-[116px]'
+          : 'pt-[74px]';
+
   return (
     <div
       className="w-full lg:max-w-[1200px] mx-auto h-[100dvh] min-h-0 overflow-hidden relative lg:shadow-2xl flex flex-col select-none spatial-shell-bg native-app-shell text-[var(--ink)]"
     >
+      <AmbientGlassBackdrop />
       <LegalConsentGate />
       <OfflineIndicator />
 
       {storageWarning && (
         <div
           role="alert"
-          className="no-print fixed top-12 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,420px)] rounded-2xl bg-[var(--credit-tint)] border border-[var(--credit-red)] px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2 text-xs font-bold text-[var(--credit-red)]"
+          className="no-print fixed top-12 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,420px)] rounded-2xl ios-liquid-glass-tinted-udhar border border-[var(--credit-red)] px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2 text-xs font-bold text-[var(--credit-red)]"
         >
           <span className="flex items-center gap-2 min-w-0">
             <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -2673,22 +2805,14 @@ function BolBahiAppInner() {
         </div>
       )}
 
-      {!syncSheetOpen && !personaOnboardingOpen && (authError || syncSuccessMsg) && (
+      {!syncSheetOpen && !personaOnboardingOpen && authError && (
         <div
           role="status"
-          className={`no-print fixed top-12 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,420px)] rounded-2xl border px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2 text-xs font-bold ${
-            authError
-              ? 'bg-[var(--credit-tint)] border-[var(--credit-red)] text-[var(--credit-red)]'
-              : 'bg-[var(--debit-tint)] border-[var(--debit-green)] text-[var(--debit-green)]'
-          }`}
+          className="no-print fixed top-12 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,420px)] rounded-2xl px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2 text-xs font-bold ios-liquid-glass-tinted-udhar text-[var(--credit-red)]"
         >
           <span className="flex items-center gap-2 min-w-0">
-            {authError ? (
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-            ) : (
-              <Check className="w-4 h-4 shrink-0" />
-            )}
-            <span className="leading-snug">{authError || syncSuccessMsg}</span>
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span className="leading-snug">{authError}</span>
           </span>
           <button
             type="button"
@@ -2704,7 +2828,27 @@ function BolBahiAppInner() {
         </div>
       )}
 
-      {/* Scroll-Linked Floating Liquid Glass Top Chrome */}
+      {/* Background Depth Shell (Scales 0.96 <-> 1.0 dynamically behind active modal scrims) */}
+      <div
+        className={
+          modalDepth.isModalOpen
+            ? 'relative flex-1 min-h-0 flex flex-col overflow-hidden origin-top will-change-transform'
+            : 'relative flex-1 min-h-0 flex flex-col overflow-hidden'
+        }
+        style={
+          modalDepth.isModalOpen
+            ? {
+                transform: `scale(${modalDepth.backgroundScale})`,
+                borderRadius: `${Math.round((1 - modalDepth.dragProgress) * 24)}px`,
+                transition:
+                  modalDepth.dragProgress > 0
+                    ? 'none'
+                    : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 160ms ease-out',
+              }
+            : undefined
+        }
+      >
+      {/* YouTube-Style Scroll-Linked Floating Liquid Glass Top Chrome */}
       {!hasForegroundOverlay && !personaOnboardingOpen && (
         <DynamicIslandHeader
           business={currentBusiness}
@@ -2728,15 +2872,25 @@ function BolBahiAppInner() {
           islandToast={islandToast}
           undoBusy={undoBusy}
           isHeaderVisible={spatialMotion.isHeaderVisible}
+          profilePhoto={guestVault.profile.profilePhoto}
+          scrollProgress={spatialMotion.scrollYProgress}
+          recentSearches={recentSearches}
+          onApplyRecentSearch={(q) => {
+            setRecentSearches((prev) => {
+              const next = pushRecentSearchTerm(prev, q);
+              saveRecentSearches(next);
+              return next;
+            });
+          }}
+          onClearRecentSearches={() => {
+            setRecentSearches([]);
+            saveRecentSearches([]);
+          }}
           onOpenBusinessSwitcher={() => setBizSwitcherOpen(true)}
           onToggleSearch={() => setSearchOpen((v) => !v)}
           onChangeSearch={setSearchQuery}
           onOpenNotifications={() => setNotifOpen(true)}
-          onOpenProfileTools={() => {
-            setSecondaryRoute(null);
-            setSelectedAccountId(null);
-            setMainTab('more');
-          }}
+          onOpenProfileTools={() => navigateMainTab('more')}
           onSwitchPersonaFocus={handleSwitchPersonaFocus}
           onEditPersonaModes={() => {
             setPersonaOnboardingStep(3);
@@ -2746,7 +2900,7 @@ function BolBahiAppInner() {
         />
       )}
 
-      {/* Cockpit Flex Scroll Canvas (Sits strictly between pinned flex header & pinned flex bottom dock) */}
+      {/* Cockpit Scroll Canvas (Cards visibly scroll & refract behind translucent top/bottom chrome) */}
       <motion.main
         ref={mainScrollRef}
         onTouchMove={() => {
@@ -2756,13 +2910,9 @@ function BolBahiAppInner() {
         }}
         animate={{ opacity: hasForegroundOverlay ? 0.35 : 1 }}
         transition={{ duration: 0.18, ease: 'easeOut' }}
-        className={`flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar px-4 lg:px-6 ${
-          isKeyboardOpen || searchOpen ? 'pb-4' : 'pb-32'
-        } ${
-          hasForegroundOverlay || personaOnboardingOpen
-            ? 'pt-[max(12px,var(--safe-top))]'
-            : 'pt-1'
-        } ${
+        className={`relative z-10 flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden ios-bounce-scroll no-scrollbar px-4 lg:px-6 ${
+          isKeyboardOpen || searchOpen ? 'pb-4' : 'pb-[96px]'
+        } ${mainTopPaddingClass} ${
           hasForegroundOverlay ? 'pointer-events-none' : ''
         }`}
       >
@@ -2771,17 +2921,17 @@ function BolBahiAppInner() {
         {showSubNavStrip && (
           <div className="mb-4 flex items-center justify-between gap-2">
             <motion.button
-              whileTap={{ scale: 0.96 }}
-              transition={{ type: 'spring', stiffness: 480, damping: 28, mass: 0.7 }}
+              whileTap={{ scale: 0.965 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 30 }}
               type="button"
               onClick={() => {
                 haptics.tap();
                 setSecondaryRoute(null);
                 setMainTab('ledger');
               }}
-              className="min-h-[44px] px-3.5 rounded-full liquid-glass text-xs font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+              className="min-h-[44px] px-3.5 rounded-full ios-liquid-glass-regular text-xs font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
             >
-              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
               <span>{capabilities.feedTitle}</span>
             </motion.button>
 
@@ -3254,6 +3404,8 @@ function BolBahiAppInner() {
                 passkeyEnabled={passkeyEnabled}
                 sunlightMode={sunlightMode}
                 onToggleSunlightMode={toggleSunlightMode}
+                profilePhoto={guestVault.profile.profilePhoto}
+                onSaveProfilePhoto={handleSaveProfilePhoto}
                 onChangeLanguage={(lang) => void handleSelectLanguage(lang)}
                 onOpenCloudSync={openCloudSyncSheet}
                 onBackupNow={() => void handleManualBackupNow()}
@@ -3472,11 +3624,11 @@ function BolBahiAppInner() {
             initial={{ opacity: 0, y: 26, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 26, scale: 0.98, transition: { duration: 0.18, ease: 'easeOut' } }}
-            transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+            transition={IOS26_SPRING}
             className="absolute inset-0 z-30 px-2 sm:px-4 pt-[max(8px,var(--safe-top))] pb-[max(8px,var(--safe-bottom))] flex flex-col items-center"
           >
-            <div className="w-full max-w-[680px] flex-1 min-h-0 rounded-[32px] liquid-glass-elevated overflow-y-auto no-scrollbar px-4 pt-3 pb-8">
-              <div className="w-10 h-1 rounded-full bg-[var(--ink-muted)]/30 mx-auto mb-3" />
+            <div className="w-full max-w-[680px] flex-1 min-h-0 rounded-[32px] ios-liquid-glass-thick overflow-y-auto ios-bounce-scroll no-scrollbar px-4 pt-3 pb-8">
+              <div className="w-10 h-1.5 rounded-full bg-[var(--ink-muted)]/35 mx-auto mb-3" />
 
               {effectiveSecondaryRoute === 'galla' && capabilities.showGalla && (
                 <GallaCashbookView
@@ -3582,6 +3734,8 @@ function BolBahiAppInner() {
                   passkeyEnabled={passkeyEnabled}
                   sunlightMode={sunlightMode}
                   onToggleSunlightMode={toggleSunlightMode}
+                  profilePhoto={guestVault.profile.profilePhoto}
+                  onSaveProfilePhoto={handleSaveProfilePhoto}
                   onChangeLanguage={(lang) => void handleSelectLanguage(lang)}
                   onOpenCloudSync={openCloudSyncSheet}
                   onBackupNow={() => void handleManualBackupNow()}
@@ -3723,57 +3877,70 @@ function BolBahiAppInner() {
         )}
       </AnimatePresence>
 
-      {/* Pinned Flex Bottom Navigation Dock */}
+      {/* Floating Back-to-Top Capsule Pill */}
+      <AnimatePresence>
+        {!hasForegroundOverlay &&
+          !personaOnboardingOpen &&
+          !searchOpen &&
+          !voiceModalOpen &&
+          !isKeyboardOpen &&
+          spatialMotion.showScrollToTop && (
+            <motion.button
+              key="floating-back-to-top"
+              type="button"
+              initial={{ opacity: 0, y: 14, scale: 0.9 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.92 }}
+              transition={IOS26_SPRING}
+              whileTap={{ scale: 0.94 }}
+              onClick={() => {
+                haptics.tap();
+                handleBackToTop();
+              }}
+              aria-label={language === 'hi' ? 'सबसे ऊपर जाएं' : 'Back to top'}
+              className="no-print absolute bottom-[88px] right-4 z-20 min-h-[38px] px-3 rounded-full ios-glass-thick text-xs font-bold text-[var(--ink)] inline-flex items-center gap-1 shadow-lg will-change-transform"
+            >
+              <ChevronUp className="w-3.5 h-3.5" strokeWidth={2} />
+              <span>{language === 'hi' ? 'ऊपर' : 'Top'}</span>
+            </motion.button>
+          )}
+      </AnimatePresence>
+
+      {/* YouTube-Style Auto-Hide Bottom Navigation Dock */}
       {!hasForegroundOverlay && !personaOnboardingOpen && (
         <BottomSpatialDock
           activeDestination={activeDockDestination}
           voiceModalOpen={voiceModalOpen}
           isDockVisible={!searchOpen && !isKeyboardOpen}
+          isScrollVisible={spatialMotion.isHeaderVisible}
           capabilities={capabilities}
           language={language}
-          onSelectHome={() => {
-            setSecondaryRoute(null);
-            setSelectedAccountId(null);
-            setMainTab('ledger');
-            mainScrollRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-          }}
+          onSelectHome={() => navigateMainTab('ledger')}
           onSelectBills={() => {
-            setSelectedAccountId(null);
-            setSecondaryRoute(null);
-            mainScrollRef.current?.scrollTo({ top: 0, behavior: 'instant' });
             if (capabilities.focus === 'personal') {
-              setMainTab('interest');
+              navigateMainTab('interest');
               return;
             }
             if (capabilities.focus === 'mandi') {
-              setMainTab('labour');
+              navigateMainTab('labour');
               return;
             }
             if (!capabilities.showGstBills) {
-              setMainTab('account-summary');
+              navigateMainTab('account-summary');
               return;
             }
-            setMainTab('bills');
+            navigateMainTab('bills');
           }}
           onOpenVoice={() => {
             setVoicePrefillName('');
             setVoiceCounterMode(false);
             setVoiceModalOpen(true);
           }}
-          onSelectOverdue={() => {
-            setSecondaryRoute(null);
-            setSelectedAccountId(null);
-            setMainTab('collection');
-            mainScrollRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-          }}
-          onSelectSettings={() => {
-            setSecondaryRoute(null);
-            setSelectedAccountId(null);
-            setMainTab('more');
-            mainScrollRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-          }}
+          onSelectOverdue={() => navigateMainTab('collection')}
+          onSelectSettings={() => navigateMainTab('more')}
         />
       )}
+      </div>
 
       {/* Optional Gmail Backup Sign-In Modal */}
       <CloudSyncModal
@@ -4065,13 +4232,18 @@ function BolBahiAppInner() {
 
       {/* Backup Confirmation Dialog (Overwrite / Merge vs Replace / Delete) */}
       {backupConfirmModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={language === 'hi' ? 'बैकअप पुष्टि' : 'Backup Confirmation'}
-          className="fixed inset-0 z-[75] bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-sm rounded-[28px] bg-[var(--surface)] border border-[var(--glass-border)] p-5 shadow-2xl space-y-4">
+        <>
+          <div
+            onClick={() => setBackupConfirmModal(null)}
+            className="fixed inset-0 z-[74] ios-glass-scrim"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={language === 'hi' ? 'बैकअप पुष्टि' : 'Backup Confirmation'}
+            className="fixed inset-0 z-[75] pointer-events-none flex items-center justify-center p-4"
+          >
+            <div className="pointer-events-auto w-full max-w-sm rounded-[32px] ios-glass-sheet p-5 space-y-4">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-accent)] flex items-center justify-center shrink-0">
                 <ShieldCheck className="w-5 h-5" />
@@ -4190,7 +4362,8 @@ function BolBahiAppInner() {
               </button>
             </div>
           </div>
-        </div>
+          </div>
+        </>
       )}
 
       {/* Global Terms of Service & Privacy Policy Modal */}
@@ -4202,13 +4375,15 @@ function BolBahiAppInner() {
 
       {/* Privacy Curtain Veil */}
       {privacyCurtainVisible && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Screen Protected"
-          className="fixed inset-0 z-[70] spatial-shell-bg flex flex-col items-center justify-center p-6"
-        >
-          <div className="w-full max-w-xs rounded-[28px] liquid-glass-elevated p-6 text-center space-y-4">
+        <>
+          <div className="fixed inset-0 z-[74] ios-glass-scrim" />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Screen Protected"
+            className="fixed inset-0 z-[75] pointer-events-none flex flex-col items-center justify-center p-6"
+          >
+            <div className="pointer-events-auto w-full max-w-xs rounded-[32px] ios-glass-sheet p-6 text-center space-y-4">
             <div className="mx-auto w-14 h-14 rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-accent)] flex items-center justify-center">
               <Lock className="w-7 h-7" />
             </div>
@@ -4232,7 +4407,8 @@ function BolBahiAppInner() {
               Tap to Resume
             </button>
           </div>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

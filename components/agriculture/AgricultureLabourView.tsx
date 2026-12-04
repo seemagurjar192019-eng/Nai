@@ -49,7 +49,13 @@ import { openExternalNativeUrl } from '@/lib/native-permissions';
 import type { LanguageCode } from '@/types';
 import { haptics } from '@/utils/haptics';
 import { useBackStack } from '@/hooks/useBackStack';
+import {
+  SegmentedGlassStrip,
+  dispatchIslandToast,
+} from '@/src/components/LiquidGlassSystem';
 import { DetentSheetOverlay } from '../motion/DetentSheetOverlay';
+import { OdometerNumber } from '../motion/OdometerNumber';
+import { SmoothListContainer, SmoothListItem } from '../motion/SmoothListContainer';
 import { SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
 
 export interface AgricultureLabourViewProps {
@@ -71,7 +77,6 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
   const hi = copy.isHindi;
   const [agriState, setAgriState] = useState<AgriStoreState>(() => loadAgriState());
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [showMiscExpanded, setShowMiscExpanded] = useState(false);
 
   // Add / Edit Worker modal
@@ -158,8 +163,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
   }, [refresh]);
 
   const showToast = (msg: string) => {
-    setToastMsg(msg);
-    window.setTimeout(() => setToastMsg(null), 3000);
+    dispatchIslandToast({ kind: 'info', title: msg });
   };
 
   const workers = useMemo(
@@ -551,12 +555,6 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
 
     return (
       <div className="space-y-4 pb-32 pt-1">
-        {toastMsg && (
-          <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold shadow-xl">
-            {toastMsg}
-          </div>
-        )}
-
         {/* Header */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <button
@@ -747,29 +745,20 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
               {hi ? 'मजदूरी खाता' : 'Work Ledger'}
             </p>
             {selectedTimeline.length > 0 && (
-              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-                {(
-                  [
-                    { id: 'all', label: copy.all },
-                    { id: 'work', label: hi ? 'काम' : 'Work' },
-                    { id: 'advance', label: hi ? 'पेशगी' : 'Advances' },
-                    { id: 'settlement', label: copy.settled },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setTimelineFilter(tab.id)}
-                    className={`min-h-[28px] px-2.5 rounded-full text-[10px] font-bold whitespace-nowrap transition ${
-                      timelineFilter === tab.id
-                        ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                        : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedGlassStrip
+                ariaLabel="Filter work ledger"
+                items={[
+                  { id: 'all', label: copy.all },
+                  { id: 'work', label: hi ? 'काम' : 'Work' },
+                  { id: 'advance', label: hi ? 'पेशगी' : 'Advances' },
+                  { id: 'settlement', label: copy.settled },
+                ]}
+                activeId={timelineFilter}
+                onSelect={(id) => setTimelineFilter(id)}
+                layoutId="agriWorkerTimelinePill"
+                variant="pills"
+                scrollMask
+              />
             )}
           </div>
           {filteredTimeline.length === 0 ? (
@@ -1399,12 +1388,6 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
   // =========================================================================
   return (
     <div className="space-y-4 pb-32 pt-1">
-      {toastMsg && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold shadow-xl">
-          {toastMsg}
-        </div>
-      )}
-
       {/* Summary Card */}
       <div className="rounded-[26px] ios27-ceramic-tile p-5 space-y-4">
         <div className="flex items-start justify-between gap-2.5">
@@ -1420,24 +1403,32 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             {workers.length > 0 && (
               <motion.button
-                whileTap={{ scale: 0.96 }}
+                whileTap={{ scale: 0.965 }}
                 transition={SNAPPY_SPRING}
                 type="button"
-                onClick={openBulkAttendanceModal}
-                className="min-h-[42px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap"
+                onPointerDown={(e) => haptics.pointerTap(e)}
+                onClick={(e) => {
+                  haptics.clickFallbackTap(e.detail);
+                  openBulkAttendanceModal();
+                }}
+                className="min-h-[42px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap will-change-transform"
               >
-                <Users className="w-3.5 h-3.5" />
+                <Users className="w-3.5 h-3.5" strokeWidth={1.6} />
                 <span>{hi ? 'हाज़िरी' : 'Attendance'}</span>
               </motion.button>
             )}
             <motion.button
-              whileTap={{ scale: 0.96 }}
+              whileTap={{ scale: 0.965 }}
               transition={SNAPPY_SPRING}
               type="button"
-              onClick={openAddWorkerModal}
-              className="min-h-[42px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap tactile-key-primary"
+              onPointerDown={(e) => haptics.pointerTap(e)}
+              onClick={(e) => {
+                haptics.clickFallbackTap(e.detail);
+                openAddWorkerModal();
+              }}
+              className="min-h-[42px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap tactile-key-primary will-change-transform"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-4 h-4" strokeWidth={1.6} />
               <span>{copy.add}</span>
             </motion.button>
           </div>
@@ -1449,7 +1440,11 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
               {hi ? 'बाकी मजदूरी' : 'Unpaid Wages'}
             </p>
             <p className="text-sm sm:text-base font-extrabold text-[var(--credit-red)] mt-0.5 truncate">
-              {masked(directoryTotals.unpaidWages)}
+              <OdometerNumber
+                value={directoryTotals.unpaidWages}
+                hidden={hideBalance}
+                compact={directoryTotals.unpaidWages >= 100000}
+              />
             </p>
           </div>
           <div className="min-w-0">
@@ -1457,7 +1452,11 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
               {hi ? 'पेशगी' : 'Active Advances'}
             </p>
             <p className="text-sm sm:text-base font-extrabold text-[var(--alert-amber)] mt-0.5 truncate">
-              {masked(directoryTotals.activeAdvances)}
+              <OdometerNumber
+                value={directoryTotals.activeAdvances}
+                hidden={hideBalance}
+                compact={directoryTotals.activeAdvances >= 100000}
+              />
             </p>
           </div>
         </div>
@@ -1621,29 +1620,29 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
               </button>
             </div>
           )}
-          {filteredWorkers.map((w) => {
-            const sum = computeWorkerSummary(w.id, workerEntries);
-            return (
-              <div
-                key={w.id}
-                className="rounded-[22px] ios27-ceramic-tile p-4 space-y-2.5"
-              >
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    haptics.tap();
-                    setTimelineFilter('all');
-                    setSelectedWorkerId(w.id);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      setTimelineFilter('all');
-                      setSelectedWorkerId(w.id);
-                    }
-                  }}
-                  className="flex items-start justify-between gap-2 cursor-pointer"
-                >
+          <SmoothListContainer className="space-y-2.5">
+            {filteredWorkers.map((w) => {
+              const sum = computeWorkerSummary(w.id, workerEntries);
+              return (
+                <SmoothListItem key={w.id}>
+                  <div className="rounded-[22px] ios27-ceramic-tile p-4 space-y-2.5">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onPointerDown={(e) => haptics.pointerTap(e)}
+                      onClick={(e) => {
+                        haptics.clickFallbackTap(e.detail);
+                        setTimelineFilter('all');
+                        setSelectedWorkerId(w.id);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          setTimelineFilter('all');
+                          setSelectedWorkerId(w.id);
+                        }
+                      }}
+                      className="flex items-start justify-between gap-2 cursor-pointer"
+                    >
                   <div className="min-w-0">
                     <p className="font-display text-base font-extrabold text-[var(--ink)] truncate">
                       {w.name}
@@ -1722,10 +1721,12 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                       <span>1d</span>
                     </button>
                   </div>
-                </div>
-              </div>
-            );
-          })}
+                    </div>
+                  </div>
+                </SmoothListItem>
+              );
+            })}
+          </SmoothListContainer>
         </div>
       )}
 

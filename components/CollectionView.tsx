@@ -8,9 +8,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   MessageCircle,
   Phone,
   QrCode,
+  RotateCcw,
   SlidersHorizontal,
   Users,
   X,
@@ -26,7 +28,8 @@ import {
   getUIStrings,
   isValidUpiId,
 } from '@/lib/i18n';
-import { openExternalNativeUrl } from '@/lib/native-permissions';
+import { copyTextNatively, openExternalNativeUrl } from '@/lib/native-permissions';
+import { computeDateOffsetIso, formatPartySummaryClipboardText } from '@/lib/ux-helpers';
 import type {
   AccountKind,
   Business,
@@ -80,6 +83,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
   const [dueBusy, setDueBusy] = useState(false);
   const [showBulkModal, setShowBulkModal] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [reminderCopied, setReminderCopied] = useState(false);
 
   useBackStack(selectedIndex !== null, () => setSelectedIndex(null));
   useBackStack(showSort, () => setShowSort(false));
@@ -165,15 +169,15 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
           type="button"
           onClick={() => setShowSort(true)}
           aria-label="Sort collection accounts"
-          className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] flex items-center justify-center shrink-0 active:scale-95 transition"
+          className="min-w-[44px] min-h-[44px] rounded-full ios-liquid-glass-regular flex items-center justify-center shrink-0 active:scale-[0.965] transition"
         >
-          <SlidersHorizontal className="w-4 h-4 text-[var(--ink)]" />
+          <SlidersHorizontal className="w-4 h-4 text-[var(--ink)]" strokeWidth={1.6} />
         </button>
       </div>
 
       {/* Spring Segmented Customer Receivables vs Supplier Payables Switch */}
       {allowSuppliers && (
-        <div className="relative grid grid-cols-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1">
+        <div className="relative grid grid-cols-2 rounded-full ios-liquid-glass-regular p-1">
           {(
             [
               { id: 'customer', label: `${capabilities?.primarySegmentLabel || 'Customers'} (Collect)` },
@@ -198,7 +202,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                   <motion.span
                     layoutId={prefersReducedMotion ? undefined : 'collectionPartyKindSeg'}
                     transition={SEG_SPRING}
-                    className="absolute inset-0 rounded-full bg-[var(--surface)] shadow-xs border border-[var(--glass-border)]"
+                    className="absolute inset-0 rounded-full ios-liquid-glass-thick shadow-xs"
                   />
                 )}
                 <span className="relative z-10">{tab.label}</span>
@@ -219,10 +223,10 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
               setFilterChip(c.id);
               setSelectedIndex(null);
             }}
-            className={`min-h-[40px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 active:scale-95 transition border ${
+            className={`min-h-[40px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 active:scale-[0.965] transition border ${
               filterChip === c.id
                 ? 'bg-[var(--brand)] text-[var(--brand-fg)] border-transparent'
-                : 'bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                : 'ios-liquid-glass-regular text-[var(--ink-muted)] hover:text-[var(--ink)]'
             }`}
           >
             {c.label}
@@ -233,21 +237,21 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
       {actionError && !showUpiSetup && !dueEditAccount && (
         <div
           role="alert"
-          className="rounded-2xl bg-[var(--credit-tint)] px-3.5 py-2.5 text-xs font-bold text-[var(--credit-red)] flex items-center justify-between gap-2"
+          className="rounded-2xl ios-liquid-glass-tinted-udhar px-3.5 py-2.5 text-xs font-bold text-[var(--credit-red)] flex items-center justify-between gap-2"
         >
           <span className="inline-flex items-center gap-1.5">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.6} />
             <span>{actionError}</span>
           </span>
           <button type="button" onClick={() => setActionError('')} aria-label="Dismiss error">
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" strokeWidth={1.6} />
           </button>
         </div>
       )}
 
       {/* Grouped Inset Due List */}
       {dueAccounts.length === 0 ? (
-        <div className="rounded-[22px] ios27-inset-group p-8 text-center space-y-2">
+        <div className="rounded-[22px] ios27-inset-group p-8 text-center space-y-3">
           <p className="font-display text-base font-bold text-[var(--ink)]">
             No pending {partyKind === 'customer' ? 'customer dues' : 'supplier payables'} in this filter
           </p>
@@ -256,6 +260,21 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
               ? 'Customers with pending credit balances appear here with instant UPI QR and 1-tap WhatsApp reminders.'
               : 'Suppliers you owe money to appear here so you can settle on time.'}
           </p>
+          {filterChip !== 'all' && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  setFilterChip('all');
+                }}
+                className="min-h-[40px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Show All {partyKind === 'customer' ? 'Parties' : 'Suppliers'}</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div className="ios27-inset-group rounded-[22px] divide-y divide-[var(--glass-border)] overflow-hidden">
@@ -515,32 +534,60 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
             </div>
 
             {partyKind === 'customer' ? (
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.tap();
-                  void openExternalNativeUrl(
-                    buildWhatsAppUrl(
-                      current.phone,
-                      buildReminderMessage({
-                        customerName: current.name,
-                        amount: current.balance,
-                        shopName: resolveWorkspaceDisplayName(
-                          business.name,
-                          capabilities?.focus || 'personal',
-                          language
-                        ),
-                        upiId: business.upiId,
-                        language,
-                      })
-                    )
-                  );
-                }}
-                className="w-full min-h-[50px] rounded-2xl bg-[var(--debit-green)] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-95 transition"
-              >
-                <MessageCircle className="w-5 h-5" />
-                <span>{t.sendWhatsapp}</span>
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap();
+                    void openExternalNativeUrl(
+                      buildWhatsAppUrl(
+                        current.phone,
+                        buildReminderMessage({
+                          customerName: current.name,
+                          amount: current.balance,
+                          shopName: resolveWorkspaceDisplayName(
+                            business.name,
+                            capabilities?.focus || 'personal',
+                            language
+                          ),
+                          upiId: business.upiId,
+                          language,
+                        })
+                      )
+                    );
+                  }}
+                  className="min-h-[50px] rounded-2xl bg-[var(--debit-green)] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-95 transition"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>WhatsApp</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    haptics.tap();
+                    const text = formatPartySummaryClipboardText({
+                      partyName: current.name,
+                      phone: current.phone,
+                      balance: current.balance,
+                      workspaceName: resolveWorkspaceDisplayName(
+                        business.name,
+                        capabilities?.focus || 'personal',
+                        language
+                      ),
+                      upiId: business.upiId,
+                    });
+                    const ok = await copyTextNatively(text);
+                    if (ok) {
+                      setReminderCopied(true);
+                      setTimeout(() => setReminderCopied(false), 2000);
+                    }
+                  }}
+                  className="min-h-[50px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-extrabold text-sm flex items-center justify-center gap-2 active:scale-95 transition"
+                >
+                  {reminderCopied ? <Check className="w-4 h-4 text-[var(--debit-green)]" /> : <Copy className="w-4 h-4" />}
+                  <span>{reminderCopied ? 'Copied ✓' : 'Copy'}</span>
+                </button>
+              </div>
             ) : (
               <button
                 type="button"
@@ -614,12 +661,46 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
         allowDetentToggle={false}
       >
         <div className="space-y-4">
-          <input
-            type="date"
-            value={dueInput}
-            onChange={(e) => setDueInput(e.target.value)}
-            className="w-full min-h-[48px] rounded-2xl bg-[var(--surface-subtle)] px-3.5 font-tabular text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
-          />
+          <div>
+            <input
+              type="date"
+              value={dueInput}
+              onChange={(e) => setDueInput(e.target.value)}
+              className="w-full min-h-[48px] rounded-2xl bg-[var(--surface-subtle)] px-3.5 font-tabular text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
+            />
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2">
+              {[
+                { label: 'Today', days: 0 },
+                { label: '+7d', days: 7 },
+                { label: '+15d', days: 15 },
+                { label: '+30d', days: 30 },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    haptics.tap();
+                    setDueInput(computeDateOffsetIso(preset.days));
+                  }}
+                  className="min-h-[28px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-bold text-[var(--ink)] whitespace-nowrap active:scale-95 transition"
+                >
+                  {preset.label}
+                </button>
+              ))}
+              {dueInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap();
+                    setDueInput('');
+                  }}
+                  className="min-h-[28px] px-2 rounded-full text-[11px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
           {actionError && <p className="text-xs font-bold text-[var(--credit-red)]">{actionError}</p>}
           <div className="grid grid-cols-2 gap-2">
             <button

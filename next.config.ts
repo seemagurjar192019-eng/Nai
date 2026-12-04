@@ -10,6 +10,7 @@ export default function createNextConfig(phase: string): NextConfig {
     eslint: {
       ignoreDuringBuilds: true,
     },
+    devIndicators: false,
     typescript: {
       ignoreBuildErrors: false,
     },

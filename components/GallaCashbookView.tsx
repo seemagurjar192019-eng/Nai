@@ -181,9 +181,9 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
               type="button"
               onClick={onBack}
               aria-label="Back to Ledger"
-              className="min-w-[44px] min-h-[44px] rounded-full liquid-glass flex items-center justify-center active:scale-95 transition shrink-0"
+              className="min-w-[44px] min-h-[44px] rounded-full ios-liquid-glass-regular flex items-center justify-center active:scale-[0.965] transition shrink-0"
             >
-              <ArrowLeft className="w-5 h-5 text-[var(--ink)]" />
+              <ArrowLeft className="w-5 h-5 text-[var(--ink)]" strokeWidth={1.6} />
             </button>
           )}
           <div className="min-w-0">
@@ -203,9 +203,9 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
               setShowDenomSheet(true);
             }}
             aria-label="Count Cash Notes"
-            className="min-h-[44px] px-3 rounded-full liquid-glass inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)] active:scale-95 transition shrink-0"
+            className="min-h-[44px] px-3 rounded-full ios-liquid-glass-regular inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)] active:scale-[0.965] transition shrink-0"
           >
-            <Calculator className="w-3.5 h-3.5" />
+            <Calculator className="w-3.5 h-3.5" strokeWidth={1.6} />
             <span>Notes</span>
           </button>
           {onToggleHideBalance && (
@@ -213,9 +213,9 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
               type="button"
               onClick={onToggleHideBalance}
               aria-label={hideBalance ? 'Show balances' : 'Hide balances'}
-              className="min-w-[44px] min-h-[44px] rounded-full liquid-glass flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] active:scale-95 transition shrink-0"
+              className="min-w-[44px] min-h-[44px] rounded-full ios-liquid-glass-regular flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] active:scale-[0.965] transition shrink-0"
             >
-              {hideBalance ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              {hideBalance ? <EyeOff className="w-4 h-4" strokeWidth={1.6} /> : <Eye className="w-4 h-4" strokeWidth={1.6} />}
             </button>
           )}
         </div>
@@ -224,30 +224,30 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
       {/* Top 50/50 Split Actions */}
       <div className="grid grid-cols-2 gap-3">
         <motion.button
-          whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+          whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
           transition={SEG_SPRING}
           type="button"
           onClick={() => openEntryModal('inflow')}
-          className="min-h-[48px] px-4 rounded-full bg-[var(--debit-green)] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-sm transition"
+          className="min-h-[48px] px-4 rounded-full ios-liquid-glass-tinted-jama text-[var(--debit-green)] text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition"
         >
-          <PlusCircle className="w-4 h-4 shrink-0" />
+          <PlusCircle className="w-4 h-4 shrink-0" strokeWidth={1.6} />
           <span>Cash In</span>
         </motion.button>
         <motion.button
-          whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+          whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
           transition={SEG_SPRING}
           type="button"
           onClick={() => openEntryModal('outflow')}
-          className="min-h-[48px] px-4 rounded-full bg-[var(--credit-red)] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-sm transition"
+          className="min-h-[48px] px-4 rounded-full ios-liquid-glass-tinted-udhar text-[var(--credit-red)] text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition"
         >
-          <MinusCircle className="w-4 h-4 shrink-0" />
+          <MinusCircle className="w-4 h-4 shrink-0" strokeWidth={1.6} />
           <span>Expense</span>
         </motion.button>
       </div>
 
       {/* Balances + Daily Profit Pulse (Unified Monochrome Ceramic Tiles) */}
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-        <div className="min-w-0 rounded-[22px] ios27-ceramic-tile p-4 space-y-1.5">
+        <div className="min-w-0 rounded-[22px] ios-liquid-glass-regular p-4 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold text-[var(--ink-muted)] tracking-wide truncate">
               Cash Drawer

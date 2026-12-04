@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { ShieldCheck, Lock, FileText, Check, ArrowRight, Scale, ExternalLink } from 'lucide-react';
 import { TermsAndPrivacyModal } from './TermsAndPrivacyModal';
 import { haptic } from '@/utils/haptics';
+import { IOS26_SPRING, useModalDepthRegistration } from '@/src/components/LiquidGlassSystem';
 
 interface LegalConsentGateProps {
   onConsentGiven?: () => void;
@@ -40,6 +41,7 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
   const [agreed, setAgreed] = useState(false);
   const [openLegalModal, setOpenLegalModal] = useState(false);
   const [legalModalTab, setLegalModalTab] = useState<'terms' | 'privacy'>('terms');
+  useModalDepthRegistration(!hasConsented);
 
   const handleConfirmConsent = () => {
     if (!agreed) return;
@@ -79,18 +81,20 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
   return (
     <>
       <AnimatePresence>
-        <div className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 select-none">
-          <motion.div
-            initial={{ opacity: 0, y: 32 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 24 }}
-            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-            className="w-full max-w-[460px] bg-[var(--app-bg)] text-[var(--ink)] rounded-t-[32px] sm:rounded-[32px] border border-[var(--surface-border)] shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden"
-          >
+        <>
+          <div className="fixed inset-0 z-[108] ios-glass-scrim select-none" />
+          <div className="fixed inset-0 z-[110] pointer-events-none flex items-end sm:items-center justify-center p-0 sm:p-4 select-none">
+            <motion.div
+              initial={{ opacity: 0, y: 32 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 24 }}
+              transition={IOS26_SPRING}
+              className="pointer-events-auto w-full max-w-[460px] ios-glass-sheet text-[var(--ink)] rounded-t-[32px] sm:rounded-[32px] flex flex-col max-h-[92dvh] overflow-hidden"
+            >
             {/* Top Emblem */}
-            <div className="p-6 pt-7 text-center space-y-3 bg-[var(--surface-subtle)] border-b border-[var(--glass-border)]">
+            <div className="p-6 pt-7 text-center space-y-3 border-b border-[var(--glass-border)]">
               <div className="w-14 h-14 mx-auto rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] flex items-center justify-center shadow-md">
-                <Scale className="w-7 h-7 stroke-[1.9]" />
+                <Scale className="w-7 h-7" strokeWidth={1.6} />
               </div>
               <div className="space-y-1">
                 <h1 className="font-display text-xl font-extrabold tracking-tight text-[var(--ink)]">
@@ -103,8 +107,8 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
             </div>
 
             {/* Scrollable Privacy & Compliance Pillars */}
-            <div className="p-5 sm:p-6 space-y-4 overflow-y-auto overscroll-contain text-xs">
-              <div className="p-3.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] space-y-2.5">
+            <div className="p-5 sm:p-6 space-y-4 overflow-y-auto ios-bounce-scroll text-xs">
+              <div className="p-3.5 rounded-2xl ios-liquid-glass-regular space-y-2.5">
                 <div className="flex items-start gap-2.5">
                   <div className="w-7 h-7 rounded-lg bg-[var(--brand-tint)] text-[var(--brand-accent)] flex items-center justify-center shrink-0 mt-0.5">
                     <Lock className="w-4 h-4 stroke-[2]" />
@@ -186,15 +190,15 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
             </div>
 
             {/* Bottom Continue Button */}
-            <div className="p-5 sm:p-6 pt-2 bg-[var(--surface)] border-t border-[var(--surface-border)] pb-safe">
+            <div className="p-5 sm:p-6 pt-2 border-t border-[var(--glass-border)] pb-safe">
               <button
                 type="button"
                 disabled={!agreed}
                 onClick={handleConfirmConsent}
-                className="w-full min-h-[50px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] transition"
+                className="w-full min-h-[50px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.965] transition"
               >
                 <span>Agree &amp; Get Started</span>
-                <ArrowRight className="w-4 h-4 stroke-[2.2]" />
+                <ArrowRight className="w-4 h-4" strokeWidth={1.6} />
               </button>
 
               <div className="mt-2.5 flex items-center justify-center gap-3 text-[11px] text-[var(--ink-muted)]">
@@ -215,8 +219,9 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
                 </button>
               </div>
             </div>
-          </motion.div>
-        </div>
+            </motion.div>
+          </div>
+        </>
       </AnimatePresence>
 
       <TermsAndPrivacyModal

@@ -100,18 +100,18 @@ export const NoticeBoardBanner: React.FC<NoticeBoardBannerProps> = ({
               : { opacity: 0, y: -4, transition: { duration: 0.14, ease: APPLE_EASE } }
           }
           transition={SNAPPY_SPRING}
-          className="notice-board-surface rounded-[18px] px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+          className="ios-liquid-glass-regular notice-board-surface rounded-[20px] px-3.5 py-2.5 flex items-center justify-between gap-2.5"
         >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <span
               aria-hidden="true"
               className="w-7 h-7 rounded-full bg-[var(--notice-icon)]/12 text-[var(--notice-icon)] flex items-center justify-center shrink-0"
             >
-              <Info className="w-3.5 h-3.5 stroke-[2.2]" />
+              <Info className="w-3.5 h-3.5" strokeWidth={1.6} />
             </span>
 
             <div className="min-w-0 flex-1">
-              <p className="text-[12.5px] leading-snug text-[var(--ink-muted)]">
+              <p className="text-[12.5px] leading-snug text-[var(--ink-muted)] font-tabular">
                 <span className="font-semibold text-[var(--ink)]">{title}</span>
                 <span aria-hidden="true"> · </span>
                 <span>{body}</span>
@@ -127,10 +127,10 @@ export const NoticeBoardBanner: React.FC<NoticeBoardBannerProps> = ({
                   haptics.tap();
                   onAction?.();
                 }}
-                className="min-h-[36px] px-2.5 rounded-full text-[12px] font-semibold text-[var(--notice-icon)] hover:bg-[var(--notice-icon)]/10 inline-flex items-center gap-1 whitespace-nowrap active:scale-[0.97] transition"
+                className="min-h-[36px] px-2.5 rounded-full text-[12px] font-semibold text-[var(--notice-icon)] hover:bg-[var(--notice-icon)]/10 inline-flex items-center gap-1 whitespace-nowrap active:scale-[0.965] transition"
               >
                 <span>{actionLabel}</span>
-                <ArrowRight className="w-3 h-3 stroke-[2.2]" />
+                <ArrowRight className="w-3 h-3" strokeWidth={1.6} />
               </button>
             )}
 
@@ -141,9 +141,9 @@ export const NoticeBoardBanner: React.FC<NoticeBoardBannerProps> = ({
                 onDismiss(noticeKey);
               }}
               aria-label="Dismiss notice"
-              className="w-8 h-8 rounded-full text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--ink)]/5 flex items-center justify-center shrink-0 transition-colors"
+              className="w-8 h-8 rounded-full text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--ink)]/5 flex items-center justify-center shrink-0 active:scale-[0.965] transition-colors"
             >
-              <X className="w-3.5 h-3.5 stroke-[2]" />
+              <X className="w-3.5 h-3.5" strokeWidth={1.6} />
             </button>
           </div>
         </motion.aside>

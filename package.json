@@ -38,6 +38,7 @@
     "culori": "^4.0.2",
     "firebase": "^13.4.0",
     "framer-motion": "^14.14.0",
+    "liquid-glass-react": "^1.1.1",
     "lucide-react": "^0.553.0",
     "motion": "^12.23.24",
     "next": "^15.4.9",

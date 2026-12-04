@@ -157,20 +157,20 @@ export const StockView: React.FC<StockViewProps> = ({
         </div>
 
         <motion.button
-          whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
+          whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
           transition={SEG_SPRING}
           type="button"
           onClick={openAddModal}
           className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 tactile-key-primary transition"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-4 h-4" strokeWidth={1.6} />
           <span>Add Item</span>
         </motion.button>
       </div>
 
       {/* Unified Pill Filter Tabs + Search */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-        <div className="relative grid grid-cols-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 sm:w-[270px] shrink-0">
+        <div className="relative grid grid-cols-2 rounded-full ios-liquid-glass-regular p-1 sm:w-[270px] shrink-0">
           {(
             [
               { id: 'all', label: `All (${items.length})` },
@@ -198,7 +198,7 @@ export const StockView: React.FC<StockViewProps> = ({
                   <motion.span
                     layoutId={prefersReducedMotion ? undefined : 'stockFilterSeg'}
                     transition={SEG_SPRING}
-                    className="absolute inset-0 rounded-full bg-[var(--surface)] shadow-xs border border-[var(--glass-border)]"
+                    className="absolute inset-0 rounded-full ios-liquid-glass-thick shadow-xs"
                   />
                 )}
                 <span className="relative z-10">{tab.label}</span>
@@ -208,13 +208,13 @@ export const StockView: React.FC<StockViewProps> = ({
         </div>
 
         <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.6} />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search inventory items..."
-            className="w-full min-h-[44px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] pl-10 pr-4 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)] transition"
+            className="w-full min-h-[44px] rounded-full ios-liquid-glass-regular pl-10 pr-4 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)] transition"
           />
         </div>
       </div>
@@ -222,16 +222,16 @@ export const StockView: React.FC<StockViewProps> = ({
       {errorMsg && !modalOpen && (
         <div
           role="alert"
-          className="rounded-2xl bg-[var(--credit-tint)] px-4 py-3 text-xs font-bold text-[var(--credit-red)] flex items-center justify-between shadow-xs"
+          className="rounded-2xl ios-liquid-glass-tinted-udhar px-4 py-3 text-xs font-bold text-[var(--credit-red)] flex items-center justify-between shadow-xs"
         >
           <span>{errorMsg}</span>
           <button
             type="button"
             onClick={() => setErrorMsg('')}
             aria-label="Dismiss error"
-            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center"
+            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center active:scale-[0.965] transition"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" strokeWidth={1.6} />
           </button>
         </div>
       )}

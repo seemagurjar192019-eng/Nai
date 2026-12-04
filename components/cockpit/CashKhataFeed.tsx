@@ -23,7 +23,14 @@ import {
   UserPlus,
   Wallet,
   X,
+  RotateCcw,
 } from 'lucide-react';
+import {
+  computeDateOffsetIso,
+  computeProjectedLedgerBalance,
+  formatProjectedBalanceLabel,
+  normalizeIndianPhoneInput,
+} from '@/lib/ux-helpers';
 import {
   formatDateTime,
   formatINR,
@@ -62,6 +69,7 @@ import type {
   TxDirection,
 } from '@/types';
 import { haptics } from '@/utils/haptics';
+import { SegmentedGlassStrip } from '@/src/components/LiquidGlassSystem';
 import { OdometerNumber } from '../motion/OdometerNumber';
 import { DetentSheetOverlay } from '../motion/DetentSheetOverlay';
 import { HeroBalanceCard } from '../motion/HeroBalanceCard';
@@ -539,6 +547,47 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
     }
   };
 
+  const handleSaveQuickEntryRef = useRef(handleSaveQuickEntry);
+  useEffect(() => {
+    handleSaveQuickEntryRef.current = handleSaveQuickEntry;
+  });
+
+  useEffect(() => {
+    if (!quickEntryAccount || quickSaving || quickCelebration) return;
+    const handleKey = (e: KeyboardEvent) => {
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        haptics.keypad();
+        setQuickError('');
+        setDuplicateWarning(null);
+        setQuickAmount((prev) => applyKeypadKey(prev, e.key as KeypadKey));
+      } else if (e.key === '.') {
+        e.preventDefault();
+        haptics.keypad();
+        setQuickError('');
+        setDuplicateWarning(null);
+        setQuickAmount((prev) => applyKeypadKey(prev, '.'));
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        haptics.keypad();
+        setQuickError('');
+        setDuplicateWarning(null);
+        setQuickAmount((prev) => applyKeypadKey(prev, 'backspace'));
+      } else if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        haptics.tap();
+        setQuickAmount('');
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        void handleSaveQuickEntryRef.current(false);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [quickEntryAccount, quickSaving, quickCelebration]);
+
   const availableFilterOptions = useMemo(
     () =>
       FILTER_OPTIONS.filter((opt) => {
@@ -608,59 +657,63 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
             {capabilities.focus !== 'personal' && (
               <div className="grid grid-cols-3 gap-2">
                 <motion.button
-                  whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                   transition={SPRING_FAST}
                   type="button"
-                  onClick={() => {
-                    haptics.tap();
+                  onPointerDown={(e) => haptics.pointerTap(e)}
+                  onClick={(e) => {
+                    haptics.clickFallbackTap(e.detail);
                     setShowQuickMenuSheet(true);
                   }}
-                  className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
+                  className="min-h-[44px] px-2.5 rounded-2xl ios-liquid-glass-regular text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors will-change-transform"
                 >
-                  <Plus className="w-3.5 h-3.5 stroke-[2.2] shrink-0" />
+                  <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
                   <span className="truncate">{copy.isHindi ? 'नई एंट्री' : 'Quick Entry'}</span>
                 </motion.button>
 
                 <motion.button
-                  whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                   transition={SPRING_FAST}
                   type="button"
-                  onClick={() => {
-                    haptics.tap();
+                  onPointerDown={(e) => haptics.pointerTap(e)}
+                  onClick={(e) => {
+                    haptics.clickFallbackTap(e.detail);
                     onOpenParchiScanner();
                   }}
-                  className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
+                  className="min-h-[44px] px-2.5 rounded-2xl ios-liquid-glass-regular text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors will-change-transform"
                 >
-                  <Camera className="w-3.5 h-3.5 stroke-[1.9] shrink-0" />
+                  <Camera className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
                   <span className="truncate">{copy.isHindi ? 'बिल स्कैन' : 'Scan Bill'}</span>
                 </motion.button>
 
                 {capabilities.showGalla ? (
                   <motion.button
-                    whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                     transition={SPRING_FAST}
                     type="button"
-                    onClick={() => {
-                      haptics.tap();
+                    onPointerDown={(e) => haptics.pointerTap(e)}
+                    onClick={(e) => {
+                      haptics.clickFallbackTap(e.detail);
                       onOpenGalla();
                     }}
-                    className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
+                    className="min-h-[44px] px-2.5 rounded-2xl ios-liquid-glass-regular text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors will-change-transform"
                   >
-                    <Wallet className="w-3.5 h-3.5 stroke-[1.9] shrink-0" />
+                    <Wallet className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
                     <span className="truncate">{copy.isHindi ? 'गल्ला' : 'Cashbook'}</span>
                   </motion.button>
                 ) : (
                   <motion.button
-                    whileTap={prefersReducedMotion ? undefined : { scale: 0.96 }}
+                    whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                     transition={SPRING_FAST}
                     type="button"
-                    onClick={() => {
-                      haptics.tap();
+                    onPointerDown={(e) => haptics.pointerTap(e)}
+                    onClick={(e) => {
+                      haptics.clickFallbackTap(e.detail);
                       onOpenCollection();
                     }}
-                    className="min-h-[44px] px-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors"
+                    className="min-h-[44px] px-2.5 rounded-2xl ios-liquid-glass-regular text-[var(--ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[var(--brand-tint)] transition-colors will-change-transform"
                   >
-                    <Repeat className="w-3.5 h-3.5 stroke-[1.9] shrink-0" />
+                    <Repeat className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
                     <span className="truncate">{copy.overdue}</span>
                   </motion.button>
                 )}
@@ -679,13 +732,23 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                 <div>
                   <p className="text-[11px] text-[var(--ink-muted)]">Cash Inflow</p>
                   <p className="font-display text-sm font-semibold text-[var(--debit-green)] mt-0.5">
-                    {hideBalance ? '₹••••' : `+${formatINR(gallaPulse.todayInflow)}`}
+                    <OdometerNumber
+                      value={gallaPulse.todayInflow}
+                      hidden={hideBalance}
+                      prefix="+"
+                      compact={gallaPulse.todayInflow >= 10000000}
+                    />
                   </p>
                 </div>
                 <div>
                   <p className="text-[11px] text-[var(--ink-muted)]">Cash Outflow</p>
                   <p className="font-display text-sm font-semibold text-[var(--credit-red)] mt-0.5">
-                    {hideBalance ? '₹••••' : `-${formatINR(gallaPulse.todayOutflow)}`}
+                    <OdometerNumber
+                      value={gallaPulse.todayOutflow}
+                      hidden={hideBalance}
+                      prefix="-"
+                      compact={gallaPulse.todayOutflow >= 10000000}
+                    />
                   </p>
                 </div>
               </div>
@@ -698,36 +761,19 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
         {/* RIGHT COLUMN (Mobile Feed / Desktop 7-col): Segmented Tabs + Toolbar + Notice Strip + Party List */}
         <div className={`space-y-3 ${searching ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
           {!searching && segmentTabs.length > 1 && (
-            <div
-              className={`relative grid rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 ${
-                segmentTabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
-              }`}
-            >
-              {segmentTabs.map((seg) => {
-                const active =
-                  segment === seg.id &&
-                  !(seg.id !== 'galla' && hasSecondaryFilter && segment !== 'galla');
-                return (
-                  <button
-                    key={seg.id}
-                    type="button"
-                    onClick={() => handleSelectSegment(seg.id)}
-                    className={`relative min-h-[40px] px-3 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
-                      active ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId={prefersReducedMotion ? undefined : 'cashKhataKindPill'}
-                        transition={SPRING_SHEET}
-                        className="absolute inset-0 rounded-full bg-[var(--surface)] shadow-xs border border-[var(--glass-border)]"
-                      />
-                    )}
-                    <span className="relative z-10">{seg.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <SegmentedGlassStrip
+              ariaLabel="Ledger sections"
+              items={segmentTabs}
+              activeId={
+                hasSecondaryFilter && segment !== 'galla'
+                  ? ('__none__' as CashKhataSegment)
+                  : segment
+              }
+              onSelect={(id) => handleSelectSegment(id)}
+              layoutId="cashKhataKindPill"
+              variant="track"
+              className={segmentTabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}
+            />
           )}
 
           {searching ? (
@@ -745,45 +791,35 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
             </div>
           ) : capabilities.focus === 'personal' ? (
             <div className="flex items-center justify-between gap-2 pt-1 pb-1">
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-                {(
-                  [
-                    { id: 'all', label: copy.all },
-                    { id: 'get', label: copy.isHindi ? copy.receivable : 'You Will Get' },
-                    { id: 'give', label: copy.isHindi ? copy.payable : 'You Will Give' },
-                    { id: 'settled', label: copy.settled },
-                  ] as const
-                ).map((tab) => {
-                  const active = personalFilter === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => {
-                        haptics.select();
-                        setPersonalFilter(tab.id);
-                      }}
-                      className={`min-h-[34px] px-3 rounded-full text-xs font-semibold whitespace-nowrap transition ${
-                        active
-                          ? 'bg-white text-black shadow-xs'
-                          : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <SegmentedGlassStrip
+                ariaLabel="Filter personal ledger"
+                items={[
+                  { id: 'all', label: copy.all },
+                  { id: 'get', label: copy.isHindi ? copy.receivable : 'You Will Get' },
+                  { id: 'give', label: copy.isHindi ? copy.payable : 'You Will Give' },
+                  { id: 'settled', label: copy.settled },
+                ]}
+                activeId={personalFilter}
+                onSelect={(id) => setPersonalFilter(id)}
+                layoutId="personalFilterPill"
+                variant="pills"
+                scrollMask
+                className="flex-1 min-w-0"
+              />
 
               <motion.button
-                whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                 transition={SPRING_FAST}
                 type="button"
-                onClick={() => handleOpenAddModal('customer')}
+                onPointerDown={(e) => haptics.pointerTap(e)}
+                onClick={(e) => {
+                  haptics.clickFallbackTap(e.detail);
+                  handleOpenAddModal('customer');
+                }}
                 aria-label={copy.add}
-                className="min-h-[38px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs"
+                className="min-h-[38px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs will-change-transform"
               >
-                <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
+                <Plus className="w-3.5 h-3.5" strokeWidth={1.6} />
                 <span>{copy.add}</span>
               </motion.button>
             </div>
@@ -808,21 +844,22 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
 
               <div className="flex items-center gap-1.5 shrink-0">
                 <motion.button
-                  whileTap={prefersReducedMotion ? undefined : { scale: 0.94 }}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                   transition={SPRING_FAST}
                   type="button"
                   aria-label={hasSecondaryFilter ? `Filter: ${activeFilterLabel}` : 'Filter parties'}
-                  onClick={() => {
-                    haptics.tap();
+                  onPointerDown={(e) => haptics.pointerTap(e)}
+                  onClick={(e) => {
+                    haptics.clickFallbackTap(e.detail);
                     setShowFilterSortSheet(true);
                   }}
-                  className={`min-h-[44px] px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                  className={`min-h-[44px] px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors will-change-transform ${
                     hasSecondaryFilter || showAllModes || sortBy !== 'latest-activity'
                       ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                      : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] hover:bg-[var(--brand-tint)]'
+                      : 'ios-liquid-glass-regular text-[var(--ink)] hover:bg-[var(--brand-tint)]'
                   }`}
                 >
-                  <Filter className="w-3.5 h-3.5 stroke-[1.9]" />
+                  <Filter className="w-3.5 h-3.5" strokeWidth={1.6} />
                   <span>
                     {hasSecondaryFilter
                       ? activeFilterLabel
@@ -833,18 +870,20 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                 </motion.button>
 
                 <motion.button
-                  whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
+                  whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                   transition={SPRING_FAST}
                   type="button"
-                  onClick={() =>
+                  onPointerDown={(e) => haptics.pointerTap(e)}
+                  onClick={(e) => {
+                    haptics.clickFallbackTap(e.detail);
                     handleOpenAddModal(
                       capabilities.showSuppliers && segment === 'supplier' ? 'supplier' : 'customer'
-                    )
-                  }
+                    );
+                  }}
                   aria-label={addBtnLabel}
-                  className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 will-change-transform"
                 >
-                  <Plus className="w-3.5 h-3.5 stroke-[2.2]" />
+                  <Plus className="w-3.5 h-3.5" strokeWidth={1.6} />
                   <span>{copy.add}</span>
                 </motion.button>
               </div>
@@ -1061,6 +1100,23 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     : 'Try clearing your filter or add a new entry.'}
                 </p>
                 <div className="flex items-center justify-center gap-2 pt-1 flex-wrap">
+                  {(hasSecondaryFilter || personalFilter !== 'all' || sortBy !== 'latest-activity' || searchQuery.trim()) && (
+                    <motion.button
+                      whileTap={{ scale: 0.95 }}
+                      transition={SPRING_FAST}
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        setRawFilterChip('customer');
+                        setPersonalFilter('all');
+                        setSortBy('latest-activity');
+                      }}
+                      className="min-h-[44px] px-3.5 rounded-full ios-liquid-glass-regular text-[var(--ink)] text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Filters</span>
+                    </motion.button>
+                  )}
                   <motion.button
                     whileTap={{ scale: 0.95 }}
                     transition={SPRING_FAST}
@@ -1107,53 +1163,55 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   </p>
                 )}
                 <div className="ios27-inset-group rounded-[22px] divide-y divide-[var(--glass-border)] overflow-hidden">
-                  {(() => {
-                    const seenDuplicateCounters = new Map<string, number>();
-                    return filteredAccounts.slice(0, visibleCount).map((acc, idx) => {
-                      let repulsionOffsetY = 0;
-                      if (activeHoverIdx !== null) {
-                        if (idx === activeHoverIdx - 1) repulsionOffsetY = -3;
-                        else if (idx === activeHoverIdx + 1) repulsionOffsetY = 3;
-                      }
-                      const nameKey = acc.name.trim().toLowerCase();
-                      const isDup = (duplicateNameCounts.get(nameKey) || 0) > 1;
-                      let disambiguator: string | undefined;
-                      if (isDup) {
-                        const nextOrd = (seenDuplicateCounters.get(nameKey) || 0) + 1;
-                        seenDuplicateCounters.set(nameKey, nextOrd);
-                        if (acc.phone && acc.phone.length >= 4) {
-                          disambiguator = `•••${acc.phone.slice(-4)}`;
-                        } else if (capabilities.showSuppliers) {
-                          disambiguator = acc.kind === 'supplier' ? 'Supplier' : 'Customer';
-                        } else {
-                          disambiguator = `#${nextOrd}`;
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    {(() => {
+                      const seenDuplicateCounters = new Map<string, number>();
+                      return filteredAccounts.slice(0, visibleCount).map((acc, idx) => {
+                        let repulsionOffsetY = 0;
+                        if (activeHoverIdx !== null) {
+                          if (idx === activeHoverIdx - 1) repulsionOffsetY = -3;
+                          else if (idx === activeHoverIdx + 1) repulsionOffsetY = 3;
                         }
-                      }
-                      return (
-                        <PartyLedgerCard
-                          key={acc.id}
-                          account={acc}
-                          idx={idx}
-                          hideBalance={hideBalance}
-                          groupedRow
-                          disambiguator={disambiguator}
-                          isSelected={Boolean(selectedAccountId && selectedAccountId === acc.id)}
-                          isRecentlySaved={Boolean(
-                            recentlyUpdatedAccountId && recentlyUpdatedAccountId === acc.id
-                          )}
-                          repulsionOffsetY={repulsionOffsetY}
-                          dueLabel={t.due}
-                          advanceLabel={t.advance}
-                          settledLabel={t.settled}
-                          onSelect={onSelectAccount}
-                          onQuickAdd={openQuickEntrySheet}
-                          onSwipeRemind={onSwipeRemind}
-                          onInteractionStart={(i) => setActiveHoverIdx(i)}
-                          onInteractionEnd={() => setActiveHoverIdx(null)}
-                        />
-                      );
-                    });
-                  })()}
+                        const nameKey = acc.name.trim().toLowerCase();
+                        const isDup = (duplicateNameCounts.get(nameKey) || 0) > 1;
+                        let disambiguator: string | undefined;
+                        if (isDup) {
+                          const nextOrd = (seenDuplicateCounters.get(nameKey) || 0) + 1;
+                          seenDuplicateCounters.set(nameKey, nextOrd);
+                          if (acc.phone && acc.phone.length >= 4) {
+                            disambiguator = `•••${acc.phone.slice(-4)}`;
+                          } else if (capabilities.showSuppliers) {
+                            disambiguator = acc.kind === 'supplier' ? 'Supplier' : 'Customer';
+                          } else {
+                            disambiguator = `#${nextOrd}`;
+                          }
+                        }
+                        return (
+                          <PartyLedgerCard
+                            key={acc.id}
+                            account={acc}
+                            idx={idx}
+                            hideBalance={hideBalance}
+                            groupedRow
+                            disambiguator={disambiguator}
+                            isSelected={Boolean(selectedAccountId && selectedAccountId === acc.id)}
+                            isRecentlySaved={Boolean(
+                              recentlyUpdatedAccountId && recentlyUpdatedAccountId === acc.id
+                            )}
+                            repulsionOffsetY={repulsionOffsetY}
+                            dueLabel={t.due}
+                            advanceLabel={t.advance}
+                            settledLabel={t.settled}
+                            onSelect={onSelectAccount}
+                            onQuickAdd={openQuickEntrySheet}
+                            onSwipeRemind={onSwipeRemind}
+                            onInteractionStart={(i) => setActiveHoverIdx(i)}
+                            onInteractionEnd={() => setActiveHoverIdx(null)}
+                          />
+                        );
+                      });
+                    })()}
+                  </AnimatePresence>
                 </div>
                 {filteredAccounts.length > visibleCount && (
                   <button
@@ -1306,7 +1364,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               {/* Direction Toggle Pills */}
               <div className="grid grid-cols-2 gap-2.5">
                 <motion.button
-                  whileTap={{ scale: 0.94, y: 1 }}
+                  whileTap={{ scale: 0.965, y: 1 }}
                   transition={SPRING_FAST}
                   type="button"
                   onClick={() => {
@@ -1316,10 +1374,10 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   className={`min-h-[44px] rounded-2xl text-xs font-extrabold flex items-center justify-center gap-1.5 ${
                     quickDirection === 'given'
                       ? 'bg-[var(--credit-red)] text-white shadow-md'
-                      : 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
+                      : 'ios-liquid-glass-tinted-udhar text-[var(--credit-red)]'
                   }`}
                 >
-                  <ArrowUp className="w-4 h-4 shrink-0" />
+                  <ArrowUp className="w-4 h-4 shrink-0" strokeWidth={1.6} />
                   <span>
                     {copy.isHindi
                       ? `${copy.credit} ₹`
@@ -1329,7 +1387,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   </span>
                 </motion.button>
                 <motion.button
-                  whileTap={{ scale: 0.94, y: 1 }}
+                  whileTap={{ scale: 0.965, y: 1 }}
                   transition={SPRING_FAST}
                   type="button"
                   onClick={() => {
@@ -1339,10 +1397,10 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   className={`min-h-[44px] rounded-2xl text-xs font-extrabold flex items-center justify-center gap-1.5 ${
                     quickDirection === 'received'
                       ? 'bg-[var(--debit-green)] text-white shadow-md'
-                      : 'bg-[var(--debit-tint)] text-[var(--debit-green)]'
+                      : 'ios-liquid-glass-tinted-jama text-[var(--debit-green)]'
                   }`}
                 >
-                  <ArrowDown className="w-4 h-4 shrink-0" />
+                  <ArrowDown className="w-4 h-4 shrink-0" strokeWidth={1.6} />
                   <span>
                     {copy.isHindi
                       ? `${copy.received} ₹`
@@ -1386,17 +1444,44 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     }}
                     className="min-h-[44px] px-3.5 rounded-xl liquid-glass text-xs font-bold text-[var(--ink-muted)] active:scale-95 transition shrink-0"
                   >
-                    Clear
+                    Clear (AC)
                   </button>
                 )}
               </div>
+
+              {/* Live Projected Balance Preview */}
+              {(() => {
+                const numericAmt = Math.max(0, Number(quickAmount) || 0);
+                const proj = computeProjectedLedgerBalance(
+                  quickEntryAccount.balance,
+                  quickDirection,
+                  numericAmt
+                );
+                const projLabel = formatProjectedBalanceLabel(proj);
+                return (
+                  <div className="flex items-center justify-between text-xs font-semibold rounded-2xl bg-[var(--surface-subtle)] px-3.5 py-2">
+                    <span className="text-[var(--ink-muted)]">New Balance Preview</span>
+                    <span
+                      className={`font-bold font-tabular ${
+                        projLabel.status === 'settled'
+                          ? 'text-[var(--debit-green)] bg-[var(--debit-tint)] px-2.5 py-0.5 rounded-full'
+                          : projLabel.status === 'due'
+                            ? 'text-[var(--credit-red)]'
+                            : 'text-[var(--debit-green)]'
+                      }`}
+                    >
+                      {projLabel.label}
+                    </span>
+                  </div>
+                );
+              })()}
 
               {/* Quick Increment Chips */}
               <div className="flex flex-wrap items-center gap-1.5">
                 {(['+100', '+500', '+1000', '+2000', '+5000'] as const).map((presetKey) => (
                   <motion.button
                     key={presetKey}
-                    whileTap={{ scale: 0.92 }}
+                    whileTap={{ scale: 0.965 }}
                     transition={SPRING_FAST}
                     type="button"
                     onClick={() => {
@@ -1405,14 +1490,14 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                       setDuplicateWarning(null);
                       setQuickAmount((prev) => applyKeypadKey(prev, presetKey));
                     }}
-                    className="min-h-[40px] px-3 rounded-xl liquid-glass text-xs font-extrabold font-tabular text-[var(--ink)] whitespace-nowrap"
+                    className="min-h-[40px] px-3 rounded-xl ios-liquid-glass-regular text-xs font-extrabold font-tabular text-[var(--ink)] whitespace-nowrap"
                   >
                     +₹{presetKey.slice(1)}
                   </motion.button>
                 ))}
                 {quickEntryAccount.balance > 0 && (
                   <motion.button
-                    whileTap={{ scale: 0.92 }}
+                    whileTap={{ scale: 0.965 }}
                     transition={SPRING_FAST}
                     type="button"
                     onClick={() => {
@@ -1421,7 +1506,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                       setQuickDirection('received');
                       setQuickAmount(String(Math.round(quickEntryAccount.balance * 100) / 100));
                     }}
-                    className="min-h-[40px] px-3 rounded-xl bg-[var(--debit-tint)] text-xs font-extrabold font-tabular text-[var(--debit-green)] whitespace-nowrap"
+                    className="min-h-[40px] px-3 rounded-xl ios-liquid-glass-tinted-jama text-xs font-extrabold font-tabular text-[var(--debit-green)] whitespace-nowrap"
                   >
                     Full ({formatINR(quickEntryAccount.balance)})
                   </motion.button>
@@ -1437,18 +1522,23 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                       key={key}
                       type="button"
                       disabled={quickSaving}
-                      whileTap={{ scale: 0.91, y: 1 }}
+                      whileTap={{ scale: 0.965, y: 1 }}
                       transition={SPRING_FAST}
                       aria-label={isBackspace ? 'Backspace' : `Keypad ${key}`}
-                      onClick={() => {
-                        haptics.keypad();
+                      onPointerDown={(e) => {
+                        if (!quickSaving && !(e.pointerType === 'mouse' && e.button !== 0)) {
+                          haptics.keypad();
+                        }
+                      }}
+                      onClick={(e) => {
+                        if (e.detail === 0) haptics.keypad();
                         setQuickError('');
                         setDuplicateWarning(null);
                         setQuickAmount((prev) => applyKeypadKey(prev, key));
                       }}
-                      className="min-h-[48px] rounded-2xl ios27-ceramic-tile font-display text-lg font-extrabold font-tabular text-[var(--ink)] flex items-center justify-center hover:bg-[var(--brand-tint)] disabled:opacity-50"
+                      className="min-h-[48px] rounded-2xl ios-liquid-glass-regular font-display text-lg font-extrabold font-tabular text-[var(--ink)] flex items-center justify-center hover:bg-[var(--brand-tint)] disabled:opacity-50"
                     >
-                      {isBackspace ? <Delete className="w-5 h-5" /> : key}
+                      {isBackspace ? <Delete className="w-5 h-5" strokeWidth={1.6} /> : key}
                     </motion.button>
                   );
                 })}
@@ -1476,13 +1566,31 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   ))}
                 </div>
 
-                <input
-                  type="text"
-                  value={quickNote}
-                  onChange={(e) => setQuickNote(e.target.value)}
-                  placeholder={activeAdaptation.quickNotePlaceholder}
-                  className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-base font-semibold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={quickNote}
+                    onChange={(e) => setQuickNote(e.target.value)}
+                    placeholder={activeAdaptation.quickNotePlaceholder}
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] pl-3.5 pr-14 text-base font-semibold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
+                  />
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                    {quickNote && (
+                      <button
+                        type="button"
+                        onClick={() => setQuickNote('')}
+                        aria-label="Clear note"
+                        className="w-6 h-6 rounded-full bg-[var(--surface)] text-[var(--ink-muted)] flex items-center justify-center hover:text-[var(--ink)]"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <span className="text-[10px] font-bold text-[var(--ink-muted)] font-tabular">
+                      {quickNote.length}/100
+                    </span>
+                  </div>
+                </div>
 
                 {capabilities.showGalla && (
                   <div className="flex items-center justify-between gap-2 rounded-2xl bg-[var(--app-bg)] px-3.5 py-1.5">
@@ -1548,7 +1656,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               )}
 
               <motion.button
-                whileTap={{ scale: 0.94, y: 1 }}
+                whileTap={{ scale: 0.965, y: 1 }}
                 transition={SPRING_FAST}
                 type="button"
                 disabled={quickSaving}
@@ -1559,7 +1667,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     : 'bg-[var(--credit-red)]'
                 }`}
               >
-                <Check className="w-5 h-5" />
+                <Check className="w-5 h-5" strokeWidth={1.6} />
                 <span>
                   {quickSaving
                     ? 'Saving...'
@@ -1764,6 +1872,12 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleAddSubmit();
+                  }
+                }}
                 placeholder={activeAdaptation.addPartyPlaceholder}
                 className="w-full min-h-[48px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-base font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
               />
@@ -1781,9 +1895,15 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               </label>
               <input
                 type="tel"
-                maxLength={10}
+                maxLength={14}
                 value={newPhone}
-                onChange={(e) => setNewPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                onChange={(e) => setNewPhone(normalizeIndianPhoneInput(e.target.value))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleAddSubmit();
+                  }
+                }}
                 placeholder="9876543210"
                 className="w-full min-h-[48px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-base font-bold font-tabular text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
               />
@@ -1799,6 +1919,38 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   onChange={(e) => setNewDueDate(e.target.value)}
                   className="w-full min-h-[48px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-tabular text-[var(--ink)] outline-none"
                 />
+                <div className="flex items-center gap-1 mt-1.5 overflow-x-auto no-scrollbar">
+                  {[
+                    { label: 'Today', days: 0 },
+                    { label: '+7d', days: 7 },
+                    { label: '+15d', days: 15 },
+                    { label: '+30d', days: 30 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        setNewDueDate(computeDateOffsetIso(preset.days));
+                      }}
+                      className="min-h-[26px] px-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap active:scale-95 transition"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  {newDueDate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        setNewDueDate('');
+                      }}
+                      className="min-h-[26px] px-1.5 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
@@ -1809,6 +1961,12 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   min="0"
                   value={newCreditLimit}
                   onChange={(e) => setNewCreditLimit(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleAddSubmit();
+                    }
+                  }}
                   placeholder="5000"
                   className="w-full min-h-[48px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-tabular font-bold text-[var(--ink)] outline-none"
                 />
@@ -1819,7 +1977,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
           {addError && <p className="text-sm font-bold text-[var(--credit-red)]">{addError}</p>}
 
           <motion.button
-            whileTap={{ scale: 0.94, y: 1 }}
+            whileTap={{ scale: 0.965, y: 1 }}
             transition={SPRING_FAST}
             type="button"
             disabled={addingBusy}

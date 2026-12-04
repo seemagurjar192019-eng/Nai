@@ -231,7 +231,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Welcome to Ucred"
-      className="fixed inset-0 z-50 spatial-shell-bg overflow-y-auto no-scrollbar select-none"
+      className="fixed inset-0 z-50 spatial-shell-bg overflow-y-auto ios-bounce-scroll no-scrollbar select-none"
     >
       <div className="min-h-full max-w-[440px] mx-auto w-full flex flex-col justify-between px-6 pt-[max(16px,var(--safe-top))] pb-[max(20px,var(--safe-bottom))]">
         {/* Top Bar: Back + Step Indicator + Skip */}
@@ -263,14 +263,14 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
           </div>
 
           <motion.button
-            whileTap={prefersReducedMotion ? undefined : { scale: 0.95 }}
+            whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
             transition={SPRING_TACTILE}
             type="button"
             onClick={() => {
               haptics.tap();
               finishOnboarding();
             }}
-            className="min-h-[44px] px-4 rounded-full liquid-glass text-xs font-bold text-[var(--ink-muted)] hover:text-[var(--ink)] transition cursor-pointer"
+            className="min-h-[44px] px-4 rounded-full ios-liquid-glass-regular text-xs font-bold text-[var(--ink-muted)] hover:text-[var(--ink)] transition cursor-pointer"
           >
             {isHi ? 'छोड़ें' : 'Skip'}
           </motion.button>
@@ -287,7 +287,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
               transition={{ duration: 0.24, ease: STEP_EASE }}
               className="flex-1 flex flex-col items-center justify-center py-6 space-y-5 text-center"
             >
-              <div className="w-20 h-20 rounded-[28px] liquid-glass-elevated flex items-center justify-center shadow-xl p-3.5 mx-auto">
+              <div className="w-20 h-20 rounded-[28px] ios-liquid-glass-thick flex items-center justify-center shadow-xl p-3.5 mx-auto">
                 <Image
                   src={UCRED_LOGO_PATH}
                   alt="Ucred Logo"
@@ -321,8 +321,8 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                     </p>
                     <p className="text-[11px] text-[var(--ink-muted)] leading-snug">
                       {isHi
-                        ? 'बोलें "राहुल 500 उधार" और तुरंत सेव करें।'
-                        : 'Say "Rahul 500 udhaar" or "4 bags urea 1100 for Wheat" to record instantly.'}
+                        ? 'बोलकर तुरंत खाता, मजदूरी और ब्याज एंट्री सेव करें।'
+                        : 'Speak naturally in Hinglish or English to record entries hands-free.'}
                     </p>
                   </div>
                 </div>
@@ -685,7 +685,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
           {step === 1 ? (
             <motion.button
               type="button"
-              whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
               transition={SPRING_TACTILE}
               onClick={() => {
                 haptics.tap();
@@ -694,13 +694,13 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
               className="tactile-key-primary w-full min-h-[54px] rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-display font-extrabold text-base flex items-center justify-center gap-2 cursor-pointer"
             >
               <span>{isHi ? 'आगे बढ़ें' : 'Continue'}</span>
-              <ArrowRight className="w-5 h-5" />
+              <ArrowRight className="w-5 h-5" strokeWidth={1.6} />
             </motion.button>
           ) : step === 2 ? (
             isSignedIn ? (
               <motion.button
                 type="button"
-                whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+                whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                 transition={SPRING_TACTILE}
                 onClick={() => {
                   haptics.tap();
@@ -709,7 +709,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                 className="tactile-key-primary w-full min-h-[54px] rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-display font-extrabold text-base flex items-center justify-center gap-2 cursor-pointer"
               >
                 <span>{isHi ? 'आगे बढ़ें' : 'Continue'}</span>
-                <ArrowRight className="w-5 h-5" />
+                <ArrowRight className="w-5 h-5" strokeWidth={1.6} />
               </motion.button>
             ) : (
               <button
@@ -728,7 +728,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
           ) : (
             <motion.button
               type="button"
-              whileTap={prefersReducedMotion ? undefined : { scale: 0.97 }}
+              whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
               transition={SPRING_TACTILE}
               onClick={finishOnboarding}
               className="tactile-key-primary w-full min-h-[54px] rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-display font-extrabold text-base flex items-center justify-center gap-2 cursor-pointer"

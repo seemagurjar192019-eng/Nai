@@ -15,6 +15,7 @@ import { APPLE_EASE, BOUNCY_SPRING, SNAPPY_SPRING } from '../motion/SpatialMotio
 export interface MunimVoiceOrbProps {
   size?: 'dock' | 'mini' | 'hero';
   listening?: boolean;
+  magnified?: boolean;
   onClick?: () => void;
   ariaLabel?: string;
 }
@@ -28,6 +29,7 @@ const MAGNETIC_SPRING = { stiffness: 320, damping: 22, mass: 0.5 };
 export const MunimVoiceOrb: React.FC<MunimVoiceOrbProps> = ({
   size = 'dock',
   listening = false,
+  magnified = false,
   onClick,
   ariaLabel = 'Open Voice Munim entry',
 }) => {
@@ -61,9 +63,21 @@ export const MunimVoiceOrb: React.FC<MunimVoiceOrbProps> = ({
     rawPullY.set(0);
   };
 
-  const handlePress = () => {
+  const pointerFiredRef = useRef(false);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    pointerFiredRef.current = true;
     haptics.orbTap();
     setPulseSeq((s) => s + 1);
+  };
+
+  const handlePress = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (!pointerFiredRef.current || e.detail === 0) {
+      haptics.orbTap();
+      setPulseSeq((s) => s + 1);
+    }
+    pointerFiredRef.current = false;
     onClick?.();
   };
 
@@ -83,15 +97,15 @@ export const MunimVoiceOrb: React.FC<MunimVoiceOrbProps> = ({
               <motion.span
                 key="ripple-1"
                 aria-hidden="true"
-                animate={{ scale: [1, 1.48, 1.8], opacity: [0.45, 0.18, 0] }}
-                transition={{ duration: 1.8, repeat: Infinity, ease: 'easeOut' }}
+                animate={{ scale: [1, 1.65], opacity: [0.45, 0] }}
+                transition={{ duration: 1.6, repeat: Infinity, ease: 'easeOut' }}
                 className="absolute inset-0 rounded-full border border-[var(--ink)] pointer-events-none will-change-transform"
               />
               <motion.span
                 key="ripple-2"
                 aria-hidden="true"
-                animate={{ scale: [1, 1.35, 1.62], opacity: [0.38, 0.14, 0] }}
-                transition={{ duration: 1.8, delay: 0.55, repeat: Infinity, ease: 'easeOut' }}
+                animate={{ scale: [1, 1.5], opacity: [0.38, 0] }}
+                transition={{ duration: 1.6, delay: 0.5, repeat: Infinity, ease: 'easeOut' }}
                 className="absolute inset-0 rounded-full border border-[var(--ink)] pointer-events-none will-change-transform"
               />
             </>
@@ -111,24 +125,46 @@ export const MunimVoiceOrb: React.FC<MunimVoiceOrbProps> = ({
         </AnimatePresence>
       )}
 
+      {/* Soft Ambient Glow Underneath Raised Dock Crystal Droplet */}
+      {isDock && (
+        <span
+          aria-hidden="true"
+          className="absolute -bottom-1.5 inset-x-1 h-4 rounded-full bg-black/25 dark:bg-white/20 blur-md pointer-events-none"
+        />
+      )}
+
       {/* Pure Monochrome Apple Voice Orb (Jet Black on Light / Crisp White on Dark) */}
       <motion.button
         type="button"
         style={prefersReducedMotion ? undefined : { x: pullX, y: pullY }}
-        whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
+        animate={prefersReducedMotion ? undefined : { scale: magnified ? 1.16 : 1, y: magnified ? -2 : 0 }}
+        whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
         whileHover={prefersReducedMotion ? undefined : { scale: 1.04 }}
         transition={isDock ? BOUNCY_SPRING : SNAPPY_SPRING}
+        onPointerDown={handlePointerDown}
         onClick={handlePress}
         aria-label={ariaLabel}
-        className={`relative ${dim} rounded-full bg-[var(--brand)] text-[var(--brand-fg)] flex items-center justify-center cursor-pointer border border-black/10 dark:border-white/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--ink)] will-change-transform ${
+        className={`relative ${dim} rounded-full ios-liquid-lens-refraction bg-[var(--brand)] text-[var(--brand-fg)] flex items-center justify-center cursor-pointer border border-black/10 dark:border-white/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[var(--ink)] will-change-transform ${
           isHero
             ? 'ring-4 ring-[var(--brand-tint)]'
             : isDock
-              ? 'shadow-[0_10px_24px_-6px_rgba(10,10,10,0.34),inset_0_1px_0_rgba(255,255,255,0.22)] dark:shadow-[0_10px_24px_-6px_rgba(0,0,0,0.75)]'
+              ? 'ios-mic-crystal-orb'
               : 'ring-1 ring-[var(--glass-border)]'
         }`}
       >
-        <Mic className={`${iconDim} relative z-10 stroke-[2]`} />
+        <motion.span
+          animate={
+            prefersReducedMotion
+              ? undefined
+              : listening || magnified
+                ? { scale: 1.15 }
+                : { scale: 1 }
+          }
+          transition={BOUNCY_SPRING}
+          className="relative z-10 inline-flex items-center justify-center will-change-transform"
+        >
+          <Mic className={iconDim} strokeWidth={1.6} />
+        </motion.span>
       </motion.button>
     </div>
   );

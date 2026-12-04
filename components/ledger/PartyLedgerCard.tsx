@@ -159,9 +159,9 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
             opacity: rightPillVisible ? 1 : 0,
           }}
           transition={SNAPPY_SPRING}
-          className="min-h-[38px] px-3.5 rounded-full bg-[#15803D] text-white inline-flex items-center gap-1.5 text-xs font-semibold shadow-sm"
+          className="min-h-[38px] px-3.5 rounded-full ios-liquid-glass-tinted-jama text-[var(--debit-green)] inline-flex items-center gap-1.5 text-xs font-semibold shadow-sm"
         >
-          <ArrowDown className="w-3.5 h-3.5 stroke-[2.2]" />
+          <ArrowDown className="w-3.5 h-3.5" strokeWidth={1.6} />
           <span>Receive ₹</span>
         </motion.span>
 
@@ -173,13 +173,14 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
           transition={SNAPPY_SPRING}
           className="min-h-[38px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] inline-flex items-center gap-1.5 text-xs font-semibold shadow-sm"
         >
-          <MessageSquare className="w-3.5 h-3.5 stroke-[2]" />
+          <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.6} />
           <span>Remind</span>
         </motion.span>
       </div>
 
       <motion.div
         layoutId={prefersReducedMotion ? undefined : `party-card-${account.id}`}
+        layout={prefersReducedMotion ? false : 'position'}
         {...(bind() as Record<string, unknown>)}
         style={{ touchAction: 'pan-y' }}
         onPointerEnter={() => onInteractionStart?.(idx)}
@@ -191,7 +192,8 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
           x: dragX,
           scale: isRecentlySaved ? 1.01 : 1,
         }}
-        whileTap={prefersReducedMotion ? undefined : { scale: 0.985 }}
+        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
+        whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
         transition={
           isDragging
             ? { duration: 0 }
@@ -203,14 +205,15 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
               ? 'bg-[var(--surface-subtle)]'
               : 'hover:bg-[var(--surface-subtle)]/60 transition-colors'
             : isRecentlySaved
-              ? 'rounded-[22px] spatial-card ring-1 ring-[var(--ink)]'
-              : 'rounded-[22px] spatial-card'
+              ? 'rounded-[22px] ios-liquid-glass-regular ring-1 ring-[var(--ink)]'
+              : 'rounded-[22px] ios-liquid-glass-regular'
         }`}
       >
         <button
           type="button"
-          onClick={() => {
-            haptics.tap();
+          onPointerDown={(e) => haptics.pointerTap(e)}
+          onClick={(e) => {
+            haptics.clickFallbackTap(e.detail);
             onSelect(account);
           }}
           aria-label={`Open ${account.name} ledger`}
@@ -244,7 +247,7 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
 
           <div className="text-right shrink-0 pl-1 max-w-[150px] sm:max-w-[190px] whitespace-nowrap overflow-hidden">
             <p
-              className={`font-display ${
+              className={`font-display font-tabular ${
                 absBal >= 10000000 ? 'text-[12px] sm:text-[13px]' : absBal >= 100000 ? 'text-[13px] sm:text-[14px]' : 'text-[15px]'
               } font-semibold leading-tight whitespace-nowrap truncate ${
                 account.balance > 0
@@ -258,7 +261,7 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
             </p>
             <p className="text-[11px] font-medium text-[var(--ink-muted)] inline-flex items-center justify-end gap-0.5">
               {!overLimit && account.balance === 0 && (
-                <Check className="w-2.5 h-2.5 stroke-[2.2]" />
+                <Check className="w-2.5 h-2.5" strokeWidth={1.6} />
               )}
               <span>{overLimit ? 'Limit' : statusText}</span>
             </p>
@@ -266,19 +269,23 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
         </button>
 
         <motion.button
-          whileTap={prefersReducedMotion ? undefined : { scale: 0.9 }}
+          whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
           transition={SNAPPY_SPRING}
           type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            haptics.pointerTap(e);
+          }}
           onClick={(e) => {
             e.stopPropagation();
-            haptics.tap();
+            haptics.clickFallbackTap(e.detail);
             onQuickAdd(account, 'given');
           }}
           aria-label={`Quick entry for ${account.name}`}
           className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 text-[var(--ink)] hover:bg-[var(--brand-tint)] transition-colors"
         >
-          <span className="w-8 h-8 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] flex items-center justify-center">
-            <Plus className="w-4 h-4 stroke-[1.9]" />
+          <span className="w-8 h-8 rounded-full ios-liquid-glass-clear flex items-center justify-center">
+            <Plus className="w-4 h-4" strokeWidth={1.6} />
           </span>
         </motion.button>
       </motion.div>
