@@ -161,6 +161,8 @@ jobs:
           fi
 
       - name: Setup Permanent Release Keystore & Print SHA-1
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           set -e
           mkdir -p android/app
@@ -168,7 +170,10 @@ jobs:
           KEY_PASS="ucred123456"
           ALIAS="ucred"
 
-          if [ ! -f "$KEYSTORE_PATH" ]; then
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "Restoring release.jks from GitHub Secret KEYSTORE_BASE64..."
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          elif [ ! -f "$KEYSTORE_PATH" ]; then
             echo "Generating permanent release.jks with RSA 2048..."
             keytool -genkeypair -v \
               -keystore "$KEYSTORE_PATH" \
@@ -192,11 +197,15 @@ jobs:
 
           SHA1_VAL=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS" | grep -i "SHA1:" | head -n 1 | awk '{print $2}')
           SHA256_VAL=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS" | grep -i "SHA256:" | head -n 1 | awk '{print $2}')
+          KEYSTORE_B64_OUT=$(base64 -w 0 "$KEYSTORE_PATH" 2>/dev/null || base64 "$KEYSTORE_PATH" | tr -d '\n')
 
           if [ -n "$GITHUB_STEP_SUMMARY" ]; then
             echo "## 🔐 Android Keystore & Firebase SHA-1 Fingerprint" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
-            echo "> **Action Required for Native Google Sign-In:** Copy the SHA-1 below and add it to **Firebase Console -> Project Settings -> Your Android App (com.ucred.app) -> Add Fingerprint**." >> $GITHUB_STEP_SUMMARY
+            echo "> **Permanent Keystore Base64:** Copy this string and save it as a GitHub Secret named \`KEYSTORE_BASE64\` so your SHA-1 never changes across builds." >> $GITHUB_STEP_SUMMARY
+            echo "\`\`\`text" >> $GITHUB_STEP_SUMMARY
+            echo "$KEYSTORE_B64_OUT" >> $GITHUB_STEP_SUMMARY
+            echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
             echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
             echo "| :--- | :--- |" >> $GITHUB_STEP_SUMMARY
