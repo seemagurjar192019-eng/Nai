@@ -18,23 +18,17 @@ android {
     }
     signingConfigs {
         release {
-            def keystoreFile = file("release.jks")
-            if (keystoreFile.exists()) {
-                storeFile keystoreFile
-                storePassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred123456"
-                keyAlias System.getenv("KEY_ALIAS") ?: "ucred"
-                keyPassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred123456"
-            }
+            storeFile file("release.jks")
+            storePassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred123456"
+            keyAlias System.getenv("KEY_ALIAS") ?: "ucred"
+            keyPassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred123456"
         }
     }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-            def keystoreFile = file("release.jks")
-            if (keystoreFile.exists()) {
-                signingConfig signingConfigs.release
-            }
+            signingConfig signingConfigs.release
         }
     }
 }

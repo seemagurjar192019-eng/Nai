@@ -9,7 +9,9 @@ const config: CapacitorConfig = {
   },
   plugins: {
     SocialLogin: {
-      // Configuration for @capgo/capacitor-social-login
+      google: {
+        webClientId: '888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com',
+      },
     },
   },
 };

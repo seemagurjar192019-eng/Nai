@@ -28,6 +28,7 @@ jobs:
       - name: Configure Static Export & Build Web App
         env:
           NEXT_PUBLIC_APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL || secrets.NEXT_PUBLIC_APP_URL || '' }}
+          NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID || vars.GOOGLE_WEB_CLIENT_ID || '888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com' }}
         run: |
           set -e
           cleanup() {

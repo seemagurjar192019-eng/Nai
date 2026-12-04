@@ -1,5 +1,6 @@
 'use client';
 
+import { Capacitor } from '@capacitor/core';
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import {
@@ -15,6 +16,8 @@ import firebaseConfig from '@/firebase-applet-config.json';
 import { isPublicHttpsOrigin } from './drive-backup';
 
 export const GOOGLE_DRIVE_APPDATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+export const UCRED_GOOGLE_WEB_CLIENT_ID =
+  '888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com';
 
 export function createGoogleDriveProvider(): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
@@ -35,6 +38,18 @@ export interface FirebaseRuntimeConfig {
   recaptchaSiteKey?: string;
   firestoreDatabaseId?: string;
 }
+
+const NATIVE_ANDROID_FIREBASE_FALLBACK: FirebaseRuntimeConfig = {
+  projectId: 'ucred-43cd3',
+  appId: '1:888412820160:android:c8173832dc52d076f1d325',
+  apiKey: 'AIzaSyAuyYdiSedfkhNjtWVnmKF3-S0pVNDS8x0',
+  authDomain: 'ucred-43cd3.firebaseapp.com',
+  storageBucket: 'ucred-43cd3.firebasestorage.app',
+  messagingSenderId: '888412820160',
+  measurementId: '',
+  oAuthClientId: UCRED_GOOGLE_WEB_CLIENT_ID,
+  recaptchaSiteKey: '',
+};
 
 export function resolveFirebaseRuntimeConfig(): FirebaseRuntimeConfig {
   const rawEnv = process.env.NEXT_PUBLIC_FIREBASE_CONFIG;
@@ -58,10 +73,14 @@ export function resolveFirebaseRuntimeConfig(): FirebaseRuntimeConfig {
       storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET || firebaseConfig.storageBucket,
       messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || firebaseConfig.messagingSenderId,
       measurementId: process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID || '',
-      oAuthClientId: process.env.NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID || firebaseConfig.oAuthClientId,
+      oAuthClientId: UCRED_GOOGLE_WEB_CLIENT_ID,
       recaptchaSiteKey: '',
       firestoreDatabaseId: process.env.NEXT_PUBLIC_FIREBASE_DATABASE_ID,
     };
+  }
+
+  if (typeof window !== 'undefined' && Capacitor.isNativePlatform()) {
+    return NATIVE_ANDROID_FIREBASE_FALLBACK;
   }
 
   return firebaseConfig as FirebaseRuntimeConfig;
@@ -71,8 +90,7 @@ export const activeFirebaseConfig: FirebaseRuntimeConfig = resolveFirebaseRuntim
 
 export const GOOGLE_WEB_CLIENT_ID: string =
   (process.env.NEXT_PUBLIC_GOOGLE_WEB_CLIENT_ID || '').trim() ||
-  activeFirebaseConfig.oAuthClientId ||
-  '888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com';
+  UCRED_GOOGLE_WEB_CLIENT_ID;
 
 const typedFirebaseConfig = activeFirebaseConfig;
 

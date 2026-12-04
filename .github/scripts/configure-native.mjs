@@ -306,13 +306,10 @@ function configureAndroid() {
       const signingBlock = [
         '    signingConfigs {',
         '        release {',
-        '            def keystoreFile = file("release.jks")',
-        '            if (keystoreFile.exists()) {',
-        '                storeFile keystoreFile',
-        '                storePassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred123456"',
-        '                keyAlias System.getenv("KEY_ALIAS") ?: "ucred"',
-        '                keyPassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred123456"',
-        '            }',
+        '            storeFile file("release.jks")',
+        '            storePassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred123456"',
+        '            keyAlias System.getenv("KEY_ALIAS") ?: "ucred"',
+        '            keyPassword System.getenv("KEYSTORE_PASSWORD") ?: "ucred123456"',
         '        }',
         '    }',
       ].join('\n');
@@ -326,7 +323,7 @@ function configureAndroid() {
           if (match.includes('signingConfig')) return match;
           return match.replace(
             'minifyEnabled false',
-            'minifyEnabled false\n            def keystoreFile = file("release.jks")\n            if (keystoreFile.exists()) {\n                signingConfig signingConfigs.release\n            }'
+            'minifyEnabled false\n            signingConfig signingConfigs.release'
           );
         }
       );

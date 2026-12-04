@@ -17,7 +17,6 @@ import {
 import {
   auth,
   createGoogleDriveProvider,
-  GOOGLE_WEB_CLIENT_ID,
 } from './firebase';
 
 let socialLoginInitialized = false;
@@ -33,8 +32,7 @@ export async function initSocialLogin(): Promise<void> {
     try {
       await SocialLogin.initialize({
         google: {
-          webClientId: GOOGLE_WEB_CLIENT_ID,
-          mode: 'online',
+          webClientId: '888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com',
         },
       });
       socialLoginInitialized = true;
@@ -103,9 +101,7 @@ export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
 
         const res = await SocialLogin.login({
           provider: 'google',
-          options: {
-            filterByAuthorizedAccounts: false,
-          },
+          options: {},
         });
 
         const resObj = res as {
