@@ -116,6 +116,8 @@ jobs:
           fi
 
       - name: Setup Permanent Release Keystore & Extract SHA-1 Fingerprint
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           set -e
           mkdir -p android/app
@@ -123,7 +125,10 @@ jobs:
           KEY_PASS="ucred123456"
           ALIAS="ucred"
 
-          if [ ! -f "$KEYSTORE_PATH" ]; then
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "Restoring release.jks from GitHub Secret KEYSTORE_BASE64..."
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          elif [ ! -f "$KEYSTORE_PATH" ]; then
             echo "Generating release.jks..."
             keytool -genkeypair -v \
               -keystore "$KEYSTORE_PATH" \
@@ -147,6 +152,7 @@ jobs:
 
           SHA1_VAL=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS" | grep -i "SHA1:" | head -n 1 | awk '{print $2}')
           SHA256_VAL=$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$ALIAS" -storepass "$KEY_PASS" | grep -i "SHA256:" | head -n 1 | awk '{print $2}')
+          base64 -w 0 "$KEYSTORE_PATH" 2>/dev/null || base64 "$KEYSTORE_PATH" | tr -d '\n' > keystore_base64.txt
 
           if [ -n "$GITHUB_STEP_SUMMARY" ]; then
             echo "## 🔐 Android Keystore & Firebase SHA-1 Fingerprint" >> $GITHUB_STEP_SUMMARY
@@ -158,6 +164,13 @@ jobs:
             echo "| **Key Alias** | \`$ALIAS\` |" >> $GITHUB_STEP_SUMMARY
             echo "| **Keystore Password** | \`$KEY_PASS\` |" >> $GITHUB_STEP_SUMMARY
           fi
+
+      - name: Upload Keystore Backup Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: keystore-backup
+          path: keystore_base64.txt
+          if-no-files-found: ignore
 
       - name: Build Signed Release APK
         run: |
