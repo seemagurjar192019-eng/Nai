@@ -2,6 +2,7 @@
 
 import {
   collection,
+  deleteDoc,
   deleteField,
   doc,
   getDoc,
@@ -1826,5 +1827,90 @@ export async function restoreBusinessBackup(
     return { accounts: accCount, transactions: txCount, bills: billCount, stockItems: stockCount };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'restoreBackup');
+  }
+}
+
+export interface FirestoreEncryptedBackupRecord {
+  envelopeJson: string;
+  recordCount: number;
+  backupUpdatedAt: string;
+}
+
+export async function loadEncryptedUnifiedBackupFromFirestore(
+  uid: string
+): Promise<FirestoreEncryptedBackupRecord | null> {
+  const path = `users/${uid}/backups/unified`;
+  try {
+    const ref = doc(db, 'users', uid, 'backups', 'unified');
+    let snap;
+    try {
+      snap = await getDocFromServer(ref);
+    } catch (serverErr) {
+      const msg = serverErr instanceof Error ? serverErr.message.toLowerCase() : '';
+      if (msg.includes('offline') || msg.includes('unavailable')) {
+        snap = await getDoc(ref);
+      } else {
+        throw serverErr;
+      }
+    }
+    if (!snap.exists()) return null;
+    const raw = snap.data() as Record<string, unknown>;
+    const envelopeJson = String(raw.envelopeJson || '');
+    if (!envelopeJson) return null;
+    return {
+      envelopeJson,
+      recordCount: Math.max(0, Number(raw.recordCount) || 0),
+      backupUpdatedAt: String(raw.backupUpdatedAt || ''),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function saveEncryptedUnifiedBackupToFirestore(
+  uid: string,
+  envelopeJson: string,
+  recordCount: number,
+  backupUpdatedAt: string
+): Promise<void> {
+  const path = `users/${uid}/backups/unified`;
+  if (envelopeJson.length > 900000) {
+    throw new Error('Cloud backup exceeds Firestore document limit; use Gmail Drive backup or file export.');
+  }
+  try {
+    const ref = doc(db, 'users', uid, 'backups', 'unified');
+    const snap = await getDoc(ref);
+    const cleanCount = Math.max(0, Math.min(1000000, Math.round(recordCount)));
+    const cleanUpdated = clampStr(backupUpdatedAt, 64);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: uid,
+        version: 1,
+        envelopeJson,
+        recordCount: cleanCount,
+        backupUpdatedAt: cleanUpdated,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        version: 1,
+        envelopeJson,
+        recordCount: cleanCount,
+        backupUpdatedAt: cleanUpdated,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteEncryptedUnifiedBackupFromFirestore(uid: string): Promise<void> {
+  const path = `users/${uid}/backups/unified`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'backups', 'unified'));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }

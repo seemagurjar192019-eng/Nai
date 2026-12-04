@@ -522,13 +522,59 @@ export interface RemoteBackupFileMeta {
   size?: string;
 }
 
+export type DriveAuthErrorReason = 'unauthorized' | 'missing_scope' | 'api_disabled';
+
 export class DriveAuthError extends Error {
   status: number;
-  constructor(status: number, message = 'Google backup session expired. Please reconnect Gmail.') {
+  reason: DriveAuthErrorReason;
+  constructor(
+    status: number,
+    message = 'Google backup session expired. Please reconnect Gmail.',
+    reason: DriveAuthErrorReason = 'unauthorized'
+  ) {
     super(message);
     this.name = 'DriveAuthError';
     this.status = status;
+    this.reason = reason;
   }
+}
+
+async function buildDriveAuthError(res: Response): Promise<DriveAuthError> {
+  let bodyText = '';
+  try {
+    bodyText = await res.text();
+  } catch {
+    bodyText = '';
+  }
+  const lower = bodyText.toLowerCase();
+  if (
+    lower.includes('accessnotconfigured') ||
+    lower.includes('service_disabled') ||
+    lower.includes('drive api has not been used')
+  ) {
+    return new DriveAuthError(
+      res.status,
+      'Google Drive API is not enabled for this app project. Please enable Google Drive API in Google Cloud Console.',
+      'api_disabled'
+    );
+  }
+  if (
+    lower.includes('insufficientpermissions') ||
+    lower.includes('insufficient_scope') ||
+    lower.includes('access_token_scope_insufficient') ||
+    lower.includes('insufficient authentication scopes')
+  ) {
+    return new DriveAuthError(
+      res.status,
+      'Google Drive backup permission was not granted. Please reconnect Gmail and allow backup access.',
+      'missing_scope'
+    );
+  }
+  return new DriveAuthError(
+    res.status,
+    'Google backup session expired. Please reconnect Gmail.',
+    'unauthorized'
+  );
 }
 
 export async function findAppDataBackupFile(
@@ -544,7 +590,7 @@ export async function findAppDataBackupFile(
     },
   });
   if (res.status === 401 || res.status === 403) {
-    throw new DriveAuthError(res.status);
+    throw await buildDriveAuthError(res);
   }
   if (!res.ok) {
     throw new Error(`Could not check account backup (${res.status}).`);
@@ -566,7 +612,7 @@ export async function downloadEncryptedAppDataBackup(
     },
   });
   if (res.status === 401 || res.status === 403) {
-    throw new DriveAuthError(res.status);
+    throw await buildDriveAuthError(res);
   }
   if (!res.ok) {
     throw new Error(`Could not download account backup (${res.status}).`);
@@ -616,7 +662,7 @@ export async function uploadEncryptedAppDataBackup(params: {
   });
 
   if (res.status === 401 || res.status === 403) {
-    throw new DriveAuthError(res.status);
+    throw await buildDriveAuthError(res);
   }
   if (!res.ok) {
     throw new Error(`Could not save backup (${res.status}).`);
@@ -637,7 +683,7 @@ export async function deleteAppDataBackupFile(
     },
   });
   if (res.status === 401 || res.status === 403) {
-    throw new DriveAuthError(res.status);
+    throw await buildDriveAuthError(res);
   }
   if (!res.ok && res.status !== 404) {
     throw new Error(`Could not delete remote backup (${res.status}).`);

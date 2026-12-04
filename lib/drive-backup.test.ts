@@ -1,6 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { isPublicHttpsOrigin, parseNativeOAuthCallbackUrl } from './drive-backup';
+import {
+  DriveAuthError,
+  findAppDataBackupFile,
+  isPublicHttpsOrigin,
+  parseNativeOAuthCallbackUrl,
+} from './drive-backup';
 import { resolveFirebaseContinueUrl, resolvePublicOAuthBridgeOrigins } from './firebase';
 
 describe('Native OAuth Bridge & URL Validation', () => {
@@ -39,5 +44,61 @@ describe('Native OAuth Bridge & URL Validation', () => {
     const origins = resolvePublicOAuthBridgeOrigins('', 'https://localhost');
     assert.ok(origins.length >= 1);
     assert.equal(origins.some((u) => u.includes('localhost')), false);
+  });
+});
+
+describe('DriveAuthError Classification', () => {
+  it('classifies accessNotConfigured / SERVICE_DISABLED 403 as api_disabled', async () => {
+    const mockFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 403,
+            message: 'Google Drive API has not been used in project 888412820160 before or it is disabled.',
+            errors: [{ reason: 'accessNotConfigured' }],
+          },
+        }),
+        { status: 403 }
+      )) as unknown as typeof fetch;
+
+    await assert.rejects(
+      () => findAppDataBackupFile('token_123', mockFetch),
+      (err: unknown) =>
+        err instanceof DriveAuthError && err.status === 403 && err.reason === 'api_disabled'
+    );
+  });
+
+  it('classifies insufficientPermissions / ACCESS_TOKEN_SCOPE_INSUFFICIENT 403 as missing_scope', async () => {
+    const mockFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 403,
+            message: 'Request had insufficient authentication scopes.',
+            status: 'PERMISSION_DENIED',
+            details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }],
+          },
+        }),
+        { status: 403 }
+      )) as unknown as typeof fetch;
+
+    await assert.rejects(
+      () => findAppDataBackupFile('token_123', mockFetch),
+      (err: unknown) =>
+        err instanceof DriveAuthError && err.status === 403 && err.reason === 'missing_scope'
+    );
+  });
+
+  it('classifies generic 401 token failures as unauthorized', async () => {
+    const mockFetch = (async () =>
+      new Response(JSON.stringify({ error: { code: 401, message: 'Invalid Credentials' } }), {
+        status: 401,
+      })) as unknown as typeof fetch;
+
+    await assert.rejects(
+      () => findAppDataBackupFile('expired_token', mockFetch),
+      (err: unknown) =>
+        err instanceof DriveAuthError && err.status === 401 && err.reason === 'unauthorized'
+    );
   });
 });

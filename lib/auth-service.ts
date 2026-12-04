@@ -17,6 +17,8 @@ import {
 import {
   auth,
   createGoogleDriveProvider,
+  GOOGLE_DRIVE_APPDATA_SCOPE,
+  UCRED_GOOGLE_WEB_CLIENT_ID,
 } from './firebase';
 
 let socialLoginInitialized = false;
@@ -32,7 +34,7 @@ export async function initSocialLogin(): Promise<void> {
     try {
       await SocialLogin.initialize({
         google: {
-          webClientId: '888412820160-05ul6etd3rvjq98oaff2vk58p2bclusk.apps.googleusercontent.com',
+          webClientId: UCRED_GOOGLE_WEB_CLIENT_ID,
         },
       });
       socialLoginInitialized = true;
@@ -52,6 +54,7 @@ export interface HybridAuthResult {
   accessToken: string | null;
   idToken: string | null;
   source: 'native' | 'web';
+  driveScopeError?: string | null;
 }
 
 export function isUserCancelledError(err: unknown): boolean {
@@ -77,8 +80,55 @@ export async function checkRedirectResultOnMount(): Promise<UserCredential | nul
   }
 }
 
+function extractNativeTokens(res: unknown): { idToken: string | null; accessToken: string | null } {
+  const resObj = res as {
+    result?: { idToken?: string; accessToken?: { token?: string } | string };
+    idToken?: string;
+    accessToken?: { token?: string } | string;
+  };
+
+  const idToken = resObj?.result?.idToken || resObj?.idToken || null;
+  let accessToken: string | null = null;
+  const rawAccess = resObj?.result?.accessToken || resObj?.accessToken;
+  if (typeof rawAccess === 'string') {
+    accessToken = rawAccess;
+  } else if (rawAccess && typeof (rawAccess as { token?: string }).token === 'string') {
+    accessToken = (rawAccess as { token?: string }).token || null;
+  }
+  return {
+    idToken: idToken?.trim() || null,
+    accessToken: accessToken?.trim() || null,
+  };
+}
+
 /**
- * Performs Google Sign-In with 15-second timeout protection.
+ * Recovers or silently refreshes the native Google Drive OAuth accessToken across app restarts.
+ */
+export async function refreshNativeGoogleAccessToken(): Promise<string | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    if (!socialLoginInitialized) {
+      await initSocialLogin();
+    }
+    try {
+      const code = await SocialLogin.getAuthorizationCode({ provider: 'google' });
+      const existingToken = typeof code?.accessToken === 'string' ? code.accessToken.trim() : '';
+      if (existingToken) return existingToken;
+    } catch {
+      // May need refresh if idToken expired or state wasn't validated yet
+    }
+
+    await SocialLogin.refresh({ provider: 'google', options: {} }).catch(() => {});
+    const refreshed = await SocialLogin.getAuthorizationCode({ provider: 'google' }).catch(() => null);
+    const nextToken = typeof refreshed?.accessToken === 'string' ? refreshed.accessToken.trim() : '';
+    return nextToken || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Performs Google Sign-In with Drive appDataFolder scope on native Android and 60-second timeout protection.
  */
 export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
   if (Capacitor.isNativePlatform()) {
@@ -89,8 +139,8 @@ export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
 
     const timeoutPromise = new Promise<never>((_, reject) => {
       setTimeout(() => {
-        reject(new Error('Native Google sign-in timed out. Please check your internet connection or use Email sign-in below.'));
-      }, 15000);
+        reject(new Error('Native Google sign-in timed out. Please check your internet connection and try again.'));
+      }, 60000);
     });
 
     try {
@@ -99,25 +149,37 @@ export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
           await initSocialLogin();
         }
 
-        const res = await SocialLogin.login({
-          provider: 'google',
-          options: {},
-        });
-
-        const resObj = res as {
-          result?: { idToken?: string; accessToken?: { token?: string } | string };
-          idToken?: string;
-          accessToken?: { token?: string } | string;
-        };
-
-        const idToken = resObj?.result?.idToken || resObj?.idToken || null;
-        let accessToken: string | null = null;
-        const rawAccess = resObj?.result?.accessToken || resObj?.accessToken;
-        if (typeof rawAccess === 'string') {
-          accessToken = rawAccess;
-        } else if (rawAccess && typeof (rawAccess as { token?: string }).token === 'string') {
-          accessToken = (rawAccess as { token?: string }).token || null;
+        let res: unknown;
+        let driveScopeError: string | null = null;
+        try {
+          res = await SocialLogin.login({
+            provider: 'google',
+            options: {
+              scopes: [GOOGLE_DRIVE_APPDATA_SCOPE],
+            },
+          });
+        } catch (scopeErr) {
+          const scopeErrMsg = scopeErr instanceof Error ? scopeErr.message : String(scopeErr || '');
+          const lower = scopeErrMsg.toLowerCase();
+          const isHardAuthOrCancel =
+            isUserCancelledError(scopeErr) ||
+            lower.includes('28444') ||
+            lower.includes('28404') ||
+            lower.includes('developer console') ||
+            lower.includes('10:') ||
+            lower.includes('reauth failed') ||
+            lower.includes('you cannot use scopes');
+          if (isHardAuthOrCancel) {
+            throw scopeErr;
+          }
+          driveScopeError = scopeErrMsg || 'Google Drive backup permission was not granted.';
+          res = await SocialLogin.login({
+            provider: 'google',
+            options: {},
+          });
         }
+
+        const { idToken, accessToken } = extractNativeTokens(res);
 
         if (!idToken) {
           throw new Error(
@@ -134,6 +196,7 @@ export async function performHybridGoogleSignIn(): Promise<HybridAuthResult> {
           accessToken,
           idToken,
           source: 'native',
+          driveScopeError,
         };
       })();
 

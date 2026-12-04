@@ -16,11 +16,13 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
+import { App as CapacitorApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
 import {
   AlertTriangle,
   ArrowLeft,
+  Check,
   Lock,
   ShieldCheck,
   X,
@@ -37,8 +39,15 @@ import {
 } from '@/lib/firebase';
 import {
   performHybridGoogleSignIn,
+  performHybridSignOut,
+  refreshNativeGoogleAccessToken,
   isUserCancelledError,
 } from '@/lib/auth-service';
+import {
+  deleteEncryptedUnifiedBackupFromFirestore,
+  loadEncryptedUnifiedBackupFromFirestore,
+  saveEncryptedUnifiedBackupToFirestore,
+} from '@/lib/firestore-service';
 import {
   DriveAuthError,
   buildUnifiedDeviceBackup,
@@ -295,10 +304,11 @@ function BolBahiAppInner() {
     [commitGuestVault]
   );
 
-  // Firebase Auth for identity + encrypted Gmail Backup (all active records remain 100% on-device)
+  // Firebase Auth for identity + encrypted Cloud Backup (all active records remain 100% on-device)
   const [user, setUser] = useState<User | null>(null);
   const cloudDekBytesRef = useRef<Uint8Array | null>(null);
   const [remoteBackupMeta, setRemoteBackupMeta] = useState<RemoteBackupFileMeta | null>(null);
+  const [hasFirestoreBackup, setHasFirestoreBackup] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupDataVersion, setBackupDataVersion] = useState(0);
   const [hasDriveAccessToken, setHasDriveAccessToken] = useState(false);
@@ -307,29 +317,29 @@ function BolBahiAppInner() {
     | {
         kind: 'signin-conflict';
         uid: string;
-        accessToken: string;
-        remoteMeta: RemoteBackupFileMeta;
+        accessToken: string | null;
+        remoteMeta: RemoteBackupFileMeta | null;
         remoteSnapshot: UcredUnifiedBackupSnapshot;
         localSnapshot: UcredUnifiedBackupSnapshot;
       }
     | {
         kind: 'overwrite-remote';
         uid: string;
-        accessToken: string;
-        remoteMeta: RemoteBackupFileMeta;
+        accessToken: string | null;
+        remoteMeta: RemoteBackupFileMeta | null;
       }
     | {
         kind: 'restore-replace';
         uid: string;
-        accessToken: string;
-        remoteMeta: RemoteBackupFileMeta;
+        accessToken: string | null;
+        remoteMeta: RemoteBackupFileMeta | null;
         remoteSnapshot: UcredUnifiedBackupSnapshot;
       }
     | {
         kind: 'delete-remote';
         uid: string;
-        accessToken: string;
-        remoteMeta: RemoteBackupFileMeta;
+        accessToken: string | null;
+        remoteMeta: RemoteBackupFileMeta | null;
       }
   >(null);
   const autoBackupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -630,115 +640,376 @@ function BolBahiAppInner() {
     [commitGuestVault]
   );
 
+  const resolveBackupAccessToken = useCallback(
+    async (uid: string, tokenHint?: string | null): Promise<string | null> => {
+      const explicit = tokenHint?.trim() || getMemoryGoogleAccessToken(uid);
+      if (explicit) {
+        setMemoryGoogleAccessToken(explicit, uid);
+        setHasDriveAccessToken(true);
+        return explicit;
+      }
+      if (Capacitor.isNativePlatform()) {
+        const recovered = await refreshNativeGoogleAccessToken();
+        if (recovered) {
+          setMemoryGoogleAccessToken(recovered, uid);
+          setHasDriveAccessToken(true);
+          return recovered;
+        }
+      }
+      return null;
+    },
+    []
+  );
+
   const runRemoteUpload = useCallback(
     async (
       uid: string,
-      accessToken: string,
-      existingFileId?: string | null
+      accessToken: string | null | undefined,
+      existingFileId?: string | null,
+      snapshotOverride?: UcredUnifiedBackupSnapshot
     ): Promise<RemoteBackupFileMeta | null> => {
-      const snap = collectUnifiedBackup(uid);
+      const snap = snapshotOverride || collectUnifiedBackup(uid);
       const envelopeJson = await encryptUnifiedBackupPayload(snap, uid);
-      const meta = await uploadEncryptedAppDataBackup({
-        accessToken,
-        existingFileId,
+      const recordCount = countBackupRecords(snap).total;
+      const backupUpdatedAt = snap.exportedAt || new Date().toISOString();
+      const cleanToken = accessToken?.trim() || getMemoryGoogleAccessToken(uid);
+
+      let meta: RemoteBackupFileMeta | null = null;
+      let driveSaved = false;
+      let firestoreSaved = false;
+      let driveError: unknown = null;
+      let firestoreError: unknown = null;
+
+      const driveTask = cleanToken
+        ? (async () => {
+            try {
+              let targetFileId = existingFileId ?? remoteBackupMeta?.id ?? null;
+              if (!targetFileId) {
+                const existingDrive = await findAppDataBackupFile(cleanToken);
+                targetFileId = existingDrive?.id || null;
+              }
+              meta = await uploadEncryptedAppDataBackup({
+                accessToken: cleanToken,
+                existingFileId: targetFileId,
+                envelopeJson,
+              });
+              setRemoteBackupMeta(meta);
+              driveSaved = true;
+            } catch (err) {
+              driveError = err;
+              if (err instanceof DriveAuthError && err.reason === 'unauthorized') {
+                clearMemoryGoogleAccessToken();
+                setHasDriveAccessToken(false);
+              }
+            }
+          })()
+        : Promise.resolve();
+
+      const firestoreTask = saveEncryptedUnifiedBackupToFirestore(
+        uid,
         envelopeJson,
-      });
-      setRemoteBackupMeta(meta);
+        recordCount,
+        backupUpdatedAt
+      )
+        .then(() => {
+          setHasFirestoreBackup(true);
+          firestoreSaved = true;
+        })
+        .catch((err) => {
+          firestoreError = err;
+        });
+
+      await Promise.all([driveTask, firestoreTask]);
+
+      if (!driveSaved && !firestoreSaved) {
+        throw driveError || firestoreError || new Error('Could not save cloud backup.');
+      }
+
       recordLastBackupAt();
       setBackupTick((t) => t + 1);
       return meta;
     },
-    [collectUnifiedBackup]
+    [collectUnifiedBackup, remoteBackupMeta]
+  );
+
+  const fetchBestRemoteBackup = useCallback(
+    async (uid: string, accessToken: string | null | undefined) => {
+      const cleanToken = accessToken?.trim() || getMemoryGoogleAccessToken(uid);
+
+      const drivePromise: Promise<{
+        driveMeta: RemoteBackupFileMeta | null;
+        driveSnap: UcredUnifiedBackupSnapshot | null;
+        driveError: unknown;
+        driveChecked: boolean;
+      }> = cleanToken
+        ? (async () => {
+            try {
+              const driveMeta = await findAppDataBackupFile(cleanToken);
+              setRemoteBackupMeta(driveMeta);
+              let driveSnap: UcredUnifiedBackupSnapshot | null = null;
+              if (driveMeta) {
+                const enc = await downloadEncryptedAppDataBackup(cleanToken, driveMeta.id);
+                driveSnap = await decryptUnifiedBackupPayload(enc, uid);
+              }
+              return { driveMeta, driveSnap, driveError: null, driveChecked: true };
+            } catch (err) {
+              if (err instanceof DriveAuthError && err.reason === 'unauthorized') {
+                clearMemoryGoogleAccessToken();
+                setHasDriveAccessToken(false);
+              }
+              return { driveMeta: null, driveSnap: null, driveError: err, driveChecked: false };
+            }
+          })()
+        : Promise.resolve({
+            driveMeta: null,
+            driveSnap: null,
+            driveError: null,
+            driveChecked: false,
+          });
+
+      const firestorePromise: Promise<{
+        firestoreHasBackup: boolean;
+        firestoreSnap: UcredUnifiedBackupSnapshot | null;
+        firestoreError: unknown;
+        firestoreChecked: boolean;
+      }> = (async () => {
+        try {
+          const fsRec = await loadEncryptedUnifiedBackupFromFirestore(uid);
+          const firestoreHasBackup = Boolean(fsRec);
+          setHasFirestoreBackup(firestoreHasBackup);
+          const firestoreSnap = fsRec
+            ? await decryptUnifiedBackupPayload(fsRec.envelopeJson, uid)
+            : null;
+          return {
+            firestoreHasBackup,
+            firestoreSnap,
+            firestoreError: null,
+            firestoreChecked: true,
+          };
+        } catch (err) {
+          return {
+            firestoreHasBackup: false,
+            firestoreSnap: null,
+            firestoreError: err,
+            firestoreChecked: false,
+          };
+        }
+      })();
+
+      const [driveRes, firestoreRes] = await Promise.all([drivePromise, firestorePromise]);
+
+      let chosenSnap: UcredUnifiedBackupSnapshot | null = null;
+      if (driveRes.driveSnap && firestoreRes.firestoreSnap) {
+        const dTime = Date.parse(driveRes.driveSnap.exportedAt || '') || 0;
+        const fTime = Date.parse(firestoreRes.firestoreSnap.exportedAt || '') || 0;
+        chosenSnap = fTime > dTime ? firestoreRes.firestoreSnap : driveRes.driveSnap;
+      } else {
+        chosenSnap = driveRes.driveSnap || firestoreRes.firestoreSnap;
+      }
+
+      return {
+        chosenSnap,
+        driveMeta: driveRes.driveMeta,
+        driveSnap: driveRes.driveSnap,
+        driveChecked: driveRes.driveChecked,
+        driveError: driveRes.driveError,
+        firestoreHasBackup: firestoreRes.firestoreHasBackup,
+        firestoreSnap: firestoreRes.firestoreSnap,
+        firestoreChecked: firestoreRes.firestoreChecked,
+        firestoreError: firestoreRes.firestoreError,
+      };
+    },
+    []
+  );
+
+  const formatCloudBackupFailureMessage = useCallback(
+    (driveError: unknown, hasToken: boolean, driveScopeError?: string | null): string => {
+      if (driveError instanceof DriveAuthError) {
+        if (driveError.reason === 'api_disabled') {
+          return language === 'hi'
+            ? 'Gmail से लॉगिन हो गया, लेकिन Google Cloud प्रोजेक्ट में Google Drive API चालू नहीं होने से बैकअप सेव नहीं हो सका।'
+            : 'Signed in to Gmail, but Google Drive API is not enabled in your Google Cloud project so backup could not be saved.';
+        }
+        if (driveError.reason === 'missing_scope') {
+          return language === 'hi'
+            ? 'Google Drive बैकअप अनुमति नहीं मिली। कृपया दोबारा जुड़ें और Drive बैकअप Allow करें।'
+            : 'Google Drive backup permission was not granted. Please reconnect and allow Google Drive access.';
+        }
+        return driveError.message;
+      }
+      if (!hasToken) {
+        if (driveScopeError) {
+          return language === 'hi'
+            ? `Gmail लॉगिन हो गया, पर Google Drive बैकअप एक्सेस नहीं मिला (${driveScopeError})।`
+            : `Signed in to Google, but Google Drive backup access could not be granted (${driveScopeError}).`;
+        }
+        return language === 'hi'
+          ? 'Gmail लॉगिन हो गया, पर क्लाउड बैकअप एक्सेस नहीं मिला। कृपया दोबारा Google से जुड़ें और बैकअप अनुमति दें।'
+          : 'Signed in to Google, but cloud backup access was not granted. Please reconnect and allow backup permission.';
+      }
+      return driveError instanceof Error
+        ? driveError.message
+        : language === 'hi'
+          ? 'क्लाउड बैकअप से जुड़ने में समस्या आई।'
+          : 'Could not connect to cloud backup.';
+    },
+    [language]
   );
 
   const handlePostSignInBackup = useCallback(
-    async (fbUser: User, accessToken?: string | null) => {
-      const token = accessToken?.trim() || getMemoryGoogleAccessToken(fbUser.uid);
-      if (!token) {
-        autoBackupReadyUidRef.current = null;
-        return;
-      }
-      setMemoryGoogleAccessToken(token, fbUser.uid);
-      setHasDriveAccessToken(true);
+    async (
+      fbUser: User,
+      accessToken?: string | null,
+      driveScopeError?: string | null
+    ): Promise<{ connected: boolean; restored: boolean; message?: string }> => {
+      const token = await resolveBackupAccessToken(fbUser.uid, accessToken);
       setBackupBusy(true);
       try {
-        const remoteMeta = await findAppDataBackupFile(token);
-        setRemoteBackupMeta(remoteMeta);
+        const remote = await fetchBestRemoteBackup(fbUser.uid, token);
         const localSnap = collectUnifiedBackup(fbUser.uid);
         const localHasData = hasLocalBackupRecords(localSnap);
 
-        if (remoteMeta) {
-          const encryptedJson = await downloadEncryptedAppDataBackup(token, remoteMeta.id);
-          const remoteSnap = await decryptUnifiedBackupPayload(encryptedJson, fbUser.uid);
+        if (remote.chosenSnap) {
           if (localHasData) {
             setBackupConfirmModal({
               kind: 'signin-conflict',
               uid: fbUser.uid,
               accessToken: token,
-              remoteMeta,
-              remoteSnapshot: remoteSnap,
+              remoteMeta: remote.driveMeta,
+              remoteSnapshot: remote.chosenSnap,
               localSnapshot: localSnap,
             });
-            return;
+            return {
+              connected: true,
+              restored: false,
+              message:
+                language === 'hi' ? 'पुराना बैकअप मिला! कृपया चुनें।' : 'Saved backup found!',
+            };
           }
-          applyUnifiedSnapshot(remoteSnap);
+          applyUnifiedSnapshot(remote.chosenSnap);
           autoBackupReadyUidRef.current = fbUser.uid;
-          setSyncSuccessMsg(
-            language === 'hi' ? 'बैकअप वापस आ गया।' : 'Your saved backup has been restored.'
+          // Mirror restored snapshot if one of the two cloud stores was missing it
+          if ((token && !remote.driveSnap) || !remote.firestoreHasBackup) {
+            void runRemoteUpload(
+              fbUser.uid,
+              token,
+              remote.driveMeta?.id || null,
+              remote.chosenSnap
+            ).catch(() => {});
+          }
+          return {
+            connected: true,
+            restored: true,
+            message:
+              language === 'hi'
+                ? 'आपका पुराना डेटा वापस आ गया!'
+                : 'Your saved backup has been restored!',
+          };
+        }
+
+        const anyCloudReachable = remote.driveChecked || remote.firestoreChecked;
+        if (!anyCloudReachable) {
+          autoBackupReadyUidRef.current = null;
+          const msg = formatCloudBackupFailureMessage(
+            remote.driveError || remote.firestoreError,
+            Boolean(token),
+            driveScopeError
           );
-          return;
+          setAuthError(msg);
+          return { connected: false, restored: false, message: msg };
         }
 
         if (localHasData) {
-          await runRemoteUpload(fbUser.uid, token, null);
+          await runRemoteUpload(fbUser.uid, token, null, localSnap);
         }
         autoBackupReadyUidRef.current = fbUser.uid;
+        return {
+          connected: true,
+          restored: false,
+          message: language === 'hi' ? 'Gmail बैकअप जुड़ गया!' : 'Gmail Backup connected!',
+        };
       } catch (err) {
-        if (err instanceof DriveAuthError) {
+        autoBackupReadyUidRef.current = null;
+        if (err instanceof DriveAuthError && err.reason === 'unauthorized') {
           clearMemoryGoogleAccessToken();
           setHasDriveAccessToken(false);
-        } else {
-          setAuthError(
-            err instanceof Error
-              ? err.message
-              : language === 'hi'
-                ? 'बैकअप जांचने में समस्या आई।'
-                : 'Could not check saved backup.'
-          );
         }
+        const msg =
+          err instanceof Error
+            ? err.message
+            : language === 'hi'
+              ? 'बैकअप जांचने में समस्या आई।'
+              : 'Could not verify cloud backup.';
+        setAuthError(msg);
+        return { connected: false, restored: false, message: msg };
       } finally {
         setBackupBusy(false);
       }
     },
-    [applyUnifiedSnapshot, collectUnifiedBackup, language, runRemoteUpload]
+    [
+      applyUnifiedSnapshot,
+      collectUnifiedBackup,
+      fetchBestRemoteBackup,
+      formatCloudBackupFailureMessage,
+      language,
+      resolveBackupAccessToken,
+      runRemoteUpload,
+    ]
   );
 
-  // Silent debounced auto-backup when user is signed in with active in-memory Gmail session
+  const flushPendingCloudBackup = useCallback(
+    async (uidOverride?: string) => {
+      const targetUid = uidOverride || user?.uid;
+      if (!targetUid || backupConfirmModal) return;
+      if (autoBackupTimerRef.current) {
+        clearTimeout(autoBackupTimerRef.current);
+        autoBackupTimerRef.current = null;
+      }
+      const snap = collectUnifiedBackup(targetUid);
+      if (!hasLocalBackupRecords(snap)) return;
+      const token = await resolveBackupAccessToken(targetUid, null);
+      await runWithTimeout(
+        runRemoteUpload(targetUid, token, remoteBackupMeta?.id, snap).catch(() => {}),
+        5000
+      );
+    },
+    [
+      user?.uid,
+      backupConfirmModal,
+      collectUnifiedBackup,
+      resolveBackupAccessToken,
+      remoteBackupMeta?.id,
+      runRemoteUpload,
+    ]
+  );
+
+  // Silent debounced auto-backup when user is signed in with active cloud backup access
   useEffect(() => {
-    if (!user || !hasDriveAccessToken || backupConfirmModal) return;
-    if (autoBackupReadyUidRef.current !== user.uid) return;
-    const token = getMemoryGoogleAccessToken(user.uid);
-    if (!token) return;
+    if (!user || backupConfirmModal) return;
+    if (
+      !hasDriveAccessToken &&
+      !hasFirestoreBackup &&
+      autoBackupReadyUidRef.current !== user.uid
+    ) {
+      return;
+    }
     const snap = collectUnifiedBackup(user.uid);
     if (!hasLocalBackupRecords(snap)) return;
 
     if (autoBackupTimerRef.current) clearTimeout(autoBackupTimerRef.current);
     autoBackupTimerRef.current = setTimeout(() => {
-      const liveToken = getMemoryGoogleAccessToken(user.uid);
-      if (!liveToken) {
-        setHasDriveAccessToken(false);
-        return;
-      }
-      void runRemoteUpload(user.uid, liveToken, remoteBackupMeta?.id).catch((err) => {
-        if (err instanceof DriveAuthError) {
-          clearMemoryGoogleAccessToken();
-          setHasDriveAccessToken(false);
-        }
-      });
-    }, 2500);
+      autoBackupTimerRef.current = null;
+      void (async () => {
+        const liveToken = await resolveBackupAccessToken(user.uid, null);
+        await runRemoteUpload(user.uid, liveToken, remoteBackupMeta?.id).catch(() => {});
+      })();
+    }, 800);
 
     return () => {
-      if (autoBackupTimerRef.current) clearTimeout(autoBackupTimerRef.current);
+      if (autoBackupTimerRef.current) {
+        clearTimeout(autoBackupTimerRef.current);
+        autoBackupTimerRef.current = null;
+      }
     };
   }, [
     guestVault,
@@ -746,11 +1017,43 @@ function BolBahiAppInner() {
     backupDataVersion,
     user,
     hasDriveAccessToken,
+    hasFirestoreBackup,
     backupConfirmModal,
     remoteBackupMeta?.id,
     collectUnifiedBackup,
+    resolveBackupAccessToken,
     runRemoteUpload,
   ]);
+
+  // Flush pending auto-backup immediately if the user backgrounds or leaves the app
+  useEffect(() => {
+    if (!user) return;
+    const handleBackground = () => {
+      if (autoBackupTimerRef.current) {
+        void flushPendingCloudBackup(user.uid);
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        handleBackground();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handleBackground);
+    const appStateListener = Capacitor.isNativePlatform()
+      ? CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+          if (!isActive) handleBackground();
+        })
+      : null;
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handleBackground);
+      if (appStateListener) {
+        void appStateListener.then((l) => l.remove());
+      }
+    };
+  }, [user, flushPendingCloudBackup]);
 
   // Register Service Worker, hydrate notification prefs, and capture PWA & OAuth bridge callbacks
   useEffect(() => {
@@ -801,21 +1104,25 @@ function BolBahiAppInner() {
         if (pendingEmail) {
           authFlowBusyRef.current = true;
           signInWithEmailLink(auth, pendingEmail, window.location.href)
-            .then(() => {
+            .then(async (cred) => {
               try {
                 localStorage.removeItem('ucred_email_link_pending');
               } catch {
                 // Ignore storage cleanup error
               }
               window.history.replaceState(null, '', '/');
-              setSyncSuccessMsg(
-                language === 'hi' ? 'खाता जुड़ गया!' : 'Account connected!'
-              );
-              setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
-              setTimeout(() => {
-                setSyncSheetOpen(false);
-                setSyncSuccessMsg('');
-              }, 1100);
+              const outcome = await handlePostSignInBackup(cred.user, null);
+              if (outcome.connected) {
+                setSyncSuccessMsg(
+                  outcome.message ||
+                    (language === 'hi' ? 'खाता जुड़ गया!' : 'Account connected!')
+                );
+                setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
+                setTimeout(() => {
+                  setSyncSheetOpen(false);
+                  setSyncSuccessMsg('');
+                }, 1100);
+              }
             })
             .catch((err) => {
               setAuthError(
@@ -845,11 +1152,14 @@ function BolBahiAppInner() {
           if (pendingEmail) {
             authFlowBusyRef.current = true;
             try {
-              await signInWithEmailLink(auth, pendingEmail, url);
+              const cred = await signInWithEmailLink(auth, pendingEmail, url);
               try {
                 localStorage.removeItem('ucred_email_link_pending');
               } catch {}
-              setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
+              const outcome = await handlePostSignInBackup(cred.user, null);
+              if (outcome.connected) {
+                setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
+              }
             } catch (err) {
               setAuthError(
                 err instanceof Error ? err.message : 'Verification link expired or invalid.'
@@ -909,9 +1219,13 @@ function BolBahiAppInner() {
             auth,
             GoogleAuthProvider.credential(detail.idToken || null, detail.accessToken || null)
           );
-          await handlePostSignInBackup(cred.user, detail.accessToken || null);
+          const outcome = await handlePostSignInBackup(cred.user, detail.accessToken || null);
+          if (!outcome.connected) {
+            return;
+          }
           setSyncSuccessMsg(
-            language === 'hi' ? 'Gmail बैकअप जुड़ गया!' : 'Gmail Backup connected!'
+            outcome.message ||
+              (language === 'hi' ? 'Gmail बैकअप जुड़ गया!' : 'Gmail Backup connected!')
           );
           setTimeout(() => {
             setSyncSheetOpen(false);
@@ -965,9 +1279,13 @@ function BolBahiAppInner() {
           if (result?.user) {
             const oauthCred = GoogleAuthProvider.credentialFromResult(result);
             const accessToken = oauthCred?.accessToken || null;
-            await handlePostSignInBackup(result.user, accessToken);
+            const outcome = await handlePostSignInBackup(result.user, accessToken);
+            if (!outcome.connected) {
+              return;
+            }
             setSyncSuccessMsg(
-              language === 'hi' ? 'Gmail बैकअप जुड़ गया!' : 'Gmail Backup connected!'
+              outcome.message ||
+                (language === 'hi' ? 'Gmail बैकअप जुड़ गया!' : 'Gmail Backup connected!')
             );
             setTimeout(() => {
               setSyncSheetOpen(false);
@@ -1031,19 +1349,48 @@ function BolBahiAppInner() {
     }
   }, [resolvedAppearance, accentTheme, sunlightMode, capabilities.focus]);
 
-  // Background Firebase Auth listener (Zero Firestore sync — local device owns all data)
+  // Background Firebase Auth listener (recovers Google Drive / Firestore backup state on relaunch)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (fbUser) => {
       setUser(fbUser);
       if (!fbUser) {
         clearMemoryGoogleAccessToken();
         setHasDriveAccessToken(false);
+        setHasFirestoreBackup(false);
         setRemoteBackupMeta(null);
         autoBackupReadyUidRef.current = null;
+        return;
       }
+      if (authFlowBusyRef.current) return;
+      void (async () => {
+        const token = await resolveBackupAccessToken(fbUser.uid, null);
+        let cloudReachable = false;
+        if (token) {
+          try {
+            const meta = await findAppDataBackupFile(token);
+            setRemoteBackupMeta(meta);
+            cloudReachable = true;
+          } catch (err) {
+            if (err instanceof DriveAuthError && err.reason === 'unauthorized') {
+              clearMemoryGoogleAccessToken();
+              setHasDriveAccessToken(false);
+            }
+          }
+        }
+        try {
+          const fsRec = await loadEncryptedUnifiedBackupFromFirestore(fbUser.uid);
+          setHasFirestoreBackup(Boolean(fsRec));
+          cloudReachable = true;
+        } catch {
+          // Firestore may not be enabled on native project
+        }
+        if (cloudReachable && !autoBackupReadyUidRef.current) {
+          autoBackupReadyUidRef.current = fbUser.uid;
+        }
+      })();
     });
     return () => unsub();
-  }, []);
+  }, [resolveBackupAccessToken]);
 
   // Deterministic Intelligence Computations
   const gallaPulse = useMemo(
@@ -1201,10 +1548,14 @@ function BolBahiAppInner() {
     setAuthBusy(true);
     authFlowBusyRef.current = true;
     try {
-      const { user: authedUser, accessToken } = await performHybridGoogleSignIn();
-      await handlePostSignInBackup(authedUser, accessToken);
+      const { user: authedUser, accessToken, driveScopeError } = await performHybridGoogleSignIn();
+      const outcome = await handlePostSignInBackup(authedUser, accessToken, driveScopeError);
+      if (!outcome.connected) {
+        return;
+      }
       setSyncSuccessMsg(
-        language === 'hi' ? 'Gmail बैकअप जुड़ गया!' : 'Gmail Backup connected!'
+        outcome.message ||
+          (language === 'hi' ? 'Gmail बैकअप जुड़ गया!' : 'Gmail Backup connected!')
       );
       setTimeout(() => {
         setSyncSheetOpen(false);
@@ -1241,23 +1592,29 @@ function BolBahiAppInner() {
       openCloudSyncSheet();
       return;
     }
-    const token = getMemoryGoogleAccessToken(user.uid);
-    if (!token) {
-      await handleGoogleSignIn();
-      return;
-    }
     setBackupBusy(true);
     setAuthError('');
     try {
-      const existing = remoteBackupMeta || (await findAppDataBackupFile(token));
-      setRemoteBackupMeta(existing);
-      if (existing) {
+      const token = await resolveBackupAccessToken(user.uid, null);
+      const remote = await fetchBestRemoteBackup(user.uid, token);
+      if (remote.chosenSnap) {
         setBackupConfirmModal({
           kind: 'overwrite-remote',
           uid: user.uid,
           accessToken: token,
-          remoteMeta: existing,
+          remoteMeta: remote.driveMeta,
         });
+        return;
+      }
+      if (!remote.driveChecked && !remote.firestoreChecked) {
+        if (!token || (remote.driveError instanceof DriveAuthError && remote.driveError.reason !== 'api_disabled')) {
+          setBackupBusy(false);
+          await handleGoogleSignIn();
+          return;
+        }
+        setAuthError(
+          formatCloudBackupFailureMessage(remote.driveError || remote.firestoreError, Boolean(token))
+        );
         return;
       }
       await runRemoteUpload(user.uid, token, null);
@@ -1266,7 +1623,7 @@ function BolBahiAppInner() {
       setSyncSuccessMsg(language === 'hi' ? 'बैकअप सेव हो गया!' : 'Backup saved to Gmail!');
       setTimeout(() => setSyncSuccessMsg(''), 2500);
     } catch (err) {
-      if (err instanceof DriveAuthError) {
+      if (err instanceof DriveAuthError && err.reason === 'unauthorized') {
         clearMemoryGoogleAccessToken();
         setHasDriveAccessToken(false);
         await handleGoogleSignIn();
@@ -1283,17 +1640,23 @@ function BolBahiAppInner() {
       openCloudSyncSheet();
       return;
     }
-    const token = getMemoryGoogleAccessToken(user.uid);
-    if (!token) {
-      await handleGoogleSignIn();
-      return;
-    }
     setBackupBusy(true);
     setAuthError('');
     try {
-      const existing = remoteBackupMeta || (await findAppDataBackupFile(token));
-      setRemoteBackupMeta(existing);
-      if (!existing) {
+      const token = await resolveBackupAccessToken(user.uid, null);
+      const remote = await fetchBestRemoteBackup(user.uid, token);
+      if (!remote.chosenSnap) {
+        if (!remote.driveChecked && !remote.firestoreChecked) {
+          if (!token || (remote.driveError instanceof DriveAuthError && remote.driveError.reason !== 'api_disabled')) {
+            setBackupBusy(false);
+            await handleGoogleSignIn();
+            return;
+          }
+          setAuthError(
+            formatCloudBackupFailureMessage(remote.driveError || remote.firestoreError, Boolean(token))
+          );
+          return;
+        }
         setAuthError(
           language === 'hi'
             ? 'इस Gmail खाते में कोई पुराना बैकअप नहीं मिला।'
@@ -1301,17 +1664,15 @@ function BolBahiAppInner() {
         );
         return;
       }
-      const enc = await downloadEncryptedAppDataBackup(token, existing.id);
-      const remoteSnap = await decryptUnifiedBackupPayload(enc, user.uid);
       setBackupConfirmModal({
         kind: 'restore-replace',
         uid: user.uid,
         accessToken: token,
-        remoteMeta: existing,
-        remoteSnapshot: remoteSnap,
+        remoteMeta: remote.driveMeta,
+        remoteSnapshot: remote.chosenSnap,
       });
     } catch (err) {
-      if (err instanceof DriveAuthError) {
+      if (err instanceof DriveAuthError && err.reason === 'unauthorized') {
         clearMemoryGoogleAccessToken();
         setHasDriveAccessToken(false);
         await handleGoogleSignIn();
@@ -1325,8 +1686,8 @@ function BolBahiAppInner() {
 
   const handleRequestDeleteRemoteBackup = async () => {
     if (!user) return;
-    const token = getMemoryGoogleAccessToken(user.uid);
-    if (!token || !remoteBackupMeta) {
+    const token = await resolveBackupAccessToken(user.uid, null);
+    if (!remoteBackupMeta && !hasFirestoreBackup) {
       await handleGoogleSignIn();
       return;
     }
@@ -1351,21 +1712,20 @@ function BolBahiAppInner() {
         if (action === 'merge') {
           const merged = mergeUnifiedDeviceSnapshots(modal.localSnapshot, modal.remoteSnapshot);
           applyUnifiedSnapshot(merged);
-          const envJson = await encryptUnifiedBackupPayload(merged, modal.uid);
-          const meta = await uploadEncryptedAppDataBackup({
-            accessToken: modal.accessToken,
-            existingFileId: modal.remoteMeta.id,
-            envelopeJson: envJson,
-          });
-          setRemoteBackupMeta(meta);
+          await runRemoteUpload(modal.uid, modal.accessToken, modal.remoteMeta?.id || null, merged);
         } else if (action === 'use-remote') {
           applyUnifiedSnapshot(modal.remoteSnapshot);
         } else if (action === 'use-local') {
-          await runRemoteUpload(modal.uid, modal.accessToken, modal.remoteMeta.id);
+          await runRemoteUpload(
+            modal.uid,
+            modal.accessToken,
+            modal.remoteMeta?.id || null,
+            modal.localSnapshot
+          );
         }
         autoBackupReadyUidRef.current = modal.uid;
       } else if (modal.kind === 'overwrite-remote') {
-        await runRemoteUpload(modal.uid, modal.accessToken, modal.remoteMeta.id);
+        await runRemoteUpload(modal.uid, modal.accessToken, modal.remoteMeta?.id || null);
         autoBackupReadyUidRef.current = modal.uid;
       } else if (modal.kind === 'restore-replace') {
         if (action === 'merge') {
@@ -1374,17 +1734,24 @@ function BolBahiAppInner() {
             modal.remoteSnapshot
           );
           applyUnifiedSnapshot(merged);
+          await runRemoteUpload(modal.uid, modal.accessToken, modal.remoteMeta?.id || null, merged).catch(() => {});
         } else {
           applyUnifiedSnapshot(modal.remoteSnapshot);
         }
         autoBackupReadyUidRef.current = modal.uid;
       } else if (modal.kind === 'delete-remote') {
-        await deleteAppDataBackupFile(modal.accessToken, modal.remoteMeta.id);
+        const delTasks: Promise<unknown>[] = [];
+        if (modal.accessToken && modal.remoteMeta?.id) {
+          delTasks.push(deleteAppDataBackupFile(modal.accessToken, modal.remoteMeta.id));
+        }
+        delTasks.push(deleteEncryptedUnifiedBackupFromFirestore(modal.uid).catch(() => {}));
+        await Promise.all(delTasks);
         setRemoteBackupMeta(null);
+        setHasFirestoreBackup(false);
       }
       haptics.success();
     } catch (err) {
-      if (err instanceof DriveAuthError) {
+      if (err instanceof DriveAuthError && err.reason === 'unauthorized') {
         clearMemoryGoogleAccessToken();
         setHasDriveAccessToken(false);
       }
@@ -1456,16 +1823,21 @@ function BolBahiAppInner() {
     setAuthBusy(true);
     authFlowBusyRef.current = true;
     try {
-      await signInWithEmailLink(auth, cleanEmail, window.location.href);
+      const cred = await signInWithEmailLink(auth, cleanEmail, window.location.href);
       window.history.replaceState(null, '', '/');
       setEmailConfirmPrompt(false);
       setEmailConfirmInput('');
-      setSyncSuccessMsg(language === 'hi' ? 'खाता जुड़ गया!' : 'Account connected!');
-      setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
-      setTimeout(() => {
-        setSyncSheetOpen(false);
-        setSyncSuccessMsg('');
-      }, 1100);
+      const outcome = await handlePostSignInBackup(cred.user, null);
+      if (outcome.connected) {
+        setSyncSuccessMsg(
+          outcome.message || (language === 'hi' ? 'खाता जुड़ गया!' : 'Account connected!')
+        );
+        setPersonaOnboardingStep((prev) => (prev === 2 ? 3 : prev));
+        setTimeout(() => {
+          setSyncSheetOpen(false);
+          setSyncSuccessMsg('');
+        }, 1100);
+      }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Email link verification failed.');
     } finally {
@@ -2059,20 +2431,24 @@ function BolBahiAppInner() {
     }
     autoBackupReadyUidRef.current = null;
     const token = user ? getMemoryGoogleAccessToken(user.uid) : null;
-    if (user && token && remoteBackupMeta?.id) {
-      await runWithTimeout(
-        deleteAppDataBackupFile(token, remoteBackupMeta.id).catch(() => {}),
-        3500
-      );
-    }
     if (user) {
       await runWithTimeout(
-        deleteUser(user).catch(() => signOut(auth).catch(() => {})),
+        Promise.all([
+          token && remoteBackupMeta?.id
+            ? deleteAppDataBackupFile(token, remoteBackupMeta.id).catch(() => {})
+            : Promise.resolve(),
+          deleteEncryptedUnifiedBackupFromFirestore(user.uid).catch(() => {}),
+        ]),
+        3500
+      );
+      await runWithTimeout(
+        deleteUser(user).catch(() => performHybridSignOut().catch(() => {})),
         3500
       );
     }
     clearMemoryGoogleAccessToken();
     setHasDriveAccessToken(false);
+    setHasFirestoreBackup(false);
     setRemoteBackupMeta(null);
 
     // Clear cached DEK references BEFORE wiping IndexedDB/keystore so fresh vault gets a fresh key
@@ -2294,6 +2670,37 @@ function BolBahiAppInner() {
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
+        </div>
+      )}
+
+      {!syncSheetOpen && !personaOnboardingOpen && (authError || syncSuccessMsg) && (
+        <div
+          role="status"
+          className={`no-print fixed top-12 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,420px)] rounded-2xl border px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2 text-xs font-bold ${
+            authError
+              ? 'bg-[var(--credit-tint)] border-[var(--credit-red)] text-[var(--credit-red)]'
+              : 'bg-[var(--debit-tint)] border-[var(--debit-green)] text-[var(--debit-green)]'
+          }`}
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            {authError ? (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            ) : (
+              <Check className="w-4 h-4 shrink-0" />
+            )}
+            <span className="leading-snug">{authError || syncSuccessMsg}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setAuthError('');
+              setSyncSuccessMsg('');
+            }}
+            aria-label="Dismiss backup status"
+            className="p-1 rounded-full hover:bg-black/10 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -2829,7 +3236,7 @@ function BolBahiAppInner() {
                 verifiedPhone={verifiedPhoneDisplay}
                 backupAccountLabel={user?.email ? maskContactIdentifier(user.email) : ''}
                 isBackupSignedIn={Boolean(user)}
-                hasRemoteBackup={Boolean(remoteBackupMeta)}
+                hasRemoteBackup={Boolean(remoteBackupMeta) || hasFirestoreBackup}
                 backupBusy={backupBusy}
                 lastBackupLabel={formatLastBackupLabel(getLastBackupAt(), undefined, language)}
                 workspaceBadge={personaAdaptation.focusBadge}
@@ -2852,7 +3259,9 @@ function BolBahiAppInner() {
                 onBackupNow={() => void handleManualBackupNow()}
                 onRestoreBackup={() => void handleManualRestoreNow()}
                 onDeleteRemoteBackup={
-                  remoteBackupMeta ? () => void handleRequestDeleteRemoteBackup() : undefined
+                  remoteBackupMeta || hasFirestoreBackup
+                    ? () => void handleRequestDeleteRemoteBackup()
+                    : undefined
                 }
                 onOpenWorkspaces={() => {
                   setPersonaOnboardingStep(3);
@@ -2920,11 +3329,15 @@ function BolBahiAppInner() {
                 onClearAll={handleClearWorkspaceData}
                 onDeleteAccount={handleDeleteAccount}
                 onLogout={async () => {
+                  if (user) {
+                    await flushPendingCloudBackup(user.uid);
+                  }
                   clearMemoryGoogleAccessToken();
                   setHasDriveAccessToken(false);
+                  setHasFirestoreBackup(false);
                   setRemoteBackupMeta(null);
                   autoBackupReadyUidRef.current = null;
-                  await signOut(auth).catch(() => {});
+                  await performHybridSignOut().catch(() => {});
                   setSecondaryRoute(null);
                   setSelectedAccountId(null);
                   setMainTab('ledger');
@@ -3150,7 +3563,7 @@ function BolBahiAppInner() {
                   verifiedPhone={verifiedPhoneDisplay}
                   backupAccountLabel={user?.email ? maskContactIdentifier(user.email) : ''}
                   isBackupSignedIn={Boolean(user)}
-                  hasRemoteBackup={Boolean(remoteBackupMeta)}
+                  hasRemoteBackup={Boolean(remoteBackupMeta) || hasFirestoreBackup}
                   backupBusy={backupBusy}
                   lastBackupLabel={formatLastBackupLabel(getLastBackupAt(), undefined, language)}
                   workspaceBadge={personaAdaptation.focusBadge}
@@ -3174,7 +3587,9 @@ function BolBahiAppInner() {
                   onBackupNow={() => void handleManualBackupNow()}
                   onRestoreBackup={() => void handleManualRestoreNow()}
                   onDeleteRemoteBackup={
-                    remoteBackupMeta ? () => void handleRequestDeleteRemoteBackup() : undefined
+                    remoteBackupMeta || hasFirestoreBackup
+                      ? () => void handleRequestDeleteRemoteBackup()
+                      : undefined
                   }
                   onOpenWorkspaces={() => {
                     setSecondaryRoute(null);
@@ -3244,11 +3659,15 @@ function BolBahiAppInner() {
                   onClearAll={handleClearWorkspaceData}
                   onDeleteAccount={handleDeleteAccount}
                   onLogout={async () => {
+                    if (user) {
+                      await flushPendingCloudBackup(user.uid);
+                    }
                     clearMemoryGoogleAccessToken();
                     setHasDriveAccessToken(false);
+                    setHasFirestoreBackup(false);
                     setRemoteBackupMeta(null);
                     autoBackupReadyUidRef.current = null;
-                    await signOut(auth).catch(() => {});
+                    await performHybridSignOut().catch(() => {});
                     setSecondaryRoute(null);
                     setSelectedAccountId(null);
                   }}
@@ -3511,7 +3930,7 @@ function BolBahiAppInner() {
           initialPrefs={personaPrefs}
           initialStep={personaOnboardingStep}
           language={language}
-          isSignedIn={Boolean(user)}
+          isSignedIn={Boolean(user) && !authError}
           verifiedIdentity={verifiedPhoneDisplay}
           authBusy={authBusy}
           authError={authError}

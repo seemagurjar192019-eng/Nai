@@ -77,6 +77,18 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidEncryptedUnifiedBackup(data, uid) {
+      return data.keys().hasAll(['ownerId', 'version', 'envelopeJson', 'recordCount', 'backupUpdatedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'version', 'envelopeJson', 'recordCount', 'backupUpdatedAt', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == uid && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.version is int && data.version == 1
+        && data.envelopeJson is string && data.envelopeJson.size() >= 2 && data.envelopeJson.size() <= 900000
+        && data.recordCount is int && data.recordCount >= 0 && data.recordCount <= 1000000
+        && data.backupUpdatedAt is string && data.backupUpdatedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidBusiness(data) {
       return data.keys().hasAll(['ownerId', 'name', 'phone', 'gstNumber', 'businessType', 'category', 'address', 'email', 'about', 'upiId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'name', 'phone', 'gstNumber', 'businessType', 'category', 'address', 'email', 'about', 'upiId', 'createdAt', 'updatedAt'])
@@ -262,6 +274,25 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['version', 'mode', 'wrappedDek', 'iv', 'salt', 'iterations', 'updatedAt']);
         allow delete: if isValidId(uid) && isValidId(docId) && isOwner(uid);
+      }
+
+      match /backups/{backupId} {
+        allow get, list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid)
+          && isValidId(backupId)
+          && isOwner(uid)
+          && isValidEncryptedUnifiedBackup(incoming(), uid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid)
+          && isValidId(backupId)
+          && isOwner(uid)
+          && isValidEncryptedUnifiedBackup(incoming(), uid)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['version', 'envelopeJson', 'recordCount', 'backupUpdatedAt', 'updatedAt']);
+        allow delete: if isValidId(uid) && isValidId(backupId) && isOwner(uid);
       }
     }
 

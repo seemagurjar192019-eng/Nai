@@ -37,6 +37,21 @@
       },
       "required": ["ownerId", "version", "mode", "wrappedDek", "iv", "salt", "iterations", "createdAt", "updatedAt"]
     },
+    "EncryptedUnifiedBackup": {
+      "title": "EncryptedUnifiedBackup",
+      "description": "AES-GCM encrypted unified khata backup envelope stored per user under /users/{uid}/backups/{backupId}.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "number" },
+        "envelopeJson": { "type": "string", "minLength": 2, "maxLength": 900000 },
+        "recordCount": { "type": "number" },
+        "backupUpdatedAt": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "version", "envelopeJson", "recordCount", "backupUpdatedAt", "createdAt", "updatedAt"]
+    },
     "Business": {
       "title": "Business",
       "description": "Shop or business profile with GST, business card details, and UPI VPA (supports E2EE ciphertexts).",
@@ -221,6 +236,10 @@
     "/users/{uid}/security/{docId}": {
       "schema": { "$ref": "#/entities/VaultKeyEnvelope" },
       "description": "Zero-knowledge wrapped Data Encryption Key envelope isolated in an owner-only subcollection."
+    },
+    "/users/{uid}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/EncryptedUnifiedBackup" },
+      "description": "AES-GCM encrypted unified account backup stored in an owner-only subcollection."
     },
     "/businesses/{businessId}": {
       "schema": { "$ref": "#/entities/Business" },
