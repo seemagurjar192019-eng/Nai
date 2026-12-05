@@ -28,14 +28,20 @@ import {
   Phone,
   QrCode,
   Receipt,
+  Scale,
   Search,
+  Smartphone,
   Trash2,
   UserCog,
   X,
+  Printer,
+  Globe,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   buildReminderMessage,
+  buildTieredReminderMessage,
+  buildSmsUrl,
   buildTransactionSlipMessage,
   buildUpiUri,
   buildWhatsAppUrl,
@@ -69,11 +75,21 @@ import {
   saveAndShareDocument,
 } from '@/lib/native-permissions';
 import {
+  buildPartyLedgerPdfBase64,
+  buildLegalDemandNoticePdfBase64,
+} from '@/lib/pdf-statement';
+import {
+  formatEscPosPartyStatement,
+  printEscPosViaBluetooth,
+} from '@/lib/thermal-printer';
+import {
   computeDateOffsetIso,
   computeProjectedLedgerBalance,
   formatPartySummaryClipboardText,
   formatProjectedBalanceLabel,
   normalizeIndianPhoneInput,
+  matchesPhoneticQuery,
+  buildReadOnlyPartyStatementHtml,
 } from '@/lib/ux-helpers';
 import type {
   Business,
@@ -95,6 +111,7 @@ import {
 } from '../motion/SpatialMotionEngine';
 import {
   IOS26_SPRING,
+  dispatchIslandToast,
   useModalDepthRegistration,
 } from '@/src/components/LiquidGlassSystem';
 
@@ -106,6 +123,8 @@ export interface PartyStatementViewProps {
   business: Business;
   language: LanguageCode;
   transactions: LedgerTransaction[];
+  fyLabel?: string;
+  openingBalance?: number;
   capabilities?: PersonaCapabilities;
   hideBalance?: boolean;
   onToggleHideBalance?: () => void;
@@ -188,6 +207,8 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
   business,
   language,
   transactions,
+  fyLabel,
+  openingBalance = 0,
   capabilities: capabilitiesProp,
   hideBalance = false,
   onToggleHideBalance,
@@ -253,6 +274,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
   const [vyaajDays, setVyaajDays] = useState('30');
   const [vyaajPosting, setVyaajPosting] = useState(false);
 
+  // 3-Tier WhatsApp reminder sheet
+  const [showReminderSheet, setShowReminderSheet] = useState(false);
+  const [reminderTier, setReminderTier] = useState<'friendly' | 'gentle' | 'firm'>('gentle');
+  const [includeTwoWayLink, setIncludeTwoWayLink] = useState(false);
+
   // Calculator transaction modal (Add or Edit mode)
   const [calcDirection, setCalcDirection] = useState<TxDirection | null>(null);
   const [editingTx, setEditingTx] = useState<LedgerTransaction | null>(null);
@@ -301,6 +327,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
   useBackStack(showQrModal, () => setShowQrModal(false));
   useBackStack(showDueModal && !dueSaving, () => setShowDueModal(false));
   useBackStack(showVyaajModal && !vyaajPosting, () => setShowVyaajModal(false));
+  useBackStack(showReminderSheet, () => setShowReminderSheet(false));
   useBackStack(Boolean(previewImage), () => setPreviewImage(null));
 
   const isClient = useSyncExternalStore(
@@ -308,7 +335,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
     () => true,
     () => false
   );
-  useModalDepthRegistration(Boolean(calcDirection) || Boolean(previewImage));
+  useModalDepthRegistration(Boolean(calcDirection) || Boolean(previewImage) || showReminderSheet);
 
   // Chronological entries + running balance per transaction
   const timeline = useMemo(() => {
@@ -326,11 +353,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       if (timelineFilter === 'received' && item.tx.direction !== 'received') return false;
       if (timelineFilter === 'photos' && !item.tx.billImage) return false;
       if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
+        const q = searchQuery.trim();
         return (
-          item.tx.note.toLowerCase().includes(q) ||
-          String(item.tx.amount).includes(q) ||
-          item.tx.voiceRaw.toLowerCase().includes(q)
+          matchesPhoneticQuery(item.tx.note, q) ||
+          matchesPhoneticQuery(item.tx.voiceRaw || '', q) ||
+          String(item.tx.amount).includes(q)
         );
       }
       return true;
@@ -571,6 +598,85 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
     }
   };
 
+  const handleExportReadOnlyHtml = async () => {
+    haptics.tap();
+    const htmlContent = buildReadOnlyPartyStatementHtml({
+      partyName: account.name,
+      partyPhone: account.phone,
+      balance: account.balance,
+      shopName: business.name || 'Ucred',
+      businessPhone: business.phone,
+      businessUpiId: business.upiId,
+      transactions,
+      openingBalance: openingBalance || 0,
+      fyLabel: fyLabel || 'All Time',
+    });
+    const slug = account.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'party';
+    const res = await saveAndShareDocument({
+      fileName: `ucred-${slug}-statement.html`,
+      content: htmlContent,
+      isBase64: false,
+      mimeType: 'text/html',
+      title: `${account.name} Interactive Statement`,
+      text: `Self-contained HTML statement for ${account.name}`,
+    });
+    dispatchIslandToast({
+      kind: res.success ? 'added' : 'error',
+      title: res.success ? 'Interactive HTML Statement saved' : (res.error || 'Failed to save HTML'),
+    });
+  };
+
+  const handleExportLegalDemandNotice = async () => {
+    haptics.tap();
+    const base64 = buildLegalDemandNoticePdfBase64({
+      senderBusinessName: business.name || 'Ucred',
+      senderAddress: business.address,
+      senderPhone: business.phone,
+      recipientName: account.name,
+      recipientPhone: account.phone,
+      principalOrInvoiceDue: account.balance,
+      totalDue: account.balance,
+      referenceSummary: `Ledger statement balance for ${account.name}`,
+      noticeDays: 15,
+      generatedDate: new Date().toISOString().slice(0, 10),
+    });
+    if (!base64) {
+      dispatchIslandToast({ kind: 'error', title: 'Could not create legal notice' });
+      return;
+    }
+    const slug = account.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'party';
+    const res = await saveAndShareDocument({
+      fileName: `ucred-legal-notice-${slug}.pdf`,
+      content: base64,
+      isBase64: true,
+      mimeType: 'application/pdf',
+      title: `15-Day Legal Demand Notice: ${account.name}`,
+      text: `Statutory demand notice for ${account.name}`,
+    });
+    dispatchIslandToast({
+      kind: res.success ? 'added' : 'error',
+      title: res.success ? 'Legal Demand Notice saved' : (res.error || 'Failed to save PDF'),
+    });
+  };
+
+  const handlePrintThermalPartyStatement = async () => {
+    haptics.tap();
+    const bytes = formatEscPosPartyStatement({
+      businessName: business.name || 'Ucred',
+      partyName: account.name,
+      partyPhone: account.phone,
+      balance: account.balance,
+      transactions: transactions.slice(0, 15),
+      openingBalance: openingBalance || 0,
+      generatedDate: getLocalDateKey(),
+    });
+    const res = await printEscPosViaBluetooth(bytes);
+    dispatchIslandToast({
+      kind: res.success ? 'added' : 'error',
+      title: res.message,
+    });
+  };
+
   const workspaceDisplayName = resolveWorkspaceDisplayName(
     business.name,
     capabilities.focus,
@@ -709,41 +815,71 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             )}
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 haptics.tap();
-                if (Capacitor.isNativePlatform()) {
-                  const escapeHtml = (val: string) =>
-                    String(val || '')
-                      .replace(/&/g, '&amp;')
-                      .replace(/</g, '&lt;')
-                      .replace(/>/g, '&gt;')
-                      .replace(/"/g, '&quot;');
-                  const rows = [...transactions]
-                    .sort((a, b) => a.billDate.localeCompare(b.billDate))
-                    .map(
-                      (t) =>
-                        `<tr><td>${escapeHtml(formatDateHeading(t.billDate))}</td><td>${t.direction === 'given' ? 'Given / Udhaar' : 'Received'}</td><td style="text-align:right">${escapeHtml(formatINR(t.amount))}</td><td>${escapeHtml(t.note || '-')}</td></tr>`
-                    )
-                    .join('');
-                  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(account.name)} Statement</title><style>body{font-family:-apple-system,sans-serif;padding:20px;color:#0f172a;max-width:680px;margin:0 auto}h1{margin:0 0 4px;font-size:20px}p{margin:2px 0;font-size:13px;color:#475569}table{width:100%;border-collapse:collapse;margin:16px 0;font-size:13px}th,td{padding:8px 6px;border-bottom:1px solid #e2e8f0;text-align:left}th{font-size:11px;text-transform:uppercase;color:#64748b}</style></head><body><h1>${escapeHtml(business.name)}</h1><p><strong>Party:</strong> ${escapeHtml(account.name)}${account.phone ? ` (+91 ${escapeHtml(account.phone)})` : ''}</p><p><strong>Net Balance:</strong> ${escapeHtml(formatINR(Math.abs(account.balance)))} (${account.balance >= 0 ? 'To Receive' : 'To Pay'})</p><table><thead><tr><th>Date</th><th>Type</th><th style="text-align:right">Amount</th><th>Note</th></tr></thead><tbody>${rows}</tbody></table></body></html>`;
-                  const slug = account.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'party';
-                  void saveAndShareDocument({
-                    fileName: `ucred-${slug}-statement.html`,
-                    content: html,
-                    mimeType: 'text/html',
-                    title: `${account.name} Statement`,
-                    text: `Ledger statement for ${account.name}`,
-                  });
-                } else {
-                  window.print();
+                const pdfBase64 = buildPartyLedgerPdfBase64({
+                  business,
+                  account,
+                  transactions,
+                  fyLabel: fyLabel || 'All Time',
+                  openingBalance: openingBalance || 0,
+                  generatedDate: getLocalDateKey(),
+                });
+                if (!pdfBase64) {
+                  dispatchIslandToast({ kind: 'error', title: 'Could not create PDF' });
+                  return;
                 }
+                const slug = account.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'party';
+                const res = await saveAndShareDocument({
+                  fileName: `ucred-${slug}-statement.pdf`,
+                  content: pdfBase64,
+                  isBase64: true,
+                  mimeType: 'application/pdf',
+                  title: `${account.name} Statement`,
+                  text: `Ledger statement for ${account.name} (${fyLabel || 'All Time'})`,
+                });
+                dispatchIslandToast({
+                  kind: res.success ? 'added' : 'error',
+                  title: res.success
+                    ? 'Standard PDF statement saved'
+                    : res.error || 'Could not export PDF statement',
+                });
               }}
-              aria-label="Print PDF Statement"
-              title="Print / Save PDF Statement"
+              aria-label="Download PDF Statement"
+              title="Download Standard A4 PDF Statement"
               className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
             >
               <FileText className="w-4 h-4" />
             </button>
+            <button
+              type="button"
+              onClick={() => void handlePrintThermalPartyStatement()}
+              aria-label="Print 58mm Thermal Slip"
+              title="Print 58mm Thermal Slip via Bluetooth"
+              className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
+            >
+              <Printer className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExportReadOnlyHtml()}
+              aria-label="Export Interactive HTML Statement"
+              title="Export Standalone Interactive HTML Statement"
+              className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
+            >
+              <Globe className="w-4 h-4" />
+            </button>
+            {account.balance > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleExportLegalDemandNotice()}
+                aria-label="15-Day Statutory Legal Demand Notice"
+                title="15-Day Statutory Legal Demand Notice PDF"
+                className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--credit-red)] hover:bg-[var(--credit-tint)] active:scale-95 transition"
+              >
+                <Scale className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={async () => {
@@ -843,6 +979,24 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Credit Limit Exceeded & Low Trust Score Badges */}
+      {account.creditLimit && account.balance > account.creditLimit && (
+        <div className="no-print mx-3 mt-2 rounded-2xl bg-[var(--credit-tint)] border border-[var(--credit-red)]/20 px-3.5 py-2 text-xs font-bold text-[var(--credit-red)] flex items-center justify-between gap-2 shadow-xs">
+          <span className="flex items-center gap-1.5">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>
+              Credit Limit of ₹{account.creditLimit.toLocaleString('en-IN')} Exceeded by ₹{(account.balance - account.creditLimit).toLocaleString('en-IN')}!
+            </span>
+          </span>
+        </div>
+      )}
+      {account.trustScore !== undefined && account.trustScore < 50 && (
+        <div className="no-print mx-3 mt-1.5 rounded-2xl bg-[var(--alert-tint)] border border-[var(--alert-amber)]/20 px-3.5 py-1.5 text-xs font-semibold text-[var(--alert-amber)] flex items-center gap-1.5">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          <span>Low Trust Score ({account.trustScore}%) · High delayed payment risk</span>
+        </div>
+      )}
 
       {searchOpen && (
         <div className="no-print px-4 py-2 border-b border-[var(--surface-border)]">
@@ -962,6 +1116,29 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
 
       {/* Chronological Financial Timeline Cards (Zero Chat Bubbles — Tap Row to Expand Accordion) */}
       <div className="flex-1 bg-transparent p-3.5 space-y-4 overflow-y-auto ios-bounce-scroll no-scrollbar">
+        {Boolean(openingBalance) && (
+          <div className="rounded-[20px] ios-liquid-glass-regular px-4 py-3 flex items-center justify-between gap-2 text-xs">
+            <div className="min-w-0">
+              <p className="font-bold text-[var(--ink)] truncate">
+                Opening Balance Carried Forward ({fyLabel || 'FY'})
+              </p>
+              <p className="text-[11px] text-[var(--ink-muted)]">
+                Closing balance from prior financial years
+              </p>
+            </div>
+            <span
+              className={`font-display font-extrabold font-tabular shrink-0 ${
+                (openingBalance || 0) > 0
+                  ? 'text-[var(--credit-red)]'
+                  : 'text-[var(--debit-green)]'
+              }`}
+            >
+              {hideBalance
+                ? '₹••••'
+                : `${formatINR(Math.abs(openingBalance || 0))} ${(openingBalance || 0) > 0 ? t.due : t.advance}`}
+            </span>
+          </div>
+        )}
         {timeline.length === 0 ? (
           <div className="py-16 flex flex-col items-center justify-center text-center gap-3">
             <div className="w-14 h-14 rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-accent)] flex items-center justify-center">
@@ -1233,7 +1410,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               type="button"
               onClick={() => {
                 haptics.tap();
-                void openExternalNativeUrl(buildWhatsAppUrl(account.phone, reminderMsg));
+                setShowReminderSheet(true);
               }}
               aria-label="Send WhatsApp reminder"
               className="w-11 h-11 rounded-2xl bg-[var(--debit-tint)] flex items-center justify-center text-[var(--debit-green)] active:scale-95 transition"
@@ -2324,6 +2501,148 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                     className="max-w-full max-h-[85vh] rounded-3xl shadow-2xl"
                   />
                 </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* 3-Tier WhatsApp & SMS Reminder Sheet */}
+            <AnimatePresence>
+              {showReminderSheet && (
+                <>
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    onClick={() => setShowReminderSheet(false)}
+                    className="fixed inset-0 z-40 ios-glass-scrim"
+                  />
+                  <div className="fixed inset-0 z-50 pointer-events-none flex items-end sm:items-center justify-center p-0 sm:p-4">
+                    <motion.div
+                      initial={{ opacity: 0, y: 100 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 100 }}
+                      transition={IOS26_SPRING}
+                      onClick={(e) => e.stopPropagation()}
+                      className="pointer-events-auto w-full max-w-[420px] rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet p-5 pb-safe space-y-4"
+                    >
+                      <div className="w-10 h-1.5 rounded-full bg-[var(--ink-subtle)]/35 mx-auto -mt-1" />
+                      <div className="flex items-center justify-between pb-1 border-b border-[var(--glass-border)]">
+                        <div className="min-w-0">
+                          <h2 className="font-display text-base font-bold text-[var(--ink)]">
+                            Payment Reminder ({account.name})
+                          </h2>
+                          <p className="text-xs text-[var(--ink-muted)]">
+                            Due: {formatINR(absBal)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowReminderSheet(false)}
+                          aria-label="Close"
+                          className="w-10 h-10 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {/* Tier Selector */}
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold text-[var(--ink-muted)]">
+                          Tone / शिष्टाचार स्तर
+                        </label>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: 'friendly', label: 'Friendly' },
+                              { id: 'gentle', label: 'Gentle' },
+                              { id: 'firm', label: 'Firm' },
+                            ] as const
+                          ).map((tier) => (
+                            <button
+                              key={tier.id}
+                              type="button"
+                              onClick={() => {
+                                haptics.tap();
+                                setReminderTier(tier.id);
+                              }}
+                              className={`min-h-[40px] px-2 rounded-xl text-[11px] font-bold transition border ${
+                                reminderTier === tier.id
+                                  ? 'bg-[var(--brand)] text-[var(--brand-fg)] border-transparent'
+                                  : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] border-[var(--glass-border)]'
+                              }`}
+                            >
+                              {tier.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Two-Way Confirmation Toggle */}
+                      <label className="flex items-center justify-between p-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] cursor-pointer text-xs">
+                        <span className="font-semibold text-[var(--ink)]">
+                          Two-Way Confirmation (दोतरफा पुष्टि लिंक)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={includeTwoWayLink}
+                          onChange={(e) => setIncludeTwoWayLink(e.target.checked)}
+                          className="rounded accent-[var(--brand)]"
+                        />
+                      </label>
+
+                      {/* Message Preview */}
+                      {(() => {
+                        const finalMsg = buildTieredReminderMessage({
+                          tone: reminderTier,
+                          customerName: account.name,
+                          amount: account.balance,
+                          shopName: workspaceDisplayName,
+                          upiId: business.upiId,
+                          language,
+                          includeReplyAck: includeTwoWayLink,
+                        });
+                        return (
+                          <div className="space-y-3 font-tabular">
+                            <div className="p-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs text-[var(--ink-muted)] max-h-36 overflow-y-auto whitespace-pre-wrap leading-relaxed">
+                              {finalMsg}
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  haptics.tap();
+                                  setShowReminderSheet(false);
+                                  void openExternalNativeUrl(
+                                    buildWhatsAppUrl(account.phone, finalMsg)
+                                  );
+                                }}
+                                className="min-h-[46px] rounded-2xl bg-[var(--debit-green)] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition"
+                              >
+                                <MessageCircle className="w-4 h-4" />
+                                <span>WhatsApp</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  haptics.tap();
+                                  setShowReminderSheet(false);
+                                  void openExternalNativeUrl(
+                                    buildSmsUrl(account.phone || '', finalMsg)
+                                  );
+                                }}
+                                className="min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition"
+                              >
+                                <Smartphone className="w-4 h-4" />
+                                <span>Offline SMS</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </motion.div>
+                  </div>
+                </>
               )}
             </AnimatePresence>
           </>,

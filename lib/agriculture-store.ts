@@ -29,7 +29,7 @@ export type AgriSaleType = 'market' | 'self_retention';
 
 export type AgriSalePaymentMode = 'cash' | 'upi_bank' | 'vyapari_credit';
 
-export type AgriWageMode = 'daily' | 'theka_area' | 'theka_flat';
+export type AgriWageMode = 'daily' | 'theka_area' | 'theka_flat' | 'piece_rate';
 
 export type AgriLabourPaymentStatus = 'paid' | 'unpaid';
 
@@ -104,6 +104,11 @@ export interface AgriSale {
   bardanaPerBag?: number;
   moistureKatoti?: number;
   netPayableWeight?: number;
+  palledariAmount?: number;
+  dalaliAmount?: number;
+  mandiCessAmount?: number;
+  tulaiAmount?: number;
+  syncedToStockId?: string;
   // Home / Seed retention metadata (contributes ₹0 to cash sales)
   estimatedRetainedValue?: number;
   paymentMode: AgriSalePaymentMode;
@@ -139,6 +144,10 @@ export interface AgriWorkerEntry {
   cropName?: string;
   wageMode?: AgriWageMode;
   daysWorked?: number;
+  overtimeHours?: number;
+  overtimeAmount?: number;
+  pieceCount?: number;
+  pieceUnit?: string;
   contractArea?: number;
   wageRate?: number;
   paymentStatus?: AgriLabourPaymentStatus;
@@ -154,6 +163,56 @@ export interface AgriWorkerEntry {
   createdAt: string;
 }
 
+export interface MandiRateEntry {
+  id: string;
+  businessId: string;
+  cropName: string;
+  mandiName: string;
+  ratePerUnit: number;
+  unit: AgriSaleUnit;
+  updatedAt: string;
+  note?: string;
+}
+
+export interface AgriMachineLog {
+  id: string;
+  businessId: string;
+  machineName: string;
+  cropId?: string;
+  cropName?: string;
+  date: string;
+  hoursUsed: number;
+  dieselLitres: number;
+  dieselCost: number;
+  serviceNote?: string;
+  createdAt: string;
+}
+
+export interface AgriDocRecord {
+  id: string;
+  businessId: string;
+  docType: 'khasra' | 'khatauni' | 'fasal_bima' | 'soil_card' | 'other';
+  title: string;
+  referenceNo?: string;
+  surveyPlotNo?: string;
+  expiryDate?: string;
+  photoRef?: string;
+  note?: string;
+  createdAt: string;
+}
+
+export interface AgriInputBatch {
+  id: string;
+  businessId: string;
+  itemName: string;
+  category: 'fertilizer' | 'pesticide' | 'seeds';
+  batchNo?: string;
+  quantityText: string;
+  expiryDate?: string;
+  dealerName?: string;
+  createdAt: string;
+}
+
 export interface AgriStoreState {
   version: 2;
   crops: AgriCrop[];
@@ -161,6 +220,10 @@ export interface AgriStoreState {
   sales: AgriSale[];
   workers: AgriWorker[];
   workerEntries: AgriWorkerEntry[];
+  mandiRates?: MandiRateEntry[];
+  machineLogs?: AgriMachineLog[];
+  docRecords?: AgriDocRecord[];
+  inputBatches?: AgriInputBatch[];
 }
 
 export const RECOMMENDED_CROPS: string[] = [
@@ -274,6 +337,10 @@ function createEmptyState(): AgriStoreState {
     sales: [],
     workers: [],
     workerEntries: [],
+    mandiRates: [],
+    machineLogs: [],
+    docRecords: [],
+    inputBatches: [],
   };
 }
 
@@ -382,7 +449,7 @@ export function loadAgriState(): AgriStoreState {
     const rawV2 = window.localStorage.getItem(AGRI_STORAGE_KEY);
     if (rawV2) {
       const parsed = JSON.parse(rawV2) as Partial<AgriStoreState>;
-      const normalized =
+      const normalized: AgriStoreState =
         parsed.version === 2
           ? {
               version: 2 as const,
@@ -391,6 +458,10 @@ export function loadAgriState(): AgriStoreState {
               sales: Array.isArray(parsed.sales) ? parsed.sales : [],
               workers: Array.isArray(parsed.workers) ? parsed.workers : [],
               workerEntries: Array.isArray(parsed.workerEntries) ? parsed.workerEntries : [],
+              mandiRates: Array.isArray(parsed.mandiRates) ? parsed.mandiRates : [],
+              machineLogs: Array.isArray(parsed.machineLogs) ? parsed.machineLogs : [],
+              docRecords: Array.isArray(parsed.docRecords) ? parsed.docRecords : [],
+              inputBatches: Array.isArray(parsed.inputBatches) ? parsed.inputBatches : [],
             }
           : migrateV1ToV2(parsed as Record<string, unknown>);
       memoryAgriState = normalized;
@@ -509,13 +580,15 @@ export function workerEntryToExpenseShape(entry: AgriWorkerEntry): AgriExpense {
     date: entry.date,
     note: entry.note,
     quantityNote:
-      entry.wageMode === 'theka_area' && entry.contractArea
-        ? `Theka (${entry.contractArea} area)`
-        : entry.wageMode === 'theka_flat'
-          ? 'Theka Contract'
-          : entry.workerCount && entry.workerCount > 1
-            ? `${entry.workerCount} Workers · ${entry.daysWorked || 1}d`
-            : `${entry.daysWorked || 1} Day${(entry.daysWorked || 1) === 1 ? '' : 's'}`,
+      entry.wageMode === 'piece_rate' && entry.pieceCount
+        ? `${entry.pieceCount} ${entry.pieceUnit || 'Bori'}`
+        : entry.wageMode === 'theka_area' && entry.contractArea
+          ? `Theka (${entry.contractArea} area)`
+          : entry.wageMode === 'theka_flat'
+            ? 'Theka Contract'
+            : entry.workerCount && entry.workerCount > 1
+              ? `${entry.workerCount} Workers · ${entry.daysWorked || 1}d`
+              : `${entry.daysWorked || 1} Day${(entry.daysWorked || 1) === 1 ? '' : 's'}${entry.overtimeHours ? ` + ${entry.overtimeHours}h OT` : ''}`,
     paymentMode: entry.paymentMode === 'upi_bank' ? 'upi_bank' : 'cash',
     workerId: entry.workerId,
     workerName: entry.workerName || 'Daily Cash / Misc Labour',
@@ -1649,6 +1722,10 @@ export function recordWorkerWorkDirect(params: {
   cropName?: string;
   wageMode?: AgriWageMode;
   daysWorked: number;
+  overtimeHours?: number;
+  overtimeAmount?: number;
+  pieceCount?: number;
+  pieceUnit?: string;
   contractArea?: number;
   wageRate?: number;
   paymentStatus?: AgriLabourPaymentStatus;
@@ -1685,6 +1762,15 @@ export function recordWorkerWorkDirect(params: {
         : {}),
     wageMode: params.wageMode || 'daily',
     daysWorked: Math.max(0, roundMoney(params.daysWorked)),
+    ...(params.overtimeHours && params.overtimeHours > 0
+      ? { overtimeHours: roundMoney(params.overtimeHours) }
+      : {}),
+    ...(params.overtimeAmount && params.overtimeAmount > 0
+      ? { overtimeAmount: roundMoney(params.overtimeAmount) }
+      : {}),
+    ...(params.pieceCount && params.pieceCount > 0
+      ? { pieceCount: roundMoney(params.pieceCount), pieceUnit: clampStr(params.pieceUnit || 'Bori', 24) }
+      : {}),
     ...(params.contractArea ? { contractArea: roundMoney(params.contractArea) } : {}),
     ...(params.wageRate ? { wageRate: roundMoney(params.wageRate) } : {}),
     paymentStatus: worker ? params.paymentStatus || 'unpaid' : 'paid',
@@ -2149,4 +2235,232 @@ export function buildCropProfitWhatsAppSlip(
     );
   }
   return lines.join('\n');
+}
+
+/**
+ * Mandi Fee & Katoti Calculator (Palledari per bori, Tulai, Dalali %, Mandi Cess %, Other deductions).
+ */
+export function computeMandiSaleCharges(params: {
+  grossAmount: number;
+  bagCount?: number;
+  palledariPerBag?: number;
+  tulaiFlat?: number;
+  dalaliPct?: number;
+  mandiCessPct?: number;
+  otherDeduction?: number;
+}): {
+  palledariTotal: number;
+  tulaiTotal: number;
+  dalaliAmount: number;
+  mandiCessAmount: number;
+  totalDeductions: number;
+  netPayable: number;
+} {
+  const gross = Math.max(0, Number(params.grossAmount) || 0);
+  const bags = Math.max(0, Number(params.bagCount) || 0);
+  const palledariTotal = roundMoney(bags * Math.max(0, Number(params.palledariPerBag) || 0));
+  const tulaiTotal = roundMoney(Math.max(0, Number(params.tulaiFlat) || 0));
+  const dalaliAmount = roundMoney((gross * Math.max(0, Number(params.dalaliPct) || 0)) / 100);
+  const mandiCessAmount = roundMoney((gross * Math.max(0, Number(params.mandiCessPct) || 0)) / 100);
+  const other = roundMoney(Math.max(0, Number(params.otherDeduction) || 0));
+  const totalDeductions = roundMoney(
+    palledariTotal + tulaiTotal + dalaliAmount + mandiCessAmount + other
+  );
+  const netPayable = Math.max(0, roundMoney(gross - totalDeductions));
+  return {
+    palledariTotal,
+    tulaiTotal,
+    dalaliAmount,
+    mandiCessAmount,
+    totalDeductions,
+    netPayable,
+  };
+}
+
+export function upsertMandiRate(params: {
+  businessId: string;
+  cropName: string;
+  mandiName: string;
+  ratePerUnit: number;
+  unit?: AgriSaleUnit;
+  note?: string;
+}): MandiRateEntry {
+  const state = loadAgriState();
+  const list = state.mandiRates || [];
+  const cleanCrop = clampStr(params.cropName, 60);
+  const cleanMandi = clampStr(params.mandiName, 60);
+  const now = new Date().toISOString();
+  const existing = list.find(
+    (r) =>
+      r.businessId === params.businessId &&
+      r.cropName.toLowerCase() === cleanCrop.toLowerCase() &&
+      r.mandiName.toLowerCase() === cleanMandi.toLowerCase()
+  );
+  const entry: MandiRateEntry = {
+    id: existing?.id || makeId('mrate'),
+    businessId: params.businessId,
+    cropName: cleanCrop,
+    mandiName: cleanMandi,
+    ratePerUnit: Math.max(0, roundMoney(params.ratePerUnit)),
+    unit: params.unit || 'Quintal',
+    updatedAt: now,
+    ...(params.note ? { note: clampStr(params.note, 100) } : {}),
+  };
+  saveAgriState({
+    ...state,
+    mandiRates: existing ? list.map((r) => (r.id === existing.id ? entry : r)) : [entry, ...list],
+  });
+  return entry;
+}
+
+export function deleteMandiRate(rateId: string): void {
+  const state = loadAgriState();
+  saveAgriState({
+    ...state,
+    mandiRates: (state.mandiRates || []).filter((r) => r.id !== rateId),
+  });
+}
+
+export function addAgriMachineLog(params: {
+  businessId: string;
+  machineName: string;
+  cropId?: string;
+  cropName?: string;
+  date?: string;
+  hoursUsed: number;
+  dieselLitres: number;
+  dieselCost: number;
+  serviceNote?: string;
+}): AgriMachineLog {
+  const state = loadAgriState();
+  const log: AgriMachineLog = {
+    id: makeId('mach'),
+    businessId: params.businessId,
+    machineName: clampStr(params.machineName, 60) || 'Tractor',
+    ...(params.cropId ? { cropId: params.cropId } : {}),
+    ...(params.cropName ? { cropName: clampStr(params.cropName, 60) } : {}),
+    date: clampStr(params.date, 10) || getAgriTodayIso(),
+    hoursUsed: Math.max(0, roundMoney(params.hoursUsed)),
+    dieselLitres: Math.max(0, roundMoney(params.dieselLitres)),
+    dieselCost: Math.max(0, roundMoney(params.dieselCost)),
+    ...(params.serviceNote ? { serviceNote: clampStr(params.serviceNote, 160) } : {}),
+    createdAt: new Date().toISOString(),
+  };
+  saveAgriState({
+    ...state,
+    machineLogs: [log, ...(state.machineLogs || [])],
+  });
+  return log;
+}
+
+export function deleteAgriMachineLog(logId: string): void {
+  const state = loadAgriState();
+  saveAgriState({
+    ...state,
+    machineLogs: (state.machineLogs || []).filter((m) => m.id !== logId),
+  });
+}
+
+export function addAgriDocRecord(params: {
+  businessId: string;
+  docType: AgriDocRecord['docType'];
+  title: string;
+  referenceNo?: string;
+  surveyPlotNo?: string;
+  expiryDate?: string;
+  photoRef?: string;
+  note?: string;
+}): AgriDocRecord {
+  const state = loadAgriState();
+  const docRec: AgriDocRecord = {
+    id: makeId('adoc'),
+    businessId: params.businessId,
+    docType: params.docType,
+    title: clampStr(params.title, 80) || 'Farm Document',
+    ...(params.referenceNo ? { referenceNo: clampStr(params.referenceNo, 60) } : {}),
+    ...(params.surveyPlotNo ? { surveyPlotNo: clampStr(params.surveyPlotNo, 60) } : {}),
+    ...(params.expiryDate ? { expiryDate: clampStr(params.expiryDate, 10) } : {}),
+    ...(params.photoRef ? { photoRef: params.photoRef } : {}),
+    ...(params.note ? { note: clampStr(params.note, 200) } : {}),
+    createdAt: new Date().toISOString(),
+  };
+  saveAgriState({
+    ...state,
+    docRecords: [docRec, ...(state.docRecords || [])],
+  });
+  return docRec;
+}
+
+export function deleteAgriDocRecord(docId: string): void {
+  const state = loadAgriState();
+  saveAgriState({
+    ...state,
+    docRecords: (state.docRecords || []).filter((d) => d.id !== docId),
+  });
+}
+
+export function addAgriInputBatch(params: {
+  businessId: string;
+  itemName: string;
+  category: AgriInputBatch['category'];
+  batchNo?: string;
+  quantityText: string;
+  expiryDate?: string;
+  dealerName?: string;
+}): AgriInputBatch {
+  const state = loadAgriState();
+  const batch: AgriInputBatch = {
+    id: makeId('ibatch'),
+    businessId: params.businessId,
+    itemName: clampStr(params.itemName, 80) || 'Input Batch',
+    category: params.category,
+    ...(params.batchNo ? { batchNo: clampStr(params.batchNo, 40) } : {}),
+    quantityText: clampStr(params.quantityText, 40) || '1 Unit',
+    ...(params.expiryDate ? { expiryDate: clampStr(params.expiryDate, 10) } : {}),
+    ...(params.dealerName ? { dealerName: clampStr(params.dealerName, 80) } : {}),
+    createdAt: new Date().toISOString(),
+  };
+  saveAgriState({
+    ...state,
+    inputBatches: [batch, ...(state.inputBatches || [])],
+  });
+  return batch;
+}
+
+export function deleteAgriInputBatch(batchId: string): void {
+  const state = loadAgriState();
+  saveAgriState({
+    ...state,
+    inputBatches: (state.inputBatches || []).filter((b) => b.id !== batchId),
+  });
+}
+
+export function getExpiringInputBatches(
+  batches: AgriInputBatch[],
+  withinDays = 30,
+  todayIso = getAgriTodayIso()
+): AgriInputBatch[] {
+  const horizonIso = addDaysIso(todayIso, withinDays);
+  return batches
+    .filter((b) => b.expiryDate && b.expiryDate <= horizonIso)
+    .sort((a, b) => (a.expiryDate || '').localeCompare(b.expiryDate || ''));
+}
+
+export function buildHarvestStockDelta(params: {
+  cropName: string;
+  qty: number;
+  unit: AgriSaleUnit;
+  salePricePerUnit: number;
+}): {
+  name: string;
+  unit: string;
+  quantityDelta: number;
+  salePrice: number;
+} {
+  return {
+    name: `${clampStr(params.cropName, 80)} (Harvest)`,
+    unit: params.unit === 'Quintal' ? 'Qtl' : params.unit,
+    quantityDelta: Math.max(0, roundMoney(params.qty)),
+    salePrice: Math.max(0, roundMoney(params.salePricePerUnit)),
+  };
 }

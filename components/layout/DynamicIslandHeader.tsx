@@ -88,6 +88,9 @@ export interface DynamicIslandHeaderProps {
   onSwitchPersonaFocus: (focus: PersonaCategoryId) => void;
   onEditPersonaModes: () => void;
   onBackToTop: () => void;
+  headerContextLabel?: string;
+  activeFyLabel?: string;
+  onCycleFy?: () => void;
 }
 
 /**
@@ -133,6 +136,9 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
   onSwitchPersonaFocus,
   onEditPersonaModes,
   onBackToTop,
+  headerContextLabel,
+  activeFyLabel,
+  onCycleFy,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const [islandExpanded, setIslandExpanded] = useState(false);
@@ -446,7 +452,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                       transition={{ duration: 0.14 }}
                       className="flex items-center justify-between gap-1.5 min-w-0"
                     >
-                      {/* Zone 1: Minimal Monochrome Store Switcher Pill */}
+                      {/* Zone 1: Minimal Monochrome Store Switcher Pill (responsive width for 320px-440px phones) */}
                       <motion.button
                         whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                         transition={SNAPPY_SPRING}
@@ -465,7 +471,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                           setIslandExpanded(false);
                           onOpenBusinessSwitcher();
                         }}
-                        className="relative ios-liquid-glass-regular ios-liquid-lens-refraction min-h-[44px] pl-1.5 pr-2.5 py-1 rounded-full inline-flex items-center gap-1.5 min-w-0 max-w-full text-left will-change-transform"
+                        className="relative ios-liquid-glass-regular ios-liquid-lens-refraction min-h-[42px] sm:min-h-[44px] pl-1.5 pr-2 sm:pr-2.5 py-1 rounded-full inline-flex items-center gap-1.5 min-w-0 flex-initial text-left will-change-transform"
                       >
                         <div className="relative w-7 h-7 rounded-full overflow-hidden shrink-0 bg-[var(--surface-subtle)] border border-[var(--glass-border)]">
                           <ProfileAvatar
@@ -478,17 +484,23 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                           />
                         </div>
                         <div className="flex items-center gap-1 min-w-0">
-                          <span className="font-display text-[13px] font-semibold truncate max-w-[110px] min-[390px]:max-w-[140px] sm:max-w-[200px] text-[var(--ink)]">
+                          <span
+                            className={`font-display text-[12.5px] sm:text-[13px] font-semibold truncate text-[var(--ink)] ${
+                              isHeroDocked || islandExpanded
+                                ? 'max-w-[78px] min-[375px]:max-w-[98px] min-[412px]:max-w-[122px] sm:max-w-[190px]'
+                                : 'max-w-[124px] min-[375px]:max-w-[155px] sm:max-w-[220px]'
+                            }`}
+                          >
                             {headerTitle}
                           </span>
                           <ChevronDown className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
                         </div>
                       </motion.button>
 
-                      {/* Zone 2: Scroll-Linked Docked Net Balance Readout (hidden when not docked to save 360px width) */}
+                      {/* Zone 2: Scroll-Linked Active-Module Docked Net Balance Pill */}
                       <motion.button
                         type="button"
-                        aria-label="Toggle live balance summary"
+                        aria-label={headerContextLabel ? `${headerContextLabel} balance summary` : 'Toggle live balance summary'}
                         aria-expanded={islandExpanded}
                         style={{
                           opacity: islandExpanded ? 1 : dockedPillOpacity,
@@ -503,7 +515,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                           haptics.clickFallbackTap(e.detail);
                           setIslandExpanded((v) => !v);
                         }}
-                        className={`relative ios-liquid-glass-regular min-h-[40px] max-w-[108px] px-2.5 rounded-full text-[var(--ink)] items-center gap-1 text-xs font-semibold font-tabular shrink-0 whitespace-nowrap truncate will-change-transform ${
+                        className={`relative ios-liquid-glass-regular min-h-[38px] sm:min-h-[40px] max-w-[116px] sm:max-w-[144px] px-2.5 rounded-full text-[var(--ink)] items-center gap-1 text-[11.5px] sm:text-xs font-semibold font-tabular shrink-0 whitespace-nowrap truncate will-change-transform ${
                           isHeroDocked || islandExpanded ? 'inline-flex' : 'hidden'
                         }`}
                       >
@@ -599,7 +611,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                           className={`relative min-h-[34px] px-3.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors will-change-transform ${
                             isActive
                               ? 'text-[var(--brand-fg)]'
-                              : 'ios-glass-regular text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                              : 'ios-liquid-glass-thick text-[var(--ink-muted)] hover:text-[var(--ink)]'
                           }`}
                         >
                           {isActive && (
@@ -625,7 +637,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                       onEditPersonaModes();
                     }}
                     aria-label="Edit workspaces"
-                    className="min-h-[34px] px-3 rounded-full ios-glass-regular text-[11px] font-bold text-[var(--ink-muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0 transition will-change-transform"
+                    className="min-h-[34px] px-3 rounded-full ios-liquid-glass-thick text-[11px] font-bold text-[var(--ink-muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0 transition will-change-transform"
                   >
                     {copy.workspaces}
                   </motion.button>
@@ -698,6 +710,22 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                         : formatINR(gallaBalance)}
                   </p>
                 </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--ink-muted)] px-0.5">
+              <span>{headerContextLabel || (copy.isHindi ? 'सक्रिय सारांश' : 'Live Summary')}</span>
+              {activeFyLabel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap();
+                    onCycleFy?.();
+                  }}
+                  className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)]"
+                >
+                  {activeFyLabel}
+                </button>
               )}
             </div>
 

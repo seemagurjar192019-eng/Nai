@@ -73,14 +73,32 @@ import {
 import {
   AGRI_CHANGED_EVENT,
   AGRI_SUNLIGHT_STORAGE_KEY,
+  computeFarmSummary,
+  computeWorkerSummary,
   loadAgriState,
   saveAgriState,
 } from '@/lib/agriculture-store';
 import {
   INTEREST_LOANS_EVENT,
+  computeInterestPortfolioSummary,
+  filterLoansByFinancialYear,
   loadInterestLoans,
   saveInterestLoans,
 } from '@/lib/interest-store';
+import {
+  computeUnifiedAppPulse,
+  formatFinancialYearLabel,
+  getFinancialYearId,
+  isIsoDateInFinancialYear,
+  listAvailableFinancialYears,
+  projectAccountsForFinancialYear,
+  type FinancialYearId,
+} from '@/lib/fy-session';
+import { saveAndShareDocument } from '@/lib/native-permissions';
+import {
+  buildCompleteBahiPdfBase64,
+  buildInterestStatementPdfBase64,
+} from '@/lib/pdf-statement';
 import { getLastBackupAt, recordLastBackupAt } from '@/lib/security';
 import {
   GUEST_OWNER_ID,
@@ -222,7 +240,7 @@ import {
 } from './SecondaryViews';
 import { StaffAuditView } from './StaffAuditView';
 import { StockView } from './StockView';
-import { VoiceMunimSheet } from './voice/VoiceMunimSheet';
+import { VoiceMunimSheet, type VoiceTabContext } from './voice/VoiceMunimSheet';
 
 type NotifPrefsMap = Record<string, { read?: boolean; fav?: boolean }>;
 const APPEARANCE_PREF_KEY = 'ucred_appearance_pref_v1';
@@ -595,8 +613,215 @@ function BolBahiAppInner() {
   } = usePersonaGate(personaPrefs, activeAccounts, activeTransactions, showAllModes, language);
 
   const spatialMotion = useSpatialMotion(mainScrollRef);
-  const scopedCashflow = useMemo(() => computeNetCashflowSummary(scopedAccounts), [scopedAccounts]);
   const offlineSync = useOfflineSyncQueue(currentBusiness.id);
+
+  // Unified Single Source of Truth: reactive Interest & Agriculture slices + Financial Year session
+  const [interestLoans, setInterestLoans] = useState(() => loadInterestLoans());
+  const [agriState, setAgriState] = useState(() => loadAgriState());
+  const [selectedFyId, setSelectedFyId] = useState<FinancialYearId>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = window.sessionStorage.getItem('ucred_selected_fy_v1');
+        if (saved === 'all' || (saved && /^FY\d{4}-\d{2}$/.test(saved))) {
+          return saved as FinancialYearId;
+        }
+      } catch {
+        // Ignore sessionStorage errors
+      }
+    }
+    return getFinancialYearId();
+  });
+
+  const effectiveMainTab: MainTab =
+    mainTab === 'bills' && !capabilities.showGstBills
+      ? 'ledger'
+      : mainTab === 'stock' && !capabilities.showStock
+        ? 'ledger'
+        : mainTab === 'interest' && capabilities.focus !== 'personal'
+          ? 'ledger'
+          : mainTab === 'labour' && capabilities.focus !== 'mandi'
+            ? 'ledger'
+            : mainTab;
+
+  const currentFyId = getFinancialYearId();
+  const availableFys = useMemo(() => {
+    const isoDates: Array<string | undefined | null> = [
+      ...activeTransactions.map((t) =>
+        t.billDate || (typeof t.createdAt === 'string' ? t.createdAt : undefined)
+      ),
+      ...interestLoans
+        .filter((l) => l.businessId === currentBusiness.id || l.businessId === 'default')
+        .map((l) => l.startDate),
+      ...agriState.expenses.filter((e) => e.businessId === currentBusiness.id).map((e) => e.date),
+      ...agriState.sales.filter((s) => s.businessId === currentBusiness.id).map((s) => s.date),
+      ...agriState.workerEntries
+        .filter((w) => w.businessId === currentBusiness.id)
+        .map((w) => w.date),
+    ];
+    return listAvailableFinancialYears(isoDates);
+  }, [activeTransactions, interestLoans, agriState, currentBusiness.id]);
+
+  const activeFyId: FinancialYearId = availableFys.includes(selectedFyId)
+    ? selectedFyId
+    : currentFyId;
+  const fyLabel = formatFinancialYearLabel(activeFyId, language === 'hi', currentFyId);
+
+  const handleCycleFy = useCallback(() => {
+    if (availableFys.length <= 1) return;
+    const idx = availableFys.indexOf(activeFyId);
+    const nextFy = availableFys[(idx + 1) % availableFys.length];
+    setSelectedFyId(nextFy);
+    try {
+      window.sessionStorage.setItem('ucred_selected_fy_v1', nextFy);
+    } catch {
+      // Ignore storage error
+    }
+    haptics.select();
+    const nextLabel = formatFinancialYearLabel(nextFy, language === 'hi', currentFyId);
+    dispatchIslandToast({
+      kind: 'info',
+      title: language === 'hi' ? `सत्र: ${nextLabel}` : `Session: ${nextLabel}`,
+      subtitle:
+        nextFy === 'all'
+          ? language === 'hi'
+            ? 'शुरू से अब तक का पूरा रिकॉर्ड'
+            : 'Showing complete history · zero records hidden'
+          : language === 'hi'
+            ? 'पिछला शेष B/F साथ में · कोई एंट्री डिलीट नहीं'
+            : 'Prior B/F carried forward · zero entries deleted',
+    });
+  }, [availableFys, activeFyId, currentFyId, language]);
+
+  const fyLedger = useMemo(
+    () => projectAccountsForFinancialYear(scopedAccounts, scopedTransactions, activeFyId),
+    [scopedAccounts, scopedTransactions, activeFyId]
+  );
+
+  const scopedCashflow = useMemo(
+    () => computeNetCashflowSummary(fyLedger.accounts),
+    [fyLedger.accounts]
+  );
+
+  const bizInterestLoans = useMemo(
+    () =>
+      interestLoans.filter(
+        (l) => l.businessId === currentBusiness.id || l.businessId === 'default'
+      ),
+    [interestLoans, currentBusiness.id]
+  );
+
+  const fyInterestLoans = useMemo(
+    () => filterLoansByFinancialYear(interestLoans, activeFyId, currentBusiness.id),
+    [interestLoans, activeFyId, currentBusiness.id]
+  );
+
+  const interestSummary = useMemo(
+    () => computeInterestPortfolioSummary(fyInterestLoans),
+    [fyInterestLoans]
+  );
+
+  const bizAgriSlice = useMemo(() => {
+    const crops = agriState.crops.filter((c) => c.businessId === currentBusiness.id);
+    const expenses = agriState.expenses.filter(
+      (e) =>
+        e.businessId === currentBusiness.id &&
+        isIsoDateInFinancialYear(e.date, activeFyId)
+    );
+    const sales = agriState.sales.filter(
+      (s) =>
+        s.businessId === currentBusiness.id &&
+        isIsoDateInFinancialYear(s.date, activeFyId)
+    );
+    const workers = agriState.workers.filter((w) => w.businessId === currentBusiness.id);
+    const workerEntries = agriState.workerEntries.filter(
+      (we) =>
+        we.businessId === currentBusiness.id &&
+        isIsoDateInFinancialYear(we.date, activeFyId)
+    );
+    const farmSummary = computeFarmSummary(
+      crops,
+      expenses,
+      sales,
+      getLocalDateKey(),
+      workerEntries,
+      'active'
+    );
+    let labourUnpaidWages = 0;
+    let labourActiveAdvances = 0;
+    for (const w of workers) {
+      const ws = computeWorkerSummary(w.id, workerEntries);
+      labourUnpaidWages += ws.unpaidWages;
+      labourActiveAdvances += ws.activeAdvance;
+    }
+    return {
+      crops,
+      expenses,
+      sales,
+      workers,
+      workerEntries,
+      farmSummary,
+      labourUnpaidWages: Math.round(labourUnpaidWages * 100) / 100,
+      labourActiveAdvances: Math.round(labourActiveAdvances * 100) / 100,
+    };
+  }, [agriState, currentBusiness.id, activeFyId]);
+
+  const unifiedPulse = useMemo(
+    () =>
+      computeUnifiedAppPulse({
+        activeFocus: capabilities.focus,
+        activeMainTab: effectiveMainTab,
+        hi: language === 'hi',
+        khataReceivable: scopedCashflow.totalReceivable,
+        khataPayable: scopedCashflow.totalPayable,
+        interestGivenDue: interestSummary.givenDue,
+        interestTakenDue: interestSummary.takenDue,
+        interestDailyNet: interestSummary.netDailyRate,
+        interestActiveCount: interestSummary.activeCount,
+        agriSpent: bizAgriSlice.farmSummary.totalSpent,
+        agriSold: bizAgriSlice.farmSummary.totalSold,
+        agriNetProfit: bizAgriSlice.farmSummary.netProfit,
+        agriActiveCrops: bizAgriSlice.farmSummary.activeCropCount,
+        labourUnpaidWages: bizAgriSlice.labourUnpaidWages,
+        labourActiveAdvances: bizAgriSlice.labourActiveAdvances,
+        labourWorkerCount: bizAgriSlice.workers.length,
+        partiesCount: activeAccounts.length,
+        transactionsCount: activeTransactions.length,
+        loansCount: bizInterestLoans.length,
+        cropsCount: bizAgriSlice.crops.filter((c) => !c.isSystemGeneral).length,
+        workersCount: bizAgriSlice.workers.length,
+        billsCount: activeBills.length,
+        stockCount: activeStockItems.length,
+      }),
+    [
+      capabilities.focus,
+      effectiveMainTab,
+      language,
+      scopedCashflow.totalReceivable,
+      scopedCashflow.totalPayable,
+      interestSummary,
+      bizAgriSlice,
+      activeAccounts.length,
+      activeTransactions.length,
+      bizInterestLoans.length,
+      activeBills.length,
+      activeStockItems.length,
+    ]
+  );
+
+  const activeVoiceContext: VoiceTabContext =
+    effectiveMainTab === 'interest'
+      ? 'interest'
+      : effectiveMainTab === 'labour'
+        ? 'labour'
+        : effectiveMainTab === 'collection' && capabilities.focus === 'mandi'
+          ? 'dealers'
+          : effectiveMainTab === 'bills'
+            ? 'bills'
+            : effectiveMainTab === 'stock'
+              ? 'stock'
+              : capabilities.focus === 'mandi'
+                ? 'agri'
+                : 'ledger';
 
   // Record genuine user searches into local recents after typing settles
   useEffect(() => {
@@ -678,15 +903,22 @@ function BolBahiAppInner() {
     };
   }, [ensureGuestDek, setPinUnlocked]);
 
-  // Track changes in Agriculture & Interest local stores so automatic Gmail backup stays current
+  // Track changes in Agriculture & Interest local stores so SOT header, diagnostics & Gmail backup stay current
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const bump = () => setBackupDataVersion((v) => v + 1);
-    window.addEventListener(AGRI_CHANGED_EVENT, bump);
-    window.addEventListener(INTEREST_LOANS_EVENT, bump);
+    const onAgriChanged = () => {
+      setAgriState(loadAgriState());
+      setBackupDataVersion((v) => v + 1);
+    };
+    const onInterestChanged = () => {
+      setInterestLoans(loadInterestLoans());
+      setBackupDataVersion((v) => v + 1);
+    };
+    window.addEventListener(AGRI_CHANGED_EVENT, onAgriChanged);
+    window.addEventListener(INTEREST_LOANS_EVENT, onInterestChanged);
     return () => {
-      window.removeEventListener(AGRI_CHANGED_EVENT, bump);
-      window.removeEventListener(INTEREST_LOANS_EVENT, bump);
+      window.removeEventListener(AGRI_CHANGED_EVENT, onAgriChanged);
+      window.removeEventListener(INTEREST_LOANS_EVENT, onInterestChanged);
     };
   }, []);
 
@@ -1575,6 +1807,59 @@ function BolBahiAppInner() {
     await rawExportJson();
     setBackupTick((t) => t + 1);
   }, [rawExportJson]);
+
+  const handleExportCompletePdf = useCallback(async () => {
+    const todayIso = getLocalDateKey();
+    const base64 = buildCompleteBahiPdfBase64({
+      business: currentBusiness,
+      accounts: fyLedger.accounts,
+      loans: fyInterestLoans,
+      crops: bizAgriSlice.crops,
+      expenses: bizAgriSlice.expenses,
+      sales: bizAgriSlice.sales,
+      workers: bizAgriSlice.workers,
+      workerEntries: bizAgriSlice.workerEntries,
+      fyLabel,
+      generatedDate: todayIso,
+    });
+    const safeBiz = (currentBusiness.name || 'Ucred').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const res = await saveAndShareDocument({
+      fileName: `${safeBiz}_Complete_Bahi_${activeFyId}_${todayIso}.pdf`,
+      content: base64,
+      isBase64: true,
+      mimeType: 'application/pdf',
+      title: `${currentBusiness.name} · ${fyLabel}`,
+      text: `Complete Bahi PDF Report (${fyLabel})`,
+    });
+    if (!res.success) {
+      throw new Error(res.error || 'Could not export PDF statement.');
+    }
+    recordLastBackupAt();
+    setBackupTick((t) => t + 1);
+  }, [currentBusiness, fyLedger.accounts, fyInterestLoans, bizAgriSlice, fyLabel, activeFyId]);
+
+  const handleExportInterestPdf = useCallback(async () => {
+    const todayIso = getLocalDateKey();
+    const base64 = buildInterestStatementPdfBase64({
+      businessName: resolveWorkspaceDisplayName(currentBusiness.name, 'personal', language),
+      upiId: currentBusiness.upiId || '',
+      loans: fyInterestLoans,
+      fyLabel,
+      refDateIso: todayIso,
+    });
+    const safeBiz = (currentBusiness.name || 'Ucred').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const res = await saveAndShareDocument({
+      fileName: `${safeBiz}_Byaj_Khata_${activeFyId}_${todayIso}.pdf`,
+      content: base64,
+      isBase64: true,
+      mimeType: 'application/pdf',
+      title: `Byaj Khata · ${fyLabel}`,
+      text: `Interest Book A4 Statement (${fyLabel})`,
+    });
+    if (!res.success) {
+      throw new Error(res.error || 'Could not export Byaj PDF.');
+    }
+  }, [currentBusiness.name, currentBusiness.upiId, language, fyInterestLoans, fyLabel, activeFyId]);
 
   const backupStatus = useMemo(() => {
     void backupTick;
@@ -2637,16 +2922,9 @@ function BolBahiAppInner() {
   }
 
   const selectedAccount = activeAccounts.find((a) => a.id === selectedAccountId) || null;
-  const effectiveMainTab: MainTab =
-    mainTab === 'bills' && !capabilities.showGstBills
-      ? 'ledger'
-      : mainTab === 'stock' && !capabilities.showStock
-        ? 'ledger'
-        : mainTab === 'interest' && capabilities.focus !== 'personal'
-          ? 'ledger'
-          : mainTab === 'labour' && capabilities.focus !== 'mandi'
-            ? 'ledger'
-            : mainTab;
+  const selectedProjectedAccount = selectedAccount
+    ? fyLedger.accounts.find((a) => a.id === selectedAccount.id) || selectedAccount
+    : null;
   const effectiveSecondaryRoute: SecondaryRoute | null =
     secondaryRoute === 'galla' && !capabilities.showGalla ? null : secondaryRoute;
 
@@ -2858,9 +3136,12 @@ function BolBahiAppInner() {
           searchOpen={searchOpen}
           searchQuery={searchQuery}
           unreadCount={unreadCount}
-          netBalance={scopedCashflow.netCashflow}
-          totalReceivable={scopedCashflow.totalReceivable}
-          totalPayable={scopedCashflow.totalPayable}
+          netBalance={unifiedPulse.headerNetBalance}
+          totalReceivable={unifiedPulse.headerReceivable}
+          totalPayable={unifiedPulse.headerPayable}
+          headerContextLabel={unifiedPulse.headerContextLabel}
+          activeFyLabel={fyLabel}
+          onCycleFy={handleCycleFy}
           gallaBalance={gallaPulse.cashDrawerBalance}
           capabilities={capabilities}
           personaPrefs={personaPrefs}
@@ -3003,11 +3284,19 @@ function BolBahiAppInner() {
         {((effectiveMainTab === 'ledger' && capabilities.focus !== 'mandi') ||
           Boolean(effectiveSecondaryRoute)) && (
           <CashKhataFeed
-            accounts={scopedAccounts}
-            transactions={scopedTransactions}
+            accounts={fyLedger.accounts}
+            transactions={fyLedger.transactions}
             stockItems={activeStockItems}
             cashbookEntries={capabilities.showGalla ? activeCashbookEntries : []}
             language={language}
+            fyLabel={fyLabel}
+            onCycleFy={handleCycleFy}
+            openingBalanceByAccountId={fyLedger.openingBalanceByAccountId}
+            openingBalanceSummary={{
+              receivable: fyLedger.totalOpeningReceivable,
+              payable: fyLedger.totalOpeningPayable,
+              count: fyLedger.accountsWithOpeningCount,
+            }}
             searchQuery={searchQuery}
             isSearchActive={searchOpen}
             gallaPulse={gallaPulse}
@@ -3339,6 +3628,11 @@ function BolBahiAppInner() {
               <InterestView
                 accounts={scopedAccounts}
                 language={language}
+                activeFyId={activeFyId}
+                fyLabel={fyLabel}
+                onCycleFy={handleCycleFy}
+                businessName={resolveWorkspaceDisplayName(currentBusiness.name, 'personal', language)}
+                upiId={currentBusiness.upiId || ''}
                 onOpenVoice={() => {
                   setVoicePrefillName('');
                   setVoiceCounterMode(false);
@@ -3356,15 +3650,17 @@ function BolBahiAppInner() {
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             >
               <AccountSummaryView
-                accounts={scopedAccounts}
-                transactions={scopedTransactions}
+                accounts={fyLedger.accounts}
+                transactions={fyLedger.transactions}
                 language={language}
                 showBackButton={false}
                 isPersonal={capabilities.focus === 'personal'}
                 isAgriculture={capabilities.focus === 'mandi'}
+                fyLabel={fyLabel}
                 onBack={() => setMainTab('ledger')}
                 onExportJson={handleExportJson}
                 onExportCsv={handleExportCsv}
+                onExportCompletePdf={handleExportCompletePdf}
               />
             </motion.div>
           )}
@@ -3477,6 +3773,10 @@ function BolBahiAppInner() {
                 }}
                 onExportCsv={handleExportCsv}
                 onExportJson={handleExportJson}
+                onExportCompletePdf={handleExportCompletePdf}
+                onExportInterestPdf={handleExportInterestPdf}
+                diagnostics={unifiedPulse}
+                fyLabel={fyLabel}
                 onRestoreJson={handleRestoreJson}
                 onClearAll={handleClearWorkspaceData}
                 onDeleteAccount={handleDeleteAccount}
@@ -3507,14 +3807,16 @@ function BolBahiAppInner() {
             <div className="w-full max-w-[560px] flex-1 min-h-0 flex flex-col">
               <PartyStatementView
               key={selectedAccount.id}
-              account={selectedAccount}
-              allAccounts={scopedAccounts}
+              account={selectedProjectedAccount || selectedAccount}
+              allAccounts={fyLedger.accounts}
               business={currentBusiness}
               language={language}
               capabilities={capabilities}
               hideBalance={hideBalance}
               onToggleHideBalance={() => setHideBalance((v) => !v)}
-              transactions={activeTransactions.filter((tx) => tx.accountId === selectedAccount.id)}
+              transactions={fyLedger.transactions.filter((tx) => tx.accountId === selectedAccount.id)}
+              fyLabel={fyLabel}
+              openingBalance={fyLedger.openingBalanceByAccountId[selectedAccount.id] || 0}
               onBack={() => setSelectedAccountId(null)}
               onOpenParchiScanner={
                 capabilities.focus === 'personal' ? undefined : () => setParchiScannerOpen(true)
@@ -3809,6 +4111,10 @@ function BolBahiAppInner() {
                   }}
                   onExportCsv={handleExportCsv}
                   onExportJson={handleExportJson}
+                  onExportCompletePdf={handleExportCompletePdf}
+                  onExportInterestPdf={handleExportInterestPdf}
+                  diagnostics={unifiedPulse}
+                  fyLabel={fyLabel}
                   onRestoreJson={handleRestoreJson}
                   onClearAll={handleClearWorkspaceData}
                   onDeleteAccount={handleDeleteAccount}
@@ -3870,7 +4176,13 @@ function BolBahiAppInner() {
               )}
 
               {effectiveSecondaryRoute === 'help-support' && (
-                <HelpSupportView language={language} onBack={() => setSecondaryRoute(null)} />
+                <HelpSupportView
+                  language={language}
+                  diagnostics={unifiedPulse}
+                  fyLabel={fyLabel}
+                  onExportCompletePdf={handleExportCompletePdf}
+                  onBack={() => setSecondaryRoute(null)}
+                />
               )}
             </div>
           </motion.div>
@@ -4046,6 +4358,7 @@ function BolBahiAppInner() {
         prefillCustomerName={voicePrefillName}
         initialCounterMode={voiceCounterMode}
         personaAdaptation={personaAdaptation}
+        activeTabContext={activeVoiceContext}
         allowBills={capabilities.showGstBills}
         onClose={() => {
           setVoiceModalOpen(false);

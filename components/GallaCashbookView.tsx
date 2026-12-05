@@ -15,12 +15,15 @@ import {
   Trash2,
   TrendingDown,
   TrendingUp,
+  Users,
   Wallet,
   X,
+  AlertTriangle,
 } from 'lucide-react';
 import { useBackStack } from '@/hooks/useBackStack';
 import { formatDateTime, formatINR, getLocalDateKey } from '@/lib/i18n';
 import { computeDailyGallaPulse } from '@/lib/ucred-intelligence';
+import { checkGallaDeficitWarning } from '@/lib/ux-helpers';
 import type {
   BillDocument,
   CashbookEntry,
@@ -84,6 +87,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
   const [entryDate, setEntryDate] = useState(todayStr);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const [confirmDeficit, setConfirmDeficit] = useState(false);
   const [showDenomSheet, setShowDenomSheet] = useState(false);
   const [denomCounts, setDenomCounts] = useState<Record<number, string>>({
     500: '',
@@ -138,6 +142,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
     setNote('');
     setEntryDate(todayStr);
     setFormError('');
+    setConfirmDeficit(false);
   };
 
   const handleSave = async () => {
@@ -148,6 +153,15 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
       setFormError('Enter an amount greater than ₹0.');
       return;
     }
+    if (modalType === 'outflow' && mode === 'cash') {
+      const deficit = checkGallaDeficitWarning(pulse.cashDrawerBalance, num, mode);
+      if (deficit.isDeficit && !confirmDeficit) {
+        setFormError(`Warning: Outflow exceeds physical cash drawer balance (Deficit: ₹${deficit.deficitAmount.toLocaleString('en-IN')}). Tap Save again to proceed anyway.`);
+        setConfirmDeficit(true);
+        return;
+      }
+    }
+    setConfirmDeficit(false);
     setSaving(true);
     try {
       const nowTime = new Date().toTimeString().slice(0, 8);
@@ -658,6 +672,24 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
             })}
           </div>
 
+          {/* Drawer Reconciliation Variance */}
+          <div className="p-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] flex items-center justify-between text-xs font-tabular">
+            <div>
+              <span className="text-[var(--ink-muted)] block text-[10px]">Expected Drawer Cash</span>
+              <span className="font-bold text-[var(--ink)]">{formatINR(pulse.cashDrawerBalance)}</span>
+            </div>
+            <div className="text-right">
+              <span className="text-[var(--ink-muted)] block text-[10px]">Variance (अंतर)</span>
+              {(() => {
+                const diff = denomTotal - pulse.cashDrawerBalance;
+                if (denomTotal === 0) return <span className="font-medium text-[var(--ink-muted)]">Not Counted</span>;
+                if (Math.abs(diff) < 1) return <span className="font-bold text-[var(--debit-green)]">Matched (₹0) ✓</span>;
+                if (diff > 0) return <span className="font-bold text-[var(--debit-green)]">Surplus +₹{diff.toLocaleString('en-IN')}</span>;
+                return <span className="font-bold text-[var(--credit-red)]">Deficit -₹{Math.abs(diff).toLocaleString('en-IN')}</span>;
+              })()}
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
@@ -699,6 +731,37 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
               {denomPosting ? 'Posting...' : 'Post as Opening Cash'}
             </button>
           </div>
+
+          {/* Shift Handover Sign-off */}
+          {denomTotal > 0 && (
+            <button
+              type="button"
+              disabled={denomPosting}
+              onClick={async () => {
+                setDenomPosting(true);
+                try {
+                  const diff = denomTotal - pulse.cashDrawerBalance;
+                  const varStr = diff >= 0 ? `+₹${diff}` : `-₹${Math.abs(diff)}`;
+                  await onAddEntry({
+                    entryType: 'inflow',
+                    mode: 'cash',
+                    category: 'Opening Cash',
+                    amount: denomTotal,
+                    note: `Shift Handover by ${activeOperatorName || 'Staff'} · Counted ₹${denomTotal} (Var: ${varStr})`,
+                    entryDate: new Date().toISOString(),
+                  });
+                  haptics.success();
+                  setShowDenomSheet(false);
+                } finally {
+                  setDenomPosting(false);
+                }
+              }}
+              className="w-full min-h-[42px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition"
+            >
+              <Users className="w-4 h-4 text-[var(--brand)]" />
+              <span>Sign Off Staff Shift Handover</span>
+            </button>
+          )}
         </div>
       </DetentSheetOverlay>
     </div>

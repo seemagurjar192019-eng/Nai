@@ -343,6 +343,10 @@ export function parseUnifiedDeviceBackup(raw: unknown): UcredUnifiedBackupSnapsh
     sales: Array.isArray(agriRaw.sales) ? agriRaw.sales : [],
     workers: Array.isArray(agriRaw.workers) ? agriRaw.workers : [],
     workerEntries: Array.isArray(agriRaw.workerEntries) ? agriRaw.workerEntries : [],
+    mandiRates: Array.isArray(agriRaw.mandiRates) ? agriRaw.mandiRates : [],
+    machineLogs: Array.isArray(agriRaw.machineLogs) ? agriRaw.machineLogs : [],
+    docRecords: Array.isArray(agriRaw.docRecords) ? agriRaw.docRecords : [],
+    inputBatches: Array.isArray(agriRaw.inputBatches) ? agriRaw.inputBatches : [],
   };
 
   return {
@@ -356,13 +360,49 @@ export function parseUnifiedDeviceBackup(raw: unknown): UcredUnifiedBackupSnapsh
   };
 }
 
+function getRecordTimestampMs(item: unknown): number {
+  if (!item || typeof item !== 'object') return 0;
+  const rec = item as Record<string, unknown>;
+  const candidates = [
+    rec.updatedAt,
+    rec.lastActivityAt,
+    rec.createdAt,
+    rec.billDate,
+    rec.entryDate,
+    rec.paymentDate,
+    rec.startDate,
+    rec.date,
+  ];
+  for (const val of candidates) {
+    if (!val) continue;
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string') {
+      const ms = Date.parse(val);
+      if (Number.isFinite(ms)) return ms;
+    }
+    if (typeof val === 'object' && val !== null && 'seconds' in val) {
+      const sec = Number((val as { seconds?: unknown }).seconds);
+      if (Number.isFinite(sec)) return sec * 1000;
+    }
+  }
+  return 0;
+}
+
 function mergeById<T extends { id: string }>(primary: T[], secondary: T[]): T[] {
   const map = new Map<string, T>();
   for (const item of secondary) {
     if (item && item.id) map.set(item.id, item);
   }
   for (const item of primary) {
-    if (item && item.id) map.set(item.id, item);
+    if (!item || !item.id) continue;
+    const existing = map.get(item.id);
+    if (!existing) {
+      map.set(item.id, item);
+      continue;
+    }
+    const tsPrimary = getRecordTimestampMs(item);
+    const tsSecondary = getRecordTimestampMs(existing);
+    map.set(item.id, tsSecondary > tsPrimary ? existing : item);
   }
   return Array.from(map.values());
 }
@@ -413,6 +453,10 @@ export function mergeUnifiedDeviceSnapshots(
       sales: mergeById(localSnap.agriState.sales, remoteSnap.agriState.sales),
       workers: mergeById(localSnap.agriState.workers, remoteSnap.agriState.workers),
       workerEntries: mergeById(localSnap.agriState.workerEntries, remoteSnap.agriState.workerEntries),
+      mandiRates: mergeById(localSnap.agriState.mandiRates || [], remoteSnap.agriState.mandiRates || []),
+      machineLogs: mergeById(localSnap.agriState.machineLogs || [], remoteSnap.agriState.machineLogs || []),
+      docRecords: mergeById(localSnap.agriState.docRecords || [], remoteSnap.agriState.docRecords || []),
+      inputBatches: mergeById(localSnap.agriState.inputBatches || [], remoteSnap.agriState.inputBatches || []),
     },
     personaPrefs: normalizePersonaPrefs({
       onboarded: localSnap.personaPrefs.onboarded || remoteSnap.personaPrefs.onboarded,

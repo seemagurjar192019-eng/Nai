@@ -543,6 +543,48 @@ export function buildUpiUri(upiId: string, shopName: string, amount?: number): s
   return `upi://pay?${params.toString()}`;
 }
 
+export type ReminderTone = 'friendly' | 'gentle' | 'firm';
+
+export function buildTieredReminderMessage(params: {
+  customerName: string;
+  amount: number;
+  shopName: string;
+  upiId?: string;
+  tone?: ReminderTone;
+  language: LanguageCode;
+  includeReplyAck?: boolean;
+}): string {
+  const amtText = formatINR(Math.abs(params.amount));
+  const tone: ReminderTone = params.tone || 'gentle';
+  const isHi = normalizeLanguageCode(params.language) === 'hi';
+  const upiLink = params.upiId
+    ? `\nUPI (${params.upiId}): ${buildUpiUri(params.upiId, params.shopName, Math.abs(params.amount))}`
+    : '';
+  const ackPrompt = params.includeReplyAck
+    ? isHi
+      ? '\n\nकृपया हिसाब सही होने पर इस मैसेज का जवाब "OK" या "स्वीकार है" लिखकर दें।'
+      : '\n\nPlease reply "OK" or "Sweekar Hai" to confirm this balance.'
+    : '';
+
+  if (isHi) {
+    if (tone === 'friendly') {
+      return `नमस्ते ${params.customerName} जी 🙏, ${params.shopName} की तरफ से स्नेहपूर्ण याद: आपका कुल ${amtText} बाकी है। सुविधा अनुसार जमा करें। धन्यवाद!${upiLink}${ackPrompt}`;
+    }
+    if (tone === 'firm') {
+      return `आवश्यक सूचना (${params.shopName}): ${params.customerName} जी, आपका ${amtText} बकाया काफी समय से लंबित है। कृपया जल्द से जल्द भुगतान करें अन्यथा खाता बंद/आगे की कार्यवाही की जाएगी।${upiLink}${ackPrompt}`;
+    }
+    return `नमस्ते ${params.customerName} जी, ${params.shopName} पर आपका ${amtText} बाकी है। कृपया समय पर भुगतान करें। धन्यवाद!${upiLink}${ackPrompt}`;
+  }
+
+  if (tone === 'friendly') {
+    return `Hi ${params.customerName}, warm reminder from ${params.shopName}: your balance is ${amtText}. Kindly pay when convenient. Thanks!${upiLink}${ackPrompt}`;
+  }
+  if (tone === 'firm') {
+    return `FINAL REMINDER (${params.shopName}): Dear ${params.customerName}, ${amtText} is overdue on your account. Kindly settle immediately to avoid escalation or hold on credit.${upiLink}${ackPrompt}`;
+  }
+  return `Hello ${params.customerName}, a payment of ${amtText} is pending at ${params.shopName}. Kindly settle at your convenience. Thank you!${upiLink}${ackPrompt}`;
+}
+
 export function buildReminderMessage(params: {
   customerName: string;
   amount: number;
@@ -550,14 +592,21 @@ export function buildReminderMessage(params: {
   upiId?: string;
   language: LanguageCode;
 }): string {
-  const amtText = formatINR(Math.abs(params.amount));
-  const upiLink = params.upiId
-    ? `\nUPI (${params.upiId}): ${buildUpiUri(params.upiId, params.shopName, Math.abs(params.amount))}`
-    : '';
-  if (normalizeLanguageCode(params.language) === 'hi') {
-    return `नमस्ते ${params.customerName} जी, ${params.shopName} पर आपका ${amtText} बाकी है। कृपया समय पर भुगतान करें। धन्यवाद!${upiLink}`;
-  }
-  return `Hello ${params.customerName}, a payment of ${amtText} is pending at ${params.shopName}. Kindly settle at your convenience. Thank you!${upiLink}`;
+  return buildTieredReminderMessage({ ...params, tone: 'gentle' });
+}
+
+export function buildSmsUrl(phone: string, text: string): string {
+  const digits = phone.replace(/\D/g, '').replace(/^0+/, '');
+  const cleanPhone =
+    digits.length === 10
+      ? `+91${digits}`
+      : digits.length === 12 && digits.startsWith('91')
+        ? `+${digits}`
+        : digits;
+  const sep = '?';
+  return cleanPhone
+    ? `sms:${cleanPhone}${sep}body=${encodeURIComponent(text)}`
+    : `sms:${sep}body=${encodeURIComponent(text)}`;
 }
 
 export function buildWhatsAppUrl(phone: string, text: string): string {

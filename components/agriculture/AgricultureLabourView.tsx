@@ -1390,13 +1390,13 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
     <div className="space-y-4 pb-32 pt-1">
       {/* Summary Card */}
       <div className="rounded-[26px] ios27-ceramic-tile p-5 space-y-4">
-        <div className="flex items-start justify-between gap-2.5">
-          <div>
-            <p className="text-xs font-medium text-[var(--ink-muted)]">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium text-[var(--ink-muted)] truncate">
               {copy.labour} · {directoryTotals.workerCount}{' '}
               {hi ? copy.labour : directoryTotals.workerCount === 1 ? 'Worker' : 'Workers'}
             </p>
-            <p className="font-display text-xl font-extrabold text-[var(--ink)] mt-1">
+            <p className="font-display text-lg sm:text-xl font-extrabold text-[var(--ink)] mt-0.5 truncate">
               {hi ? 'मजदूरी व पेशगी' : 'Wages & Advances'}
             </p>
           </div>
@@ -1411,9 +1411,9 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                   haptics.clickFallbackTap(e.detail);
                   openBulkAttendanceModal();
                 }}
-                className="min-h-[42px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap will-change-transform"
+                className="min-h-[38px] px-2.5 sm:px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap will-change-transform"
               >
-                <Users className="w-3.5 h-3.5" strokeWidth={1.6} />
+                <Users className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
                 <span>{hi ? 'हाज़िरी' : 'Attendance'}</span>
               </motion.button>
             )}
@@ -1426,9 +1426,9 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                 haptics.clickFallbackTap(e.detail);
                 openAddWorkerModal();
               }}
-              className="min-h-[42px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap tactile-key-primary will-change-transform"
+              className="min-h-[38px] px-3 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap tactile-key-primary will-change-transform"
             >
-              <Plus className="w-4 h-4" strokeWidth={1.6} />
+              <Plus className="w-4 h-4 shrink-0" strokeWidth={1.6} />
               <span>{copy.add}</span>
             </motion.button>
           </div>

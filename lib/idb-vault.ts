@@ -195,6 +195,36 @@ export async function idbPutBillImage(imageId: string, dataUrl: string): Promise
   }
 }
 
+export const IDB_MEDIA_PREFIX = 'idb://media/';
+
+/**
+ * Offloads large base64 data URLs (bill photos, Girvi collateral, Khasra docs) into IndexedDB
+ * so localStorage/state snapshots stay lightweight. Returns original value if IDB unavailable.
+ */
+export async function saveMediaDataUrlToIdb(
+  dataUrl: string,
+  idHint?: string
+): Promise<string> {
+  const clean = String(dataUrl || '').trim();
+  if (!clean) return '';
+  if (clean.startsWith(IDB_MEDIA_PREFIX)) return clean;
+  if (!clean.startsWith('data:') || !isIndexedDbAvailable()) return clean;
+  const mediaId = `media_${idHint || `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`}`;
+  const ok = await idbPutBillImage(mediaId, clean);
+  return ok ? `${IDB_MEDIA_PREFIX}${mediaId}` : clean;
+}
+
+export async function resolveMediaDataUrl(
+  refOrDataUrl: string | undefined | null
+): Promise<string> {
+  const clean = String(refOrDataUrl || '').trim();
+  if (!clean) return '';
+  if (!clean.startsWith(IDB_MEDIA_PREFIX)) return clean;
+  const mediaId = clean.slice(IDB_MEDIA_PREFIX.length);
+  if (!mediaId) return '';
+  return (await idbGetBillImage(mediaId)) || '';
+}
+
 export async function idbGetBillImage(imageId: string): Promise<string | null> {
   if (!isIndexedDbAvailable() || !imageId) return null;
   let db: IDBDatabase | null = null;

@@ -12,6 +12,15 @@ import type {
   TxDirection,
 } from '@/types';
 
+export type VoiceTabContext =
+  | 'ledger'
+  | 'interest'
+  | 'labour'
+  | 'dealers'
+  | 'agri'
+  | 'bills'
+  | 'stock';
+
 export interface VoiceMunimSheetProps {
   open: boolean;
   language: LanguageCode;
@@ -22,6 +31,7 @@ export interface VoiceMunimSheetProps {
   defaultKind?: AccountKind;
   initialCounterMode?: boolean;
   personaAdaptation?: PersonaAdaptation;
+  activeTabContext?: VoiceTabContext;
   allowBills?: boolean;
   onClose: () => void;
   onOpenAccount: (account: LedgerAccount) => void;
@@ -50,12 +60,14 @@ export interface VoiceMunimSheetProps {
  */
 export const VoiceMunimSheet: React.FC<VoiceMunimSheetProps> = ({
   allowBills = true,
+  activeTabContext = 'ledger',
   onCreateBillFromVoice,
   ...rest
 }) => {
   return (
     <VoiceEntryModal
       {...rest}
+      activeTabContext={activeTabContext}
       allowBills={allowBills}
       onCreateBillFromVoice={allowBills ? onCreateBillFromVoice : undefined}
     />

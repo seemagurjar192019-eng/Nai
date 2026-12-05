@@ -52,6 +52,7 @@ import {
   filterAndSuggestAccounts,
   type KeypadKey,
 } from '@/lib/ucred-intelligence';
+import { computeFilterAdaptiveLedgerHero } from '@/lib/fy-session';
 import { findRecentDuplicateTransaction } from '@/lib/duplicate-guard';
 import { computeOverdueAgingBuckets } from '@/lib/vyaaj-interest';
 import { useBackStack } from '@/hooks/useBackStack';
@@ -108,6 +109,10 @@ export interface CashKhataFeedProps {
   backupNeeded?: boolean;
   isOffline?: boolean;
   pendingSyncCount?: number;
+  fyLabel?: string;
+  onCycleFy?: () => void;
+  openingBalanceByAccountId?: Record<string, number>;
+  openingBalanceSummary?: { receivable: number; payable: number; count: number } | null;
   onExportBackup?: () => void;
   onToggleHideBalance: () => void;
   onToggleShowAllModes?: () => void;
@@ -191,6 +196,10 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
   backupNeeded = false,
   isOffline = false,
   pendingSyncCount = 0,
+  fyLabel,
+  onCycleFy,
+  openingBalanceByAccountId,
+  openingBalanceSummary,
   onExportBackup,
   onToggleHideBalance,
   onToggleShowAllModes,
@@ -378,6 +387,19 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
       isFuzzySuggestion: searchRes.isFuzzySuggestion,
     };
   }, [accounts, capabilities.focus, filterChip, personalFilter, searchQuery, sortBy, todayStr]);
+
+  const adaptiveHero = useMemo(
+    () =>
+      computeFilterAdaptiveLedgerHero({
+        allAccounts: accounts,
+        filteredAccounts,
+        activeFilterKey: capabilities.focus === 'personal' ? personalFilter : filterChip,
+        isPersonal: capabilities.focus === 'personal',
+        hi: copy.isHindi,
+        todayIso: todayStr,
+      }),
+    [accounts, filteredAccounts, capabilities.focus, personalFilter, filterChip, copy.isHindi, todayStr]
+  );
 
   const duplicateNameCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -630,6 +652,10 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
           <div className="space-y-3 lg:col-span-5 lg:sticky lg:top-2">
             <HeroBalanceCard
               cashflow={cashflow}
+              adaptiveHero={adaptiveHero}
+              fyLabel={fyLabel}
+              onCycleFy={onCycleFy}
+              openingBalanceSummary={openingBalanceSummary}
               partyCount={accounts.length}
               cashDrawerBalance={gallaPulse.cashDrawerBalance + gallaPulse.upiBankBalance}
               todayInflow={gallaPulse.todayInflow}
@@ -1185,6 +1211,11 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                           } else {
                             disambiguator = `#${nextOrd}`;
                           }
+                        }
+                        const openingBf = openingBalanceByAccountId?.[acc.id] || 0;
+                        if (openingBf !== 0) {
+                          const bfHint = `B/F ${formatINR(Math.abs(openingBf))}`;
+                          disambiguator = disambiguator ? `${disambiguator} · ${bfHint}` : bfHint;
                         }
                         return (
                           <PartyLedgerCard

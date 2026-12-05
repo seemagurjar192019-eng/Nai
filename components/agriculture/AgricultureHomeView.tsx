@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Clock,
   Edit3,
+  FileText,
   FlaskConical,
   Home,
   Plus,
@@ -80,8 +81,10 @@ import {
   formatINR,
   formatINRCompact,
   getAppCopy,
+  getLocalDateKey,
 } from '@/lib/i18n';
-import { openExternalNativeUrl } from '@/lib/native-permissions';
+import { openExternalNativeUrl, saveAndShareDocument } from '@/lib/native-permissions';
+import { buildCompleteBahiPdfBase64 } from '@/lib/pdf-statement';
 import type { AccountKind, LanguageCode, LedgerAccount, TxDirection } from '@/types';
 import { haptics } from '@/utils/haptics';
 import { useBackStack } from '@/hooks/useBackStack';
@@ -2577,18 +2580,99 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
   // =========================================================================
   // MAIN HOME VIEW (SUMMARY CARD + REMINDERS + FILTER PILLS + CROP LIST)
   // =========================================================================
-  const heroProfitPositive = farmSummary.ownerNetProfit >= 0;
+  const displayedHeroSummary = (() => {
+    if (homeFilter === 'active' && !searchQuery.trim()) {
+      return {
+        label: hi ? 'फसल' : farmSummary.activeCropCount === 1 ? 'Active Crop' : 'Active Crops',
+        count: farmSummary.activeCropCount,
+        totalSpent: farmSummary.totalSpent,
+        totalSold: farmSummary.totalSold,
+        ownerNetProfit: farmSummary.ownerNetProfit,
+      };
+    }
+    let spent = 0;
+    let sold = 0;
+    let net = 0;
+    for (const c of filteredCrops) {
+      const s = computeCropSummary(
+        c,
+        businessExpenses,
+        businessSales,
+        todayIso,
+        businessWorkerEntries
+      );
+      spent += s.totalSpent;
+      sold += s.totalSold;
+      net += s.ownerProfitShare ?? s.netProfit;
+    }
+    const labelMap: Record<HomeFilterPill, string> = {
+      active: hi ? 'फसल' : 'Active Crops',
+      due: hi ? 'अलर्ट वाली फसल' : 'Alert Crops',
+      profitable: hi ? 'मुनाफे वाली फसल' : 'Profitable Crops',
+      archived: hi ? 'पिछले सीजन' : 'Past Seasons',
+    };
+    return {
+      label: labelMap[homeFilter],
+      count: filteredCrops.length,
+      totalSpent: Math.round(spent * 100) / 100,
+      totalSold: Math.round(sold * 100) / 100,
+      ownerNetProfit: Math.round(net * 100) / 100,
+    };
+  })();
+
+  const handleExportFarmPdf = async () => {
+    haptics.tap();
+    const base64 = buildCompleteBahiPdfBase64({
+      business: {
+        id: businessId,
+        ownerId: businessId,
+        name: farmName,
+        phone: '',
+        gstNumber: '',
+        businessType: 'agriculture',
+        category: 'mandi',
+        address: '',
+        email: '',
+        about: '',
+        upiId: '',
+        createdAt: '',
+      },
+      accounts,
+      loans: [],
+      crops: businessCrops,
+      expenses: businessExpenses,
+      sales: businessSales,
+      workers: businessWorkers,
+      workerEntries: businessWorkerEntries,
+      fyLabel: homeFilter === 'archived' ? 'Past Seasons' : 'Active Farm Seasons',
+      generatedDate: getLocalDateKey(),
+    });
+    if (!base64) {
+      showToast('Could not generate PDF');
+      return;
+    }
+    const res = await saveAndShareDocument({
+      fileName: 'ucred-farm-report.pdf',
+      content: base64,
+      isBase64: true,
+      mimeType: 'application/pdf',
+      title: `${farmName} · Agriculture Statement`,
+      text: 'Farm crop expenses, harvest sales, and labour report',
+    });
+    showToast(res.success ? 'Farm PDF saved' : res.error || 'Could not save Farm PDF');
+  };
+
+  const heroProfitPositive = displayedHeroSummary.ownerNetProfit >= 0;
 
   return (
     <div className="space-y-4 pb-32 pt-1">
       {/* TOP FARM SUMMARY CARD */}
       <div className="rounded-[26px] ios27-ceramic-tile p-5 space-y-4">
-        <div className="flex items-start justify-between gap-2.5">
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-[var(--ink-muted)] truncate">
-              {farmSummary.activeCropCount}{' '}
-              {hi ? 'फसल' : farmSummary.activeCropCount === 1 ? 'Active Crop' : 'Active Crops'}
-              {farmSummary.totalAreaBighaEquiv > 0
+        <div className="flex flex-wrap items-start justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium text-[var(--ink-muted)] leading-snug">
+              {displayedHeroSummary.count} {displayedHeroSummary.label}
+              {homeFilter === 'active' && farmSummary.totalAreaBighaEquiv > 0
                 ? ` · ${farmSummary.totalAreaBighaEquiv}`
                 : ''}
             </p>
@@ -2604,8 +2688,8 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                   <>
                     {heroProfitPositive ? '+' : '-'}
                     <OdometerNumber
-                      value={Math.abs(farmSummary.ownerNetProfit)}
-                      compact={Math.abs(farmSummary.ownerNetProfit) >= 100000}
+                      value={Math.abs(displayedHeroSummary.ownerNetProfit)}
+                      compact={Math.abs(displayedHeroSummary.ownerNetProfit) >= 100000}
                     />
                   </>
                 )}
@@ -2616,7 +2700,18 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 min-[390px]:gap-1.5 shrink-0">
+            <motion.button
+              whileTap={{ scale: 0.965 }}
+              transition={SNAPPY_SPRING}
+              type="button"
+              onClick={() => void handleExportFarmPdf()}
+              aria-label="Export Farm PDF Report"
+              title="Export Farm PDF Report"
+              className="w-9 h-9 min-[390px]:w-10 min-[390px]:h-10 rounded-full flex items-center justify-center border bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink)] transition will-change-transform"
+            >
+              <FileText className="w-4 h-4" strokeWidth={1.6} />
+            </motion.button>
             {onToggleSunlightMode && (
               <motion.button
                 whileTap={{ scale: 0.965 }}
@@ -2629,7 +2724,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 }}
                 aria-label={copy.sunlightMode}
                 title={copy.sunlightMode}
-                className={`min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center border transition will-change-transform ${
+                className={`w-9 h-9 min-[390px]:w-10 min-[390px]:h-10 rounded-full flex items-center justify-center border transition will-change-transform ${
                   sunlightMode
                     ? 'bg-amber-400 text-black border-amber-500'
                     : 'bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink)]'
@@ -2647,9 +2742,9 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 haptics.clickFallbackTap(e.detail);
                 openAddCropModal();
               }}
-              className="min-h-[42px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap shrink-0 tactile-key-primary will-change-transform"
+              className="min-h-[38px] min-[390px]:min-h-[40px] px-2.5 min-[390px]:px-3 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-xs inline-flex items-center gap-1 whitespace-nowrap shrink-0 tactile-key-primary will-change-transform"
             >
-              <Plus className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+              <Plus className="w-3.5 h-3.5 min-[390px]:w-4 min-[390px]:h-4 shrink-0" strokeWidth={1.6} />
               <span>{hi ? 'फसल जोड़ें' : 'Add Crop'}</span>
             </motion.button>
           </div>
@@ -2662,9 +2757,9 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
             </p>
             <p className="text-base font-extrabold text-[var(--credit-red)] mt-0.5 truncate">
               <OdometerNumber
-                value={farmSummary.totalSpent}
+                value={displayedHeroSummary.totalSpent}
                 hidden={hideBalance}
-                compact={farmSummary.totalSpent >= 100000}
+                compact={displayedHeroSummary.totalSpent >= 100000}
               />
             </p>
           </div>
@@ -2674,9 +2769,9 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
             </p>
             <p className="text-base font-extrabold text-[var(--debit-green)] mt-0.5 truncate">
               <OdometerNumber
-                value={farmSummary.totalSold}
+                value={displayedHeroSummary.totalSold}
                 hidden={hideBalance}
-                compact={farmSummary.totalSold >= 100000}
+                compact={displayedHeroSummary.totalSold >= 100000}
               />
             </p>
           </div>
@@ -2751,7 +2846,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
       <SegmentedGlassStrip
         ariaLabel="Filter crops"
         items={[
-          { id: 'active', label: hi ? 'सभी' : 'Active Crops' },
+          { id: 'active', label: hi ? 'सभी' : 'Active' },
           {
             id: 'due',
             label:
@@ -2773,7 +2868,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                   : `Past (${farmSummary.archivedCropCount})`
                 : hi
                   ? 'पुराना'
-                  : 'Past Seasons',
+                  : 'Past',
           },
         ]}
         activeId={homeFilter}

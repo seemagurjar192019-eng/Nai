@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   Bell,
@@ -62,6 +63,7 @@ import {
   resolveWorkspaceDisplayName,
   type PersonaCategoryId,
 } from '@/lib/persona';
+import type { UnifiedAppPulse } from '@/lib/fy-session';
 import { useBackStack } from '@/hooks/useBackStack';
 import {
   getLastBackupAt,
@@ -200,6 +202,10 @@ interface SettingsViewProps {
   onGetRecoveryKey?: () => Promise<string>;
   onExportCsv: () => Promise<void> | void;
   onExportJson: () => Promise<void> | void;
+  onExportCompletePdf?: () => Promise<void> | void;
+  onExportInterestPdf?: () => Promise<void> | void;
+  diagnostics?: UnifiedAppPulse;
+  fyLabel?: string;
   onRestoreJson: (file: File, options?: { mode?: 'merge' | 'replace' }) => Promise<void>;
   onClearAll: () => Promise<void>;
   onDeleteAccount: () => Promise<void>;
@@ -251,6 +257,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onGetRecoveryKey,
   onExportCsv,
   onExportJson,
+  onExportCompletePdf,
+  onExportInterestPdf,
+  diagnostics,
+  fyLabel,
   onRestoreJson,
   onClearAll,
   onDeleteAccount,
@@ -492,8 +502,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {isBackupSignedIn
                     ? `${isHi ? 'Gmail बैकअप' : 'Gmail Backup'}${maskedIdentity ? ` · ${maskedIdentity}` : ''}`
                     : isHi
-                      ? 'फोन में सेव · Gmail बैकअप जोड़ें'
-                      : 'Saved on Phone · Add Gmail Backup'}
+                      ? 'फोन में सेव · बैकअप बंद'
+                      : 'Local Vault · Backup Off'}
                 </p>
               </div>
 
@@ -599,12 +609,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {onChangeLanguage && (
         <div>
           <InsetSectionLabel>{copy.languageLabel}</InsetSectionLabel>
-          <section className="ios27-inset-group rounded-[24px] p-3.5 flex items-center justify-between gap-3">
-            <span className="flex items-center gap-3 min-w-0">
+          <section className="ios27-inset-group rounded-[24px] p-3 min-[390px]:p-3.5 flex items-center justify-between gap-2 min-[390px]:gap-3">
+            <span className="flex items-center gap-2.5 min-[390px]:gap-3 min-w-0">
               <span className="w-8 h-8 rounded-[9px] bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
                 <Globe className="w-4 h-4" strokeWidth={1.6} />
               </span>
-              <span className="text-sm font-semibold text-[var(--ink)] truncate">
+              <span className="text-[13px] min-[390px]:text-sm font-semibold text-[var(--ink)] whitespace-nowrap">
                 {isHi ? 'ऐप की भाषा' : 'App Language'}
               </span>
             </span>
@@ -632,7 +642,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       void onChangeLanguage(opt.id);
                       flash(opt.id === 'hi' ? 'भाषा: हिंदी' : 'Language: English');
                     }}
-                    className={`relative min-h-[34px] px-3 rounded-[10px] text-xs font-extrabold whitespace-nowrap transition-colors will-change-transform ${
+                    className={`relative min-h-[34px] px-2.5 min-[390px]:px-3 rounded-[10px] text-xs font-extrabold whitespace-nowrap transition-colors will-change-transform ${
                       active ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
                     }`}
                   >
@@ -907,6 +917,85 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </span>
             <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
           </button>
+
+          {onExportCompletePdf && (
+            <button
+              type="button"
+              disabled={busyAction === 'export-pdf'}
+              onClick={() => {
+                haptics.tap();
+                void runSafely(
+                  'export-pdf',
+                  async () => {
+                    await onExportCompletePdf();
+                    setLastBackupAtIso(recordLastBackupAt());
+                  },
+                  isHi ? 'PDF स्टेटमेंट डाउनलोड हो गया' : 'Standard A4 PDF downloaded'
+                );
+              }}
+              className="w-full min-h-[54px] px-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--surface-subtle)]/50 transition disabled:opacity-60"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className="w-8 h-8 rounded-[9px] bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
+                  <FileText className="w-4 h-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-[var(--ink)] truncate">
+                    {busyAction === 'export-pdf'
+                      ? isHi
+                        ? 'PDF बन रही है...'
+                        : 'Generating PDF...'
+                      : isHi
+                        ? 'पूरा बही-खाता PDF रिपोर्ट'
+                        : 'Complete Bahi PDF Report'}
+                  </span>
+                  <span className="block text-[11px] text-[var(--ink-muted)] truncate">
+                    {fyLabel || (isHi ? 'चालू वित्त वर्ष' : 'Current Financial Year')}
+                  </span>
+                </span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
+            </button>
+          )}
+
+          {onExportInterestPdf && (isPersonal || (diagnostics?.loansCount || 0) > 0) && (
+            <button
+              type="button"
+              disabled={busyAction === 'export-byaj-pdf'}
+              onClick={() => {
+                haptics.tap();
+                void runSafely(
+                  'export-byaj-pdf',
+                  async () => {
+                    await onExportInterestPdf();
+                  },
+                  isHi ? 'ब्याज PDF डाउनलोड हो गई' : 'Byaj Khata PDF downloaded'
+                );
+              }}
+              className="w-full min-h-[54px] px-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--surface-subtle)]/50 transition disabled:opacity-60"
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <span className="w-8 h-8 rounded-[9px] bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
+                  <FileText className="w-4 h-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-[var(--ink)] truncate">
+                    {busyAction === 'export-byaj-pdf'
+                      ? isHi
+                        ? 'ब्याज PDF बन रही है...'
+                        : 'Generating Byaj PDF...'
+                      : isHi
+                        ? 'ब्याज खाता PDF स्टेटमेंट'
+                        : 'Byaj Khata PDF Statement'}
+                  </span>
+                  <span className="block text-[11px] text-[var(--ink-muted)] truncate">
+                    {isHi ? 'उधार व ब्याज का पूरा ब्योरा' : 'Lent & Borrowed A4 Interest Report'}
+                  </span>
+                </span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -1711,12 +1800,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         allowDetentToggle={false}
       >
         <div className="space-y-3">
-          <div className="rounded-2xl bg-[var(--surface-subtle)] p-4 space-y-1.5 text-xs">
-            <p className="font-bold text-[var(--ink)]">App Version: v1.0.0</p>
-            <p className="text-[var(--ink-muted)] leading-relaxed">
+          <div className="rounded-2xl bg-[var(--surface-subtle)] p-4 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-bold text-[var(--ink)] inline-flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-[var(--debit-green)]" />
+                <span>{isHi ? 'ऑन-डिवाइस सिस्टम जांच' : 'On-Device System Diagnostics'}</span>
+              </p>
+              <span className="px-2 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] font-tabular">
+                v1.0.0
+              </span>
+            </div>
+            {diagnostics ? (
+              <div className="grid grid-cols-2 gap-2 pt-1 font-tabular">
+                <div className="rounded-xl bg-[var(--surface)] px-2.5 py-2 border border-[var(--glass-border)]">
+                  <p className="text-[10px] text-[var(--ink-muted)]">{isHi ? 'वित्त वर्ष' : 'Active FY'}</p>
+                  <p className="font-bold text-[var(--ink)] truncate">{fyLabel || 'Current FY'}</p>
+                </div>
+                <div className="rounded-xl bg-[var(--surface)] px-2.5 py-2 border border-[var(--glass-border)]">
+                  <p className="text-[10px] text-[var(--ink-muted)]">{isHi ? 'कुल रिकॉर्ड' : 'Total Records'}</p>
+                  <p className="font-bold text-[var(--ink)]">{diagnostics.totalRecords}</p>
+                </div>
+                <div className="rounded-xl bg-[var(--surface)] px-2.5 py-2 border border-[var(--glass-border)]">
+                  <p className="text-[10px] text-[var(--ink-muted)]">{isHi ? 'पार्टियां / एंट्री' : 'Parties / Txns'}</p>
+                  <p className="font-bold text-[var(--ink)]">
+                    {diagnostics.partiesCount} / {diagnostics.transactionsCount}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[var(--surface)] px-2.5 py-2 border border-[var(--glass-border)]">
+                  <p className="text-[10px] text-[var(--ink-muted)]">{isHi ? 'ब्याज / खेती' : 'Byaj / Crops'}</p>
+                  <p className="font-bold text-[var(--ink)]">
+                    {diagnostics.loansCount} / {diagnostics.cropsCount}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[var(--surface)] px-2.5 py-2 border border-[var(--glass-border)]">
+                  <p className="text-[10px] text-[var(--ink-muted)]">{isHi ? 'मज़दूर / बिल' : 'Workers / Bills'}</p>
+                  <p className="font-bold text-[var(--ink)]">
+                    {diagnostics.workersCount} / {diagnostics.billsCount}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[var(--surface)] px-2.5 py-2 border border-[var(--glass-border)]">
+                  <p className="text-[10px] text-[var(--ink-muted)]">{isHi ? 'सुरक्षा' : 'Vault Encryption'}</p>
+                  <p className="font-bold text-[var(--debit-green)] truncate">AES-256-GCM</p>
+                </div>
+              </div>
+            ) : null}
+            <p className="text-[11px] text-[var(--ink-muted)] leading-relaxed">
               {isHi
-                ? 'आपका सारा हिसाब सिर्फ आपके फोन में सुरक्षित रहता है। फोन बदलने से पहले Gmail बैकअप जरूर जोड़ें।'
-                : 'Your ledger stays privately on your phone. Connect Gmail Backup before switching devices.'}
+                ? `आखिरी बैकअप: ${lastBackupLabel} · सारा डेटा केवल आपके फोन में AES-256 से सुरक्षित है।`
+                : `Last Backup: ${lastBackupLabel} · Stored encrypted privately on your device.`}
             </p>
           </div>
 
@@ -1739,16 +1870,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             type="button"
             onClick={() => {
               haptics.tap();
+              const diagLine = diagnostics
+                ? `\nProfile: ${displayShopName}\nWorkspace: ${resolvedFocus}\nFY: ${fyLabel || 'Current'}\nRecords: ${diagnostics.totalRecords} (Parties ${diagnostics.partiesCount}, Txns ${diagnostics.transactionsCount}, Byaj ${diagnostics.loansCount}, Crops ${diagnostics.cropsCount}, Workers ${diagnostics.workersCount})\nLast Backup: ${lastBackupLabel}`
+                : `\nProfile: ${displayShopName} · v1.0.0`;
               void openExternalNativeUrl(
                 `https://wa.me/?text=${encodeURIComponent(
-                  `Ucred Support Request (${displayShopName} · v1.0.0): `
+                  `Ucred Support Request (${displayShopName} · v1.0.0):${diagLine}\n\nIssue: `
                 )}`
               );
             }}
             className="w-full min-h-[48px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-extrabold inline-flex items-center justify-center gap-2 tactile-key-primary"
           >
             <MessageCircle className="w-4 h-4" />
-            <span>{isHi ? 'WhatsApp पर संपर्क करें' : 'Message on WhatsApp'}</span>
+            <span>{isHi ? 'WhatsApp पर डायग्नोस्टिक्स भेजें' : 'Send Diagnostics via WhatsApp'}</span>
           </button>
 
           <Link
@@ -2595,9 +2729,11 @@ interface AccountSummaryViewProps {
   showBackButton?: boolean;
   isPersonal?: boolean;
   isAgriculture?: boolean;
+  fyLabel?: string;
   onBack: () => void;
   onExportJson: () => Promise<void> | void;
   onExportCsv: () => Promise<void> | void;
+  onExportCompletePdf?: () => Promise<void> | void;
 }
 
 export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
@@ -2607,22 +2743,25 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
   showBackButton = true,
   isPersonal = false,
   isAgriculture = false,
+  fyLabel,
   onBack,
   onExportJson,
   onExportCsv,
+  onExportCompletePdf,
 }) => {
   const isHi = language === 'hi';
-  const [exportBusy, setExportBusy] = useState<'json' | 'csv' | null>(null);
+  const [exportBusy, setExportBusy] = useState<'json' | 'csv' | 'pdf' | null>(null);
   const [exportFeedback, setExportFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null
   );
 
-  const runSummaryExport = async (kind: 'json' | 'csv') => {
+  const runSummaryExport = async (kind: 'json' | 'csv' | 'pdf') => {
     haptics.tap();
     setExportBusy(kind);
     setExportFeedback(null);
     try {
       if (kind === 'json') await onExportJson();
+      else if (kind === 'pdf' && onExportCompletePdf) await onExportCompletePdf();
       else await onExportCsv();
       setExportFeedback({
         kind: 'ok',
@@ -2631,9 +2770,13 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
             ? isHi
               ? 'बैकअप फाइल सेव हो गई'
               : 'Backup file saved'
-            : isHi
-              ? 'CSV सेव हो गई'
-              : 'CSV exported',
+            : kind === 'pdf'
+              ? isHi
+                ? 'स्टैंडर्ड PDF डाउनलोड हो गई'
+                : 'Standard A4 PDF downloaded'
+              : isHi
+                ? 'CSV सेव हो गई'
+                : 'CSV exported',
       });
     } catch (err) {
       setExportFeedback({
@@ -2656,25 +2799,32 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
 
   return (
     <div className="space-y-4 pb-36">
-      <div className="flex items-center gap-2.5">
-        {showBackButton && (
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label={isHi ? 'वापस' : 'Back to Ledger'}
-            className="w-11 h-11 rounded-full liquid-glass flex items-center justify-center text-[var(--ink)] active:scale-95 transition shrink-0"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-        )}
-        <div>
-          <h1 className="font-display text-2xl font-extrabold tracking-tight text-[var(--ink)]">
-            {isHi ? 'कुल हिसाब' : 'Account Summary'}
-          </h1>
-          <p className="text-xs font-medium text-[var(--ink-muted)]">
-            {isHi ? 'लेन-देन और रिपोर्ट' : 'Receivables, payables, and quick backup export'}
-          </p>
+      <div className="flex items-center justify-between gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {showBackButton && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label={isHi ? 'वापस' : 'Back to Ledger'}
+              className="w-11 h-11 rounded-full liquid-glass flex items-center justify-center text-[var(--ink)] active:scale-95 transition shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          )}
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl font-extrabold tracking-tight text-[var(--ink)] truncate">
+              {isHi ? 'कुल हिसाब' : 'Account Summary'}
+            </h1>
+            <p className="text-xs font-medium text-[var(--ink-muted)] truncate">
+              {isHi ? 'लेन-देन और रिपोर्ट' : 'Receivables, payables, and instant PDF/backup export'}
+            </p>
+          </div>
         </div>
+        {fyLabel && (
+          <span className="px-2.5 py-1 rounded-full ios-glass-regular text-[11px] font-bold text-[var(--ink)] shrink-0">
+            {fyLabel}
+          </span>
+        )}
       </div>
 
       <div className="ios27-inset-group rounded-[22px] p-5 space-y-3">
@@ -2752,12 +2902,35 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
         </p>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className={`grid grid-cols-1 ${onExportCompletePdf ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
+        {onExportCompletePdf && (
+          <button
+            type="button"
+            disabled={Boolean(exportBusy)}
+            onClick={() => void runSummaryExport('pdf')}
+            className="min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-sm flex items-center justify-center gap-2 tactile-key-primary active:scale-95 transition disabled:opacity-60"
+          >
+            <FileText className="w-4 h-4" />
+            <span>
+              {exportBusy === 'pdf'
+                ? isHi
+                  ? 'PDF बन रही...'
+                  : 'Creating PDF...'
+                : isHi
+                  ? 'A4 PDF डाउनलोड करें'
+                  : 'Download A4 PDF'}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           disabled={Boolean(exportBusy)}
           onClick={() => void runSummaryExport('json')}
-          className="min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-sm flex items-center justify-center gap-2 tactile-key-primary active:scale-95 transition disabled:opacity-60"
+          className={`min-h-[48px] rounded-full font-semibold text-sm flex items-center justify-center gap-2 active:scale-95 transition disabled:opacity-60 ${
+            onExportCompletePdf
+              ? 'liquid-glass text-[var(--ink)]'
+              : 'bg-[var(--brand)] text-[var(--brand-fg)] tactile-key-primary'
+          }`}
         >
           <Download className="w-4 h-4" />
           <span>
@@ -3062,13 +3235,16 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
   );
 };
 
-export const HelpSupportView: React.FC<{ language?: LanguageCode; onBack: () => void }> = ({
-  language = 'en',
-  onBack,
-}) => {
+export const HelpSupportView: React.FC<{
+  language?: LanguageCode;
+  diagnostics?: UnifiedAppPulse;
+  fyLabel?: string;
+  onExportCompletePdf?: () => Promise<void> | void;
+  onBack: () => void;
+}> = ({ language = 'en', diagnostics, fyLabel, onExportCompletePdf, onBack }) => {
   const isHi = language === 'hi';
   return (
-    <div className="max-w-2xl mx-auto space-y-4 pb-8">
+    <div className="max-w-2xl mx-auto space-y-4 pb-36">
       <div className="flex items-center gap-2.5">
         <button
           type="button"
@@ -3083,7 +3259,7 @@ export const HelpSupportView: React.FC<{ language?: LanguageCode; onBack: () => 
             {isHi ? 'मदद और गाइड' : 'Help & Voice Examples'}
           </h1>
           <p className="text-xs font-medium text-[var(--ink-muted)]">
-            {isHi ? 'आवाज़ से एंट्री और इस्तेमाल की जानकारी' : 'Quick guide for voice entries and ledger'}
+            {isHi ? 'आवाज़ से एंट्री और इस्तेमाल की जानकारी' : 'Context-aware voice guide & system diagnostics'}
           </p>
         </div>
       </div>
@@ -3094,15 +3270,65 @@ export const HelpSupportView: React.FC<{ language?: LanguageCode; onBack: () => 
             <span className="w-9 h-9 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
               <BookOpen className="w-4 h-4" />
             </span>
-            <span>{isHi ? 'बोलकर एंट्री उदाहरण' : 'Voice Entry Examples'}</span>
+            <span>{isHi ? 'हर पेज के अनुसार आवाज़ कमांड' : 'Context-Aware Voice Examples'}</span>
           </div>
           <ul className="text-sm text-[var(--ink-muted)] space-y-2 list-disc list-inside leading-relaxed">
-            <li>&quot;Sharma 2000 udhaar&quot; → Records ₹2,000 Credit Given to Sharma</li>
+            <li>&quot;Sharma 2000 udhaar&quot; → Records ₹2,000 Credit Given in Khata</li>
             <li>&quot;Mohan se 500 mila&quot; → Records ₹500 Payment Received from Mohan</li>
+            <li>&quot;Vikram ko 50000 2% byaj par diya&quot; → Opens Byaj Khata @ 2% saikda</li>
+            <li>&quot;Gehu me 1500 khad dala&quot; → Logs ₹1,500 Fertilizer expense to Wheat</li>
             <li>&quot;Ramesh ko 500 advance diya&quot; → Records ₹500 farm worker advance</li>
-            <li>Hands-Free Counter Mode → Auto-saves and keeps listening</li>
           </ul>
         </div>
+
+        {diagnostics && (
+          <div className="ios27-inset-group rounded-[22px] p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 text-[var(--ink)] font-extrabold text-sm">
+                <span className="w-9 h-9 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--debit-green)] flex items-center justify-center shrink-0">
+                  <Activity className="w-4 h-4" />
+                </span>
+                <span>{isHi ? 'लाइव ऐप स्टेटस' : 'Live On-Device Diagnostics'}</span>
+              </div>
+              {fyLabel && (
+                <span className="px-2.5 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)]">
+                  {fyLabel}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-tabular">
+              <div className="rounded-xl bg-[var(--surface-subtle)] px-3 py-2">
+                <p className="text-[10px] text-[var(--ink-muted)]">Total Records</p>
+                <p className="font-bold text-[var(--ink)]">{diagnostics.totalRecords}</p>
+              </div>
+              <div className="rounded-xl bg-[var(--surface-subtle)] px-3 py-2">
+                <p className="text-[10px] text-[var(--ink-muted)]">Parties / Txns</p>
+                <p className="font-bold text-[var(--ink)]">
+                  {diagnostics.partiesCount} / {diagnostics.transactionsCount}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[var(--surface-subtle)] px-3 py-2">
+                <p className="text-[10px] text-[var(--ink-muted)]">Byaj Loans / Crops</p>
+                <p className="font-bold text-[var(--ink)]">
+                  {diagnostics.loansCount} / {diagnostics.cropsCount}
+                </p>
+              </div>
+            </div>
+            {onExportCompletePdf && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  void onExportCompletePdf();
+                }}
+                className="w-full min-h-[44px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center justify-center gap-2 tactile-key-primary"
+              >
+                <FileText className="w-4 h-4" />
+                <span>{isHi ? 'पूरा बही-खाता PDF डाउनलोड करें' : 'Download Complete Bahi PDF'}</span>
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="ios27-inset-group rounded-[22px] p-5 space-y-3">
           <div className="flex items-center gap-2.5 text-[var(--ink)] font-extrabold text-sm">

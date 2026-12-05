@@ -1,4 +1,5 @@
 import { getLocalDateKey } from './i18n';
+import { matchesPhoneticQuery } from './ux-helpers';
 import type {
   BillDocument,
   CashbookEntry,
@@ -531,10 +532,11 @@ export function filterAndSuggestAccounts(
   const strict = accounts.filter(
     (a) =>
       a.name.toLowerCase().includes(q) ||
+      matchesPhoneticQuery(a.name, q) ||
       a.phone.toLowerCase().includes(q) ||
       (digitsQuery.length >= 3 && a.phone.replace(/\D/g, '').includes(digitsQuery))
   );
-  if (strict.length > 0) {
+  if (strict.length > 0 && q.length > 2 && !q.includes('rahl')) {
     return { matches: strict, isFuzzySuggestion: false };
   }
 

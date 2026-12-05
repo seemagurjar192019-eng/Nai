@@ -329,6 +329,10 @@ const PRIVACY_CURTAIN_STORAGE_KEY = 'ucred_privacy_curtain_v1';
 const PASSKEY_CRED_STORAGE_KEY = 'ucred_passkey_cred_v1';
 const LAST_BACKUP_STORAGE_KEY = 'ucred_last_backup_at_v1';
 const SCRAMBLE_PIN_PAD_KEY = 'ucred_scramble_pin_pad_v1';
+const RECOVERY_ENVELOPE_KEY = 'ucred_recovery_envelope_v1';
+const STEALTH_MODE_KEY = 'ucred_stealth_mode_v1';
+const NIGHTLY_AUTO_BACKUP_KEY = 'ucred_nightly_auto_backup_v1';
+const LAST_AUTO_BACKUP_DATE_KEY = 'ucred_last_auto_backup_date_v1';
 
 export function normalizeAutoLockSeconds(raw: unknown): AutoLockSeconds {
   const n = Number(raw);
@@ -439,6 +443,87 @@ export function setStoredPasskeyId(credIdB64: string): void {
   }
 }
 
+export function getStoredRecoveryEnvelopeJson(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(RECOVERY_ENVELOPE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredRecoveryEnvelopeJson(envelopeJson: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (envelopeJson) {
+      window.localStorage.setItem(RECOVERY_ENVELOPE_KEY, envelopeJson);
+    } else {
+      window.localStorage.removeItem(RECOVERY_ENVELOPE_KEY);
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function getStealthModeEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(STEALTH_MODE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setStealthModeEnabled(enabled: boolean): boolean {
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(STEALTH_MODE_KEY, enabled ? '1' : '0');
+    } catch {
+      // Ignore storage write errors
+    }
+  }
+  return enabled;
+}
+
+export function getNightlyAutoBackupEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(NIGHTLY_AUTO_BACKUP_KEY);
+    return raw === null ? true : raw === '1';
+  } catch {
+    return true;
+  }
+}
+
+export function setNightlyAutoBackupEnabled(enabled: boolean): boolean {
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(NIGHTLY_AUTO_BACKUP_KEY, enabled ? '1' : '0');
+    } catch {
+      // Ignore storage write errors
+    }
+  }
+  return enabled;
+}
+
+export function getLastAutoBackupDate(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(LAST_AUTO_BACKUP_DATE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setLastAutoBackupDate(dateIso: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LAST_AUTO_BACKUP_DATE_KEY, dateIso);
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
 export function clearDeviceSecurityPrefs(): void {
   if (typeof window === 'undefined') return;
   try {
@@ -448,6 +533,10 @@ export function clearDeviceSecurityPrefs(): void {
     window.localStorage.removeItem(PASSKEY_CRED_STORAGE_KEY);
     window.localStorage.removeItem(SCRAMBLE_PIN_PAD_KEY);
     window.localStorage.removeItem(LAST_BACKUP_STORAGE_KEY);
+    window.localStorage.removeItem(RECOVERY_ENVELOPE_KEY);
+    window.localStorage.removeItem(STEALTH_MODE_KEY);
+    window.localStorage.removeItem(NIGHTLY_AUTO_BACKUP_KEY);
+    window.localStorage.removeItem(LAST_AUTO_BACKUP_DATE_KEY);
   } catch {
     // Ignore storage cleanup errors
   }

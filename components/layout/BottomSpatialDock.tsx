@@ -376,7 +376,7 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
           haptics.clickFallbackSelect(e.detail);
           params.onClick();
         }}
-        className={`relative z-10 flex-1 min-w-0 min-h-[48px] rounded-full flex flex-col items-center justify-center gap-0.5 px-1 text-[11px] whitespace-nowrap transition-colors will-change-transform ${
+        className={`relative z-10 flex-1 min-w-0 min-h-[48px] py-1 rounded-full flex flex-col items-center justify-center gap-1 px-0.5 sm:px-1 text-[10.5px] sm:text-[11px] whitespace-nowrap transition-colors will-change-transform ${
           highlighted
             ? 'font-semibold text-[var(--ink)]'
             : 'font-medium text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -387,7 +387,7 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
           active={active}
           scrubbed={isScrubHovered}
           variant={params.variant}
-          className="w-[19px] h-[19px] shrink-0"
+          className="w-[18px] h-[18px] sm:w-[19px] sm:h-[19px] shrink-0"
           strokeWidth={1.6}
         />
         <span className="relative z-10 leading-none truncate max-w-full tracking-tight">
@@ -408,7 +408,7 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
           : { opacity: effectiveScrollVisible ? 1 : 0, y: effectiveScrollVisible ? 0 : 124 }
       }
       transition={getChromeGlideTransition(effectiveScrollVisible)}
-      className="no-print absolute bottom-0 inset-x-0 z-30 w-full flex justify-center pt-3 pb-[max(8px,var(--safe-bottom))] bg-transparent pointer-events-none will-change-transform"
+      className="no-print absolute bottom-0 inset-x-0 z-30 w-full flex justify-center pt-5 pb-[max(8px,var(--safe-bottom))] bg-gradient-to-t from-[var(--app-bg)]/85 via-[var(--app-bg)]/35 to-transparent pointer-events-none will-change-transform"
     >
       {/* Layer 1: Translucent Frosted Glass Track (touch-action: none) */}
       <nav
@@ -421,7 +421,7 @@ export const BottomSpatialDock: React.FC<BottomSpatialDockProps> = ({
         onPointerCancel={handleNavPointerCancel}
         className={`${
           effectiveScrollVisible ? 'pointer-events-auto' : 'pointer-events-none'
-        } relative w-full max-w-[420px] mx-3 mb-1 ios-glass-thick ios-liquid-dock ios-liquid-lens-refraction rounded-full px-2 py-1.5 flex items-center justify-between gap-1 touch-none select-none`}
+        } relative w-[calc(100%-20px)] max-w-[420px] mx-auto mb-1 ios-glass-thick ios-liquid-dock ios-liquid-lens-refraction rounded-full px-1.5 sm:px-2 py-2 flex items-center justify-between gap-0.5 sm:gap-1 touch-none select-none`}
       >
         {/* Layer 2: Pure GPU Floating Liquid Glass Magnifying Droplet (zero width animation) */}
         {showFloatingDroplet && (

@@ -1,283 +1,266 @@
-import { test, describe } from 'node:test';
+import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyPaymentToLoanObject,
+  applyCascadingPaymentToLoansList,
   calculateLoanMetrics,
+  capitalizeInterestBahiBadli,
+  clearInterestLoansForTests,
+  computeFilteredInterestHero,
   computeInterestPortfolioSummary,
-  generateInterestWhatsAppText,
-  groupLoansByPerson,
+  computeLiveSecondFractionAccrual,
+  computeMahajaniDayEquivalent,
+  createInterestLoan,
+  filterLoansByFinancialYear,
+  formatSaikdaRate,
+  loadInterestLoans,
+  reviseLoanRate,
   type InterestLoan,
 } from './interest-store';
 
-describe('Interest Loan Calculations & Multi-Loan Date-Slice Engine', () => {
-  const mockSimpleLoan: InterestLoan = {
-    id: 'test-1',
-    businessId: 'test-biz',
-    personName: 'Rahul Kumar',
+function makeLoan(overrides: Partial<InterestLoan> = {}): InterestLoan {
+  return {
+    id: 'loan_1',
+    businessId: 'biz_1',
+    personName: 'Ramesh Patel',
     direction: 'given',
     principal: 10000,
     currentPrincipal: 10000,
-    ratePct: 2, // 2% per month
+    ratePct: 2,
     ratePeriod: 'month',
     interestType: 'simple',
     startDate: '2026-01-01',
     isPaused: false,
     payments: [],
     principalAdditions: [],
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+    ...overrides,
   };
+}
 
-  test('calculates 30-day simple monthly interest accurately', () => {
-    const metrics = calculateLoanMetrics(mockSimpleLoan, '2026-01-31');
-    assert.equal(metrics.daysElapsed, 30);
-    assert.equal(metrics.dailyRate, 6.67);
-    assert.equal(metrics.accruedInterest, 200);
-    assert.equal(metrics.netInterestDue, 200);
-    assert.equal(metrics.totalDue, 10200);
+describe('Byaj Khata Compounding, Saikda & Borrow/Lend Separation', () => {
+  it('calculates discrete Half-Yearly (180d palti) compounding accurately with rollover slices', () => {
+    const loan = makeLoan({
+      startDate: '2026-01-01',
+      interestType: 'compound',
+      compoundFrequency: 'half-yearly',
+    });
+
+    const m = calculateLoanMetrics(loan, '2026-12-27'); // 360 days exact
+    assert.equal(m.daysElapsed, 360);
+    assert.equal(m.slices.length, 2);
+    assert.equal(m.slices[1].isCompoundRollover, true);
+    assert.equal(m.slices[1].compoundedBase, 11200);
+    assert.equal(m.accruedInterest, 2544);
+    assert.equal(m.totalDue, 12544);
   });
 
-  test('calculates 60-day simple monthly interest accurately', () => {
-    const metrics = calculateLoanMetrics(mockSimpleLoan, '2026-03-02');
-    assert.equal(metrics.daysElapsed, 60);
-    assert.equal(metrics.accruedInterest, 400);
-    assert.equal(metrics.totalDue, 10400);
-  });
-
-  test('date-slice partial payment: ₹1,00,000 Days 1-45 and ₹60,000 Days 46-75', () => {
-    // Jan 1 + 45 days = Feb 15; Feb 15 + 30 days = Mar 17
-    const loan: InterestLoan = {
-      id: 'slice-pay-1',
-      businessId: 'test-biz',
-      personName: 'Naitik',
-      direction: 'given',
+  it('calculates Yearly (365d palti) compounding strictly after 1st year', () => {
+    const loan = makeLoan({
       principal: 100000,
-      currentPrincipal: 60000,
-      ratePct: 3, // 3% per month = 0.1% per day = ₹100/day on 1L, ₹60/day on 60k
+      currentPrincipal: 100000,
+      ratePct: 12,
+      ratePeriod: 'year',
+      interestType: 'compound',
+      compoundFrequency: 'yearly',
+      startDate: '2025-01-01',
+    });
+
+    const y1 = calculateLoanMetrics(loan, '2026-01-01');
+    assert.equal(y1.accruedInterest, 12000);
+
+    const y2 = calculateLoanMetrics(loan, '2027-01-01');
+    assert.equal(y2.accruedInterest, 25440);
+  });
+
+  it('calculates backdated rateRevisions across simple->compound and compound->simple segments accurately', () => {
+    // 100 days simple @ 2%/mo (10000 * 0.02/30 * 100 = 666.67) + 180 days compound @ 3%/mo half-yearly starting on revision date
+    const loan = makeLoan({
+      principal: 10000,
+      currentPrincipal: 10000,
+      ratePct: 2,
       ratePeriod: 'month',
       interestType: 'simple',
       startDate: '2026-01-01',
-      isPaused: false,
-      payments: [
-        {
-          id: 'p1',
-          loanId: 'slice-pay-1',
-          paymentDate: '2026-02-15',
-          amount: 40000,
-          allocation: 'principal-only',
-          interestDeducted: 0,
-          principalDeducted: 40000,
-          createdAt: '2026-02-15T00:00:00.000Z',
-        },
-      ],
-      principalAdditions: [],
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-02-15T00:00:00.000Z',
-    };
-
-    const metrics = calculateLoanMetrics(loan, '2026-03-17');
-    assert.equal(metrics.slices.length, 2);
-    // Slice 1: 45 days on 1,00,000 @ 3%/mo = 45 * 100 = 4,500
-    assert.equal(metrics.slices[0].days, 45);
-    assert.equal(metrics.slices[0].principal, 100000);
-    assert.equal(metrics.slices[0].interestAccrued, 4500);
-    // Slice 2: 30 days on 60,000 @ 3%/mo = 30 * 60 = 1,800
-    assert.equal(metrics.slices[1].days, 30);
-    assert.equal(metrics.slices[1].principal, 60000);
-    assert.equal(metrics.slices[1].interestAccrued, 1800);
-    assert.equal(metrics.netInterestDue, 6300);
-    assert.equal(metrics.totalDue, 66300);
-  });
-
-  test('date-slice mid-term principal top-up recalculates from top-up date only', () => {
-    // Jan 1: 10,000 @ 3%/mo (₹10/day). Jan 16 (+15d): +20,000 -> 30,000 (₹30/day) for next 15d
-    const loan: InterestLoan = {
-      ...mockSimpleLoan,
-      id: 'slice-topup',
-      ratePct: 3,
-      principalAdditions: [
-        {
-          id: 'add-1',
-          loanId: 'slice-topup',
-          date: '2026-01-16',
-          amount: 20000,
-          createdAt: '2026-01-16T00:00:00.000Z',
-        },
-      ],
-    };
-
-    const metrics = calculateLoanMetrics(loan, '2026-01-31');
-    assert.equal(metrics.slices.length, 2);
-    assert.equal(metrics.slices[0].interestAccrued, 150);
-    assert.equal(metrics.slices[1].interestAccrued, 450);
-    assert.equal(metrics.currentPrincipal, 30000);
-    assert.equal(metrics.netInterestDue, 600);
-  });
-
-  test('mid-term rate revision keeps prior interest intact and applies new rate forward', () => {
-    // Jan 1 - Jan 31 (30d) on 10,000 @ 5%/mo = 500
-    // Jan 31 - Mar 2 (30d) on 10,000 @ 2%/mo = 200
-    const loan: InterestLoan = {
-      ...mockSimpleLoan,
-      id: 'rate-rev',
-      ratePct: 5,
       rateRevisions: [
         {
-          id: 'rev-1',
-          effectiveDate: '2026-01-31',
-          ratePct: 2,
+          id: 'rev_1',
+          effectiveDate: '2026-04-11', // 100 days later
+          ratePct: 3,
           ratePeriod: 'month',
-          interestType: 'simple',
-          createdAt: '2026-01-31T00:00:00.000Z',
+          interestType: 'compound',
+          compoundFrequency: 'half-yearly',
+          createdAt: '2026-04-11T00:00:00Z',
         },
       ],
-    };
-
-    const metrics = calculateLoanMetrics(loan, '2026-03-02');
-    assert.equal(metrics.slices.length, 2);
-    assert.equal(metrics.slices[0].interestAccrued, 500);
-    assert.equal(metrics.slices[1].interestAccrued, 200);
-    assert.equal(metrics.netInterestDue, 700);
-    assert.equal(metrics.activeRatePct, 2);
-  });
-
-  test('pause and resume periods freeze daily accrual cleanly without losing prior interest', () => {
-    // Jan 1 - Jan 31 (30d active @ 3%/mo on 10,000 = 300)
-    // Jan 31 - Feb 15 (15d paused = 0)
-    // Feb 15 - Mar 17 (30d active = 300)
-    const loan: InterestLoan = {
-      ...mockSimpleLoan,
-      id: 'pause-resume',
-      ratePct: 3,
-      pausePeriods: [
-        {
-          id: 'pp-1',
-          pausedFrom: '2026-01-31',
-          resumedOn: '2026-02-15',
-        },
-      ],
-    };
-
-    const metrics = calculateLoanMetrics(loan, '2026-03-17');
-    assert.equal(metrics.slices.length, 3);
-    assert.equal(metrics.slices[0].interestAccrued, 300);
-    assert.equal(metrics.slices[1].isPaused, true);
-    assert.equal(metrics.slices[1].interestAccrued, 0);
-    assert.equal(metrics.slices[2].interestAccrued, 300);
-    assert.equal(metrics.netInterestDue, 600);
-  });
-
-  test('settle and waive off clears remaining dust balance to Settled (₹0)', () => {
-    // 1,00,000 @ 2%/mo for 65 days -> interest = 100000 * (0.02/30) * 65 = 4,333.33 -> Total 1,04,333.33
-    const loan: InterestLoan = {
-      ...mockSimpleLoan,
-      id: 'waive-1',
-      principal: 100000,
-      currentPrincipal: 100000,
-      ratePct: 2,
-      startDate: '2026-01-01',
-    };
-    const payDate = '2026-03-07'; // 65 days
-    const settled = applyPaymentToLoanObject(loan, {
-      amount: 104000,
-      allocation: 'interest-first',
-      paymentDate: payDate,
-      waiveRemaining: true,
     });
 
-    const metrics = calculateLoanMetrics(settled, '2026-04-01');
-    assert.equal(metrics.totalDue, 0);
-    assert.equal(metrics.isSettled, true);
-    assert.equal(metrics.totalWaived, 333.33);
+    // Advance 360 days from revision date (2026-04-11 + 360d = 2027-04-06)
+    const m = calculateLoanMetrics(loan, '2027-04-06');
+    assert.equal(m.activeRatePct, 3);
+    assert.equal(m.activeInterestType, 'compound');
+    assert.ok(m.slices.some((s) => s.isCompoundRollover && s.fromDate >= '2026-10-08'));
+    // Segment 1 simple: 666.67. Segment 2: 180d @ 3%/mo = 1800, rolls to 12466.67, next 180d = 2244 -> total = 666.67 + 1800 + 2244 = 4710.67
+    assert.ok(Math.abs(m.accruedInterest - 4710.67) < 0.05);
   });
 
-  test('groups multiple independent loans per person and picks highest interest rate first', () => {
-    const loan1: InterestLoan = {
-      ...mockSimpleLoan,
-      id: 'naitik-1',
-      personName: 'Naitik',
-      principal: 100000,
-      currentPrincipal: 100000,
-      ratePct: 5,
-      startDate: '2026-01-01',
-    };
-    const loan2: InterestLoan = {
-      ...mockSimpleLoan,
-      id: 'naitik-2',
-      personName: 'Naitik',
-      principal: 500000,
-      currentPrincipal: 500000,
+  it('supports Mahajani 30/360 month day counts, Day-0 includeStartDay, and minimumInterestDays floor', () => {
+    const mDays = computeMahajaniDayEquivalent(Date.UTC(2026, 0, 15), Date.UTC(2026, 3, 15));
+    assert.equal(mDays, 90);
+
+    const mahajaniLoan = makeLoan({
+      startDate: '2026-01-15',
+      dayCountConvention: 'mahajani_30',
       ratePct: 2,
-      startDate: '2026-03-15',
-    };
+      ratePeriod: 'month',
+    });
+    const mm = calculateLoanMetrics(mahajaniLoan, '2026-04-15');
+    assert.equal(mm.daysElapsed, 90);
+    assert.equal(mm.accruedInterest, 600);
 
-    const groups = groupLoansByPerson([loan2, loan1], '2026-03-31');
-    assert.equal(groups.length, 1);
-    assert.equal(groups[0].loans.length, 2);
-    assert.equal(groups[0].totalPrincipal, 600000);
-    // Highest rate loan (5%/mo) must be picked first
-    assert.equal(groups[0].highestRateLoanId, 'naitik-1');
+    const day0Loan = makeLoan({
+      startDate: '2026-05-01',
+      includeStartDay: true,
+      ratePct: 3,
+      ratePeriod: 'month',
+    });
+    const mDay0 = calculateLoanMetrics(day0Loan, '2026-05-01');
+    assert.equal(mDay0.activeDays, 1);
+    assert.equal(mDay0.accruedInterest, 10);
+
+    const minFloorLoan = makeLoan({
+      startDate: '2026-05-01',
+      minimumInterestDays: 30,
+      ratePct: 2,
+      ratePeriod: 'month',
+    });
+    const mMin = calculateLoanMetrics(minFloorLoan, '2026-05-05'); // only 4 calendar days elapsed
+    assert.equal(mMin.activeDays, 30);
+    assert.equal(mMin.accruedInterest, 200);
   });
 
-  test('handles payments with interest-first allocation', () => {
-    const loanWithPayment: InterestLoan = {
-      ...mockSimpleLoan,
-      payments: [
-        {
-          id: 'pay-1',
-          loanId: 'test-1',
-          paymentDate: '2026-01-31',
-          amount: 200,
-          allocation: 'interest-first',
-          interestDeducted: 200,
-          principalDeducted: 0,
-          createdAt: '2026-01-31T00:00:00.000Z',
-        },
-      ],
-    };
-
-    const metrics = calculateLoanMetrics(loanWithPayment, '2026-01-31');
-    assert.equal(metrics.totalInterestPaid, 200);
-    assert.equal(metrics.netInterestDue, 0);
-    assert.equal(metrics.totalDue, 10000);
+  it('performs Panchayati Bahi Badli (interest capitalization) without inflating totalPaid or totalWaived', () => {
+    clearInterestLoansForTests();
+    const created = createInterestLoan({
+      businessId: 'biz_1',
+      personName: 'Hari Singh',
+      direction: 'given',
+      principal: 10000,
+      ratePct: 3,
+      ratePeriod: 'month',
+      interestType: 'simple',
+      startDate: '2026-01-01',
+    });
+    // Revise effective date check
+    reviseLoanRate(created.id, {
+      effectiveDate: '2026-01-01',
+      ratePct: 3,
+      ratePeriod: 'month',
+      interestType: 'simple',
+    });
+    const updated = capitalizeInterestBahiBadli(created.id, '2026-01-31'); // 30 days -> 300 interest
+    assert.ok(updated);
+    const after = calculateLoanMetrics(updated!, '2026-01-31');
+    assert.equal(after.currentPrincipal, 10300);
+    assert.equal(after.netInterestDue, 0);
+    assert.equal(after.totalPaid, 0);
+    assert.equal(after.totalWaived, 0);
+    assert.equal(after.totalDue, 10300);
+    assert.equal(loadInterestLoans().length, 1);
   });
 
-  test('computes portfolio summary correctly', () => {
-    const loans: InterestLoan[] = [
-      mockSimpleLoan,
-      {
-        id: 'test-2',
-        businessId: 'test-biz',
-        personName: 'Uncle Suresh',
-        direction: 'taken',
-        principal: 20000,
-        currentPrincipal: 20000,
-        ratePct: 1,
-        ratePeriod: 'month',
-        interestType: 'simple',
-        startDate: '2026-01-01',
-        isPaused: false,
-        payments: [],
-        principalAdditions: [],
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      },
-    ];
+  it('allocates cascading lump-sum payments across multiple loans highest-rate-first', () => {
+    const lowRate = makeLoan({
+      id: 'l_low',
+      personName: 'Suresh',
+      ratePct: 1,
+      ratePeriod: 'month',
+      principal: 10000,
+      currentPrincipal: 10000,
+      startDate: '2026-01-01',
+    });
+    const highRate = makeLoan({
+      id: 'l_high',
+      personName: 'Suresh',
+      ratePct: 3,
+      ratePeriod: 'month',
+      principal: 10000,
+      currentPrincipal: 10000,
+      startDate: '2026-01-01',
+    });
 
-    const summary = computeInterestPortfolioSummary(loans, '2026-01-31');
-    assert.equal(summary.totalPrincipal, 30000);
-    assert.equal(summary.givenPrincipal, 10000);
-    assert.equal(summary.takenPrincipal, 20000);
-    assert.equal(summary.activeCount, 2);
+    const res = applyCascadingPaymentToLoansList([lowRate, highRate], 'Suresh', 'biz_1', {
+      amount: 12000,
+      paymentDate: '2026-01-31', // highRate due = 10300, lowRate due = 10100
+    });
+    assert.equal(res.appliedBreakdown.length, 2);
+    assert.equal(res.appliedBreakdown[0].loanId, 'l_high');
+    assert.equal(res.appliedBreakdown[0].remainingDue, 0);
+    assert.equal(res.appliedBreakdown[1].loanId, 'l_low');
+    assert.equal(res.appliedBreakdown[1].amountApplied, 1700);
+    assert.equal(res.unappliedSurplus, 0);
   });
 
-  test('generates WhatsApp statement containing all key figures in English', () => {
-    const text = generateInterestWhatsAppText(mockSimpleLoan, '2026-01-31');
-    assert.ok(text.includes('Ucred Interest Statement'));
-    assert.ok(text.includes('Rahul Kumar'));
-    assert.ok(text.includes('₹10,000'));
-    assert.ok(text.includes('2% per month'));
-    assert.ok(text.includes('30 days'));
-    assert.ok(text.includes('₹10,200'));
+  it('computes real-time second-fraction accrual linearly across the day', () => {
+    const noon = new Date(2026, 4, 10, 12, 0, 0);
+    assert.equal(computeLiveSecondFractionAccrual(100, noon), 50);
+    assert.equal(computeLiveSecondFractionAccrual(0, noon), 0);
+  });
+
+  it('strictly separates Lent (given) vs Borrowed (taken) and sets Borrowed hero tone negative', () => {
+    const lent = makeLoan({
+      id: 'l_given',
+      direction: 'given',
+      principal: 50000,
+      currentPrincipal: 50000,
+      startDate: '2026-11-01',
+    });
+    const borrowed = makeLoan({
+      id: 'l_taken',
+      personName: 'Mahajan Ji',
+      direction: 'taken',
+      principal: 80000,
+      currentPrincipal: 80000,
+      startDate: '2026-11-01',
+    });
+
+    const summary = computeInterestPortfolioSummary([lent, borrowed], '2026-12-01');
+    assert.equal(summary.givenPrincipal, 50000);
+    assert.equal(summary.takenPrincipal, 80000);
+    assert.ok(summary.netDue < 0);
+
+    const takenHero = computeFilteredInterestHero([lent, borrowed], 'taken', false, '2026-12-01');
+    assert.equal(takenHero.headlineTone, 'negative');
+    assert.equal(takenHero.dailyRateDirection, 'owe');
+    assert.equal(takenHero.principalAmount, 80000);
+
+    const givenHero = computeFilteredInterestHero([lent, borrowed], 'given', false, '2026-12-01');
+    assert.equal(givenHero.headlineTone, 'positive');
+    assert.equal(givenHero.dailyRateDirection, 'earn');
+    assert.equal(givenHero.principalAmount, 50000);
+  });
+
+  it('formats Indian Saikda rate cleanly in English & Hindi', () => {
+    assert.equal(formatSaikdaRate(2, 'month', false), '2%/mo · ₹2 saikda');
+    assert.equal(formatSaikdaRate(2, 'month', true), '2%/माह · ₹2 सैकड़ा');
+    assert.equal(formatSaikdaRate(24, 'year', false), '24%/yr · ₹2/100 mo');
+  });
+
+  it('filters loans by FY non-destructively while keeping open prior-year loans carried forward', () => {
+    const oldOpen = makeLoan({ id: 'old_open', startDate: '2025-06-01' });
+    const oldSettled = makeLoan({ id: 'old_closed', startDate: '2025-06-01', settledAt: '2025-11-15' });
+    const currFy = makeLoan({ id: 'curr_fy', startDate: '2026-06-01' });
+
+    const fy26 = filterLoansByFinancialYear([oldOpen, oldSettled, currFy], '2026-04-01', '2027-03-31');
+    assert.deepEqual(
+      fy26.map((l) => l.id),
+      ['old_open', 'curr_fy']
+    );
+
+    const fy25 = filterLoansByFinancialYear([oldOpen, oldSettled, currFy], '2025-04-01', '2026-03-31');
+    assert.deepEqual(
+      fy25.map((l) => l.id),
+      ['old_open', 'old_closed']
+    );
   });
 });

@@ -144,5 +144,96 @@ describe('Custom Profile & Business Photo Backup Roundtrip', () => {
     const merged = mergeUnifiedDeviceSnapshots(localSnap, parsed);
     assert.equal(merged.guestVault.profile.profilePhoto, validPng);
   });
+
+  it('resolves same-ID conflicts using newest-wins timestamps and preserves extended agriState records', () => {
+    const localVault = createInitialGuestVault();
+    const remoteVault = createInitialGuestVault();
+
+    localVault.accounts = [
+      {
+        id: 'acc_shared',
+        ownerId: 'uid_1',
+        businessId: localVault.businesses[0].id,
+        kind: 'customer',
+        name: 'Ramesh (Newer Local)',
+        phone: '9876543210',
+        dueDate: '',
+        balance: 900,
+        lastNote: 'Local update',
+        lastActivityAt: '2026-12-05T12:00:00Z',
+      },
+    ];
+    remoteVault.accounts = [
+      {
+        id: 'acc_shared',
+        ownerId: 'uid_1',
+        businessId: localVault.businesses[0].id,
+        kind: 'customer',
+        name: 'Ramesh (Stale Remote)',
+        phone: '9876543210',
+        dueDate: '',
+        balance: 400,
+        lastNote: 'Old remote',
+        lastActivityAt: '2026-12-04T09:00:00Z',
+      },
+    ];
+
+    const localSnap = buildUnifiedDeviceBackup({
+      uid: 'uid_test',
+      guestVault: localVault,
+      interestLoans: [],
+      agriState: {
+        version: 2,
+        crops: [],
+        expenses: [],
+        sales: [],
+        workers: [],
+        workerEntries: [],
+        mandiRates: [
+          {
+            id: 'mr_1',
+            businessId: 'biz_1',
+            cropName: 'Wheat',
+            mandiName: 'Kota',
+            ratePerUnit: 2500,
+            unit: 'Quintal',
+            updatedAt: '2026-12-05T08:00:00Z',
+          },
+        ],
+      },
+      personaPrefs: { onboarded: true, categories: ['personal'], activeFocus: 'personal' },
+    });
+
+    const remoteSnap = buildUnifiedDeviceBackup({
+      uid: 'uid_test',
+      guestVault: remoteVault,
+      interestLoans: [],
+      agriState: {
+        version: 2,
+        crops: [],
+        expenses: [],
+        sales: [],
+        workers: [],
+        workerEntries: [],
+        mandiRates: [
+          {
+            id: 'mr_1',
+            businessId: 'biz_1',
+            cropName: 'Wheat',
+            mandiName: 'Kota',
+            ratePerUnit: 2650,
+            unit: 'Quintal',
+            updatedAt: '2026-12-05T14:00:00Z',
+          },
+        ],
+      },
+      personaPrefs: { onboarded: true, categories: ['personal'], activeFocus: 'personal' },
+    });
+
+    const merged = mergeUnifiedDeviceSnapshots(localSnap, remoteSnap);
+    assert.equal(merged.guestVault.accounts[0].name, 'Ramesh (Newer Local)');
+    assert.equal(merged.guestVault.accounts[0].balance, 900);
+    assert.equal(merged.agriState.mandiRates?.[0].ratePerUnit, 2650);
+  });
 });
 

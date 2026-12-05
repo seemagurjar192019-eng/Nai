@@ -2,6 +2,7 @@
 
 export type InterestRatePeriod = 'month' | 'year';
 export type InterestType = 'simple' | 'compound';
+export type CompoundFrequency = 'monthly' | 'quarterly' | 'half-yearly' | 'yearly';
 export type LoanDirection = 'given' | 'taken'; // 'given' = You Lent (Receivable), 'taken' = You Borrowed (Payable)
 export type PaymentAllocation = 'interest-first' | 'principal-only' | 'interest-only';
 
@@ -23,6 +24,8 @@ export interface InterestLoanPrincipalAddition {
   date: string; // 'YYYY-MM-DD'
   amount: number;
   note?: string;
+  isBahiBadli?: boolean;
+  interestCapitalized?: number;
   createdAt: string;
 }
 
@@ -32,6 +35,7 @@ export interface InterestRateRevision {
   ratePct: number;
   ratePeriod: InterestRatePeriod;
   interestType: InterestType;
+  compoundFrequency?: CompoundFrequency;
   note?: string;
   createdAt: string;
 }
@@ -43,14 +47,29 @@ export interface InterestPausePeriod {
   note?: string;
 }
 
+export type InterestWaiverCategory = 'kati' | 'dharmada' | 'bad_debt' | 'discount';
+export type DayCountConvention = 'calendar' | 'mahajani_30';
+export type GirviCollateral = InterestGirviCollateral;
+
 export interface InterestWaiver {
   id: string;
   date: string; // 'YYYY-MM-DD'
   waivedInterest: number;
   waivedPrincipal: number;
   totalWaived: number;
+  waiverCategory?: InterestWaiverCategory;
   note?: string;
   createdAt: string;
+}
+
+export interface InterestGirviCollateral {
+  itemType: string;
+  description: string;
+  weightGrams?: number;
+  estimatedValue?: number;
+  photoRef?: string;
+  photoUri?: string;
+  verifiedAt?: string;
 }
 
 export interface InterestLoan {
@@ -64,6 +83,12 @@ export interface InterestLoan {
   ratePct: number; // initial rate e.g. 2 for 2%
   ratePeriod: InterestRatePeriod; // 'month' | 'year'
   interestType: InterestType; // 'simple' | 'compound'
+  compoundFrequency?: CompoundFrequency; // 'monthly' | 'quarterly' | 'half-yearly' | 'yearly'
+  dayCountConvention?: 'calendar' | 'mahajani_30';
+  includeStartDay?: boolean;
+  minimumInterestDays?: number;
+  reminderDayOfMonth?: number;
+  girviCollateral?: InterestGirviCollateral;
   startDate: string; // 'YYYY-MM-DD'
   dueDate?: string; // 'YYYY-MM-DD'
   isPaused: boolean;
@@ -73,6 +98,7 @@ export interface InterestLoan {
   rateRevisions?: InterestRateRevision[];
   waivers?: InterestWaiver[];
   settledAt?: string; // 'YYYY-MM-DD' when settled/closed cleanly
+  isBahiBadli?: boolean;
   note?: string;
   attachmentUrl?: string;
   payments: InterestLoanPayment[];
@@ -86,10 +112,13 @@ export interface DateSliceBreakdown {
   toDate: string;
   days: number;
   principal: number;
+  compoundedBase?: number;
   ratePct: number;
   ratePeriod: InterestRatePeriod;
   interestType: InterestType;
+  compoundFrequency?: CompoundFrequency;
   isPaused: boolean;
+  isCompoundRollover?: boolean;
   interestAccrued: number;
 }
 
@@ -111,6 +140,7 @@ export interface LoanMetrics {
   activeRatePct: number;
   activeRatePeriod: InterestRatePeriod;
   activeInterestType: InterestType;
+  activeCompoundFrequency: CompoundFrequency;
   slices: DateSliceBreakdown[];
 }
 
@@ -120,11 +150,34 @@ export interface InterestPortfolioSummary {
   totalDailyRate: number;
   totalDue: number;
   givenPrincipal: number;
+  givenInterest: number;
+  givenDailyRate: number;
   givenDue: number;
+  givenCount: number;
   takenPrincipal: number;
+  takenInterest: number;
+  takenDailyRate: number;
   takenDue: number;
+  takenCount: number;
+  netDue: number; // givenDue - takenDue (positive = net receivable, negative = net payable)
+  netDailyRate: number; // givenDailyRate - takenDailyRate
   activeCount: number;
   overdueCount: number;
+  settledCount: number;
+}
+
+export interface InterestHeroSummary {
+  headlineAmount: number;
+  headlineTone: 'positive' | 'negative' | 'neutral';
+  statusLabel: string;
+  subtitle: string;
+  principalLabel: string;
+  principalAmount: number;
+  interestLabel: string;
+  interestAmount: number;
+  dailyRateAmount: number;
+  dailyRateDirection: 'earn' | 'owe' | 'net';
+  count: number;
 }
 
 export interface PersonLoanGroup {
@@ -181,6 +234,35 @@ function round2(n: number): number {
 }
 
 /**
+ * Mahajani (Desi Saikda 30/360) telescopic day count between two UTC midnight timestamps:
+ * Each full calendar month equals 30 days exactly, additive across any sub-slice partition.
+ */
+export function computeMahajaniDayEquivalent(fromMs: number, toMs: number): number {
+  if (toMs <= fromMs) return 0;
+  const a = new Date(fromMs);
+  const b = new Date(toMs);
+  const diff =
+    (b.getUTCFullYear() - a.getUTCFullYear()) * 360 +
+    (b.getUTCMonth() - a.getUTCMonth()) * 30 +
+    (b.getUTCDate() - a.getUTCDate());
+  return Math.max(0, diff);
+}
+
+/**
+ * Subtle real-time live second-by-second accrual since local midnight based on dailyRate.
+ */
+export function computeLiveSecondFractionAccrual(
+  dailyRate: number,
+  now: Date = new Date()
+): number {
+  if (!dailyRate || dailyRate <= 0) return 0;
+  const elapsedSeconds =
+    now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+  const fraction = Math.min(1, Math.max(0, elapsedSeconds / 86_400));
+  return Math.round(dailyRate * fraction * 10000) / 10000;
+}
+
+/**
  * Returns normalized monthly-equivalent rate % so 2%/month > 18%/year (1.5%/month)
  * when picking Highest Interest Rate First.
  */
@@ -189,6 +271,56 @@ export function getMonthlyEquivalentRate(
   ratePeriod: InterestRatePeriod
 ): number {
   return ratePeriod === 'month' ? ratePct : ratePct / 12;
+}
+
+/**
+ * Formats an interest rate with traditional Indian ₹ Saikda/month context.
+ * e.g. 2%/month -> "2%/mo · ₹2 सैकड़ा", 24%/year -> "24%/yr · ₹2 सैकड़ा/माह"
+ */
+export function formatSaikdaRate(
+  ratePct: number,
+  ratePeriod: InterestRatePeriod,
+  hi = false
+): string {
+  const monthlyEq = round2(getMonthlyEquivalentRate(ratePct, ratePeriod));
+  const cleanPct = Number.isInteger(ratePct) ? String(ratePct) : String(round2(ratePct));
+  const cleanSaikda = Number.isInteger(monthlyEq) ? String(monthlyEq) : String(monthlyEq);
+  if (hi) {
+    return ratePeriod === 'month'
+      ? `${cleanPct}%/माह · ₹${cleanSaikda} सैकड़ा`
+      : `${cleanPct}%/साल · ₹${cleanSaikda} सैकड़ा/माह`;
+  }
+  return ratePeriod === 'month'
+    ? `${cleanPct}%/mo · ₹${cleanSaikda} saikda`
+    : `${cleanPct}%/yr · ₹${cleanSaikda}/100 mo`;
+}
+
+export function getCompoundFrequencyDays(freq?: CompoundFrequency): number {
+  switch (freq) {
+    case 'quarterly':
+      return 90;
+    case 'half-yearly':
+      return 180;
+    case 'yearly':
+      return 365;
+    case 'monthly':
+    default:
+      return 30;
+  }
+}
+
+export function getCompoundFrequencyLabel(freq: CompoundFrequency, hi = false): string {
+  switch (freq) {
+    case 'quarterly':
+      return hi ? 'तिमाही (3 माह पलटी)' : 'Quarterly (3 mo)';
+    case 'half-yearly':
+      return hi ? 'छमाही (6 माह पलटी)' : 'Half-Yearly (6 mo)';
+    case 'yearly':
+      return hi ? 'सालाना (12 माह पलटी)' : 'Yearly (12 mo)';
+    case 'monthly':
+    default:
+      return hi ? 'मासिक (हर माह पलटी)' : 'Monthly (1 mo)';
+  }
 }
 
 function getEffectivePausePeriods(loan: InterestLoan): InterestPausePeriod[] {
@@ -268,6 +400,60 @@ export function calculateLoanMetrics(
   }
   if (settledMs !== null) addBoundary(settledMs);
 
+  // Build effective rate segments so compound rollovers align strictly with each compound segment's start date
+  const defaultFreq: CompoundFrequency = loan.compoundFrequency || 'monthly';
+  const compoundRolloverMsSet = new Set<number>();
+
+  interface RateSegment {
+    startMs: number;
+    endMs: number;
+    interestType: InterestType;
+    compoundFrequency: CompoundFrequency;
+  }
+  const segments: RateSegment[] = [];
+  let segStart = startMs;
+  let segType: InterestType = loan.interestType;
+  let segFreq: CompoundFrequency = defaultFreq;
+
+  for (const rev of revisions) {
+    const revMs = parseIsoDayMs(rev.effectiveDate);
+    if (revMs === null) continue;
+    if (revMs <= startMs) {
+      segType = rev.interestType;
+      if (rev.compoundFrequency) segFreq = rev.compoundFrequency;
+      continue;
+    }
+    if (revMs >= endMs) break;
+    segments.push({
+      startMs: segStart,
+      endMs: revMs,
+      interestType: segType,
+      compoundFrequency: segFreq,
+    });
+    segStart = revMs;
+    segType = rev.interestType;
+    if (rev.compoundFrequency) segFreq = rev.compoundFrequency;
+  }
+  segments.push({
+    startMs: segStart,
+    endMs,
+    interestType: segType,
+    compoundFrequency: segFreq,
+  });
+
+  for (const seg of segments) {
+    if (seg.interestType !== 'compound') continue;
+    const stepDays = getCompoundFrequencyDays(seg.compoundFrequency);
+    let cursor = seg.startMs + stepDays * 86_400_000;
+    let guard = 0;
+    while (cursor < seg.endMs && cursor < endMs && guard < 240) {
+      boundarySet.add(cursor);
+      compoundRolloverMsSet.add(cursor);
+      cursor += stepDays * 86_400_000;
+      guard++;
+    }
+  }
+
   const boundaries = Array.from(boundarySet).sort((a, b) => a - b);
 
   // Track cumulative events up to each boundary
@@ -298,10 +484,12 @@ export function calculateLoanMetrics(
     ratePct: number;
     ratePeriod: InterestRatePeriod;
     interestType: InterestType;
+    compoundFrequency: CompoundFrequency;
   } => {
     let ratePct = Math.max(0, Number(loan.ratePct) || 0);
     let ratePeriod: InterestRatePeriod = loan.ratePeriod;
     let interestType: InterestType = loan.interestType;
+    let compoundFrequency: CompoundFrequency = loan.compoundFrequency || 'monthly';
 
     for (const rev of revisions) {
       const revMs = parseIsoDayMs(rev.effectiveDate);
@@ -309,76 +497,171 @@ export function calculateLoanMetrics(
         ratePct = Math.max(0, Number(rev.ratePct) || 0);
         ratePeriod = rev.ratePeriod;
         interestType = rev.interestType;
+        if (rev.compoundFrequency) compoundFrequency = rev.compoundFrequency;
       }
     }
-    return { ratePct, ratePeriod, interestType };
+    return { ratePct, ratePeriod, interestType, compoundFrequency };
   };
 
+  const isMahajani = loan.dayCountConvention === 'mahajani_30';
+  const daysPerYear = isMahajani ? 360 : 365;
+
   let rawGrossInterest = 0;
-  let runningUnpaidInterestForCompound = 0;
+  let uncompoundedCycleInterest = 0; // Interest earned in current compounding cycle, not yet rolled over
+  let compoundedUnpaidInterest = 0;  // Prior cycles' unpaid interest that has already rolled into base
   let activeDays = 0;
+  let startDayApplied = false;
   const slices: DateSliceBreakdown[] = [];
 
   for (let i = 0; i < boundaries.length - 1; i++) {
     const sliceStart = boundaries[i];
     const sliceEnd = boundaries[i + 1];
-    const sliceDays = Math.max(0, Math.round((sliceEnd - sliceStart) / 86_400_000));
-    if (sliceDays <= 0) continue;
+    const baseSliceDays = isMahajani
+      ? computeMahajaniDayEquivalent(sliceStart, sliceEnd)
+      : Math.max(0, Math.round((sliceEnd - sliceStart) / 86_400_000));
+    if (baseSliceDays <= 0) continue;
 
-    // Apply any interest payments/waivers on sliceStart to running compound unpaid interest
+    // Roll over uncompounded cycle interest into compounding base when reaching a cycle boundary
+    const isRolloverBoundary = compoundRolloverMsSet.has(sliceStart);
+    if (isRolloverBoundary) {
+      compoundedUnpaidInterest += uncompoundedCycleInterest;
+      uncompoundedCycleInterest = 0;
+    }
+
+    // Apply any interest payments/waivers/Bahi Badli capitalizations on sliceStart cleanly
     for (const pay of payments) {
       const ms = parseIsoDayMs(pay.paymentDate);
       if (ms !== null && (i === 0 ? ms <= sliceStart : ms === sliceStart)) {
-        runningUnpaidInterestForCompound = Math.max(
-          0,
-          runningUnpaidInterestForCompound - (pay.interestDeducted || 0)
-        );
+        let payRem = Math.max(0, pay.interestDeducted || 0);
+        const deductCycle = Math.min(payRem, uncompoundedCycleInterest);
+        uncompoundedCycleInterest -= deductCycle;
+        payRem -= deductCycle;
+        if (payRem > 0) {
+          compoundedUnpaidInterest = Math.max(0, compoundedUnpaidInterest - payRem);
+        }
       }
     }
     for (const w of waivers) {
       const ms = parseIsoDayMs(w.date);
       if (ms !== null && (i === 0 ? ms <= sliceStart : ms === sliceStart)) {
-        runningUnpaidInterestForCompound = Math.max(
-          0,
-          runningUnpaidInterestForCompound - (w.waivedInterest || 0)
-        );
+        let waiveRem = Math.max(0, w.waivedInterest || 0);
+        const deductCycle = Math.min(waiveRem, uncompoundedCycleInterest);
+        uncompoundedCycleInterest -= deductCycle;
+        waiveRem -= deductCycle;
+        if (waiveRem > 0) {
+          compoundedUnpaidInterest = Math.max(0, compoundedUnpaidInterest - waiveRem);
+        }
+      }
+    }
+    for (const a of additions) {
+      const ms = parseIsoDayMs(a.date);
+      if (ms !== null && a.interestCapitalized && a.interestCapitalized > 0 && (i === 0 ? ms <= sliceStart : ms === sliceStart)) {
+        let capRem = Math.max(0, a.interestCapitalized);
+        const deductCycle = Math.min(capRem, uncompoundedCycleInterest);
+        uncompoundedCycleInterest -= deductCycle;
+        capRem -= deductCycle;
+        if (capRem > 0) {
+          compoundedUnpaidInterest = Math.max(0, compoundedUnpaidInterest - capRem);
+        }
       }
     }
 
     const slicePrincipal = getPrincipalAt(sliceStart);
-    const { ratePct, ratePeriod, interestType } = getRateAt(sliceStart);
+    const { ratePct, ratePeriod, interestType, compoundFrequency } = getRateAt(sliceStart);
     const pausedSlice = isMsPaused(sliceStart, pausePeriods, settledMs);
+    const compoundingBase =
+      interestType === 'compound' ? round2(slicePrincipal + compoundedUnpaidInterest) : slicePrincipal;
+
+    let sliceDays = baseSliceDays;
+    if (loan.includeStartDay && !startDayApplied && !pausedSlice && compoundingBase > 0) {
+      sliceDays += 1;
+      startDayApplied = true;
+    }
 
     let sliceInterest = 0;
-    if (!pausedSlice && slicePrincipal > 0 && ratePct > 0) {
+    if (!pausedSlice && compoundingBase > 0 && ratePct > 0) {
       activeDays += sliceDays;
       if (interestType === 'compound') {
-        const monthlyRate = ratePeriod === 'month' ? ratePct : ratePct / 12;
-        const months = sliceDays / 30;
-        const base = slicePrincipal + runningUnpaidInterestForCompound;
-        sliceInterest = base * (Math.pow(1 + monthlyRate / 100, months) - 1);
+        if (compoundFrequency === 'monthly') {
+          const monthlyRate = ratePeriod === 'month' ? ratePct : ratePct / 12;
+          const months = sliceDays / 30;
+          sliceInterest = compoundingBase * (Math.pow(1 + monthlyRate / 100, months) - 1);
+        } else {
+          const dailyPct =
+            ratePeriod === 'month' ? ratePct / 100 / 30 : ratePct / 100 / daysPerYear;
+          sliceInterest = compoundingBase * dailyPct * sliceDays;
+        }
       } else {
         const dailyPct =
-          ratePeriod === 'month' ? ratePct / 100 / 30 : ratePct / 100 / 365;
+          ratePeriod === 'month' ? ratePct / 100 / 30 : ratePct / 100 / daysPerYear;
         sliceInterest = slicePrincipal * dailyPct * sliceDays;
       }
     }
 
     const roundedSliceInterest = Math.max(0, round2(sliceInterest));
     rawGrossInterest += sliceInterest;
-    runningUnpaidInterestForCompound += sliceInterest;
+    uncompoundedCycleInterest += sliceInterest;
 
     slices.push({
       fromDate: msToIsoDay(sliceStart),
       toDate: msToIsoDay(sliceEnd),
       days: sliceDays,
       principal: slicePrincipal,
+      compoundedBase: interestType === 'compound' ? compoundingBase : slicePrincipal,
       ratePct,
       ratePeriod,
       interestType,
+      compoundFrequency,
       isPaused: pausedSlice,
+      isCompoundRollover: isRolloverBoundary,
       interestAccrued: roundedSliceInterest,
     });
+  }
+
+  // Same-day Day-0 inclusive rule when startMs === endMs (no boundary intervals exist yet)
+  const isPausedNowEarly = isMsPaused(endMs, pausePeriods, settledMs);
+  if (loan.includeStartDay && !startDayApplied && endMs === startMs && !isPausedNowEarly) {
+    const baseP = getPrincipalAt(endMs);
+    const activeRate0 = getRateAt(endMs);
+    if (baseP > 0 && activeRate0.ratePct > 0) {
+      const dailyPct0 =
+        activeRate0.ratePeriod === 'month'
+          ? activeRate0.ratePct / 100 / 30
+          : activeRate0.ratePct / 100 / daysPerYear;
+      const day0Interest = baseP * dailyPct0;
+      rawGrossInterest += day0Interest;
+      activeDays += 1;
+      slices.push({
+        fromDate: msToIsoDay(startMs),
+        toDate: msToIsoDay(endMs),
+        days: 1,
+        principal: baseP,
+        compoundedBase: baseP,
+        ratePct: activeRate0.ratePct,
+        ratePeriod: activeRate0.ratePeriod,
+        interestType: activeRate0.interestType,
+        compoundFrequency: activeRate0.compoundFrequency,
+        isPaused: false,
+        interestAccrued: round2(day0Interest),
+      });
+    }
+  }
+
+  // Minimum interest period floor (Katti rule, e.g. 15 or 30 days minimum interest)
+  const minDays = Math.max(0, Math.round(Number(loan.minimumInterestDays) || 0));
+  if (minDays > 0 && activeDays < minDays && !isPausedNowEarly && (settledMs === null || settledMs > endMs)) {
+    const extraMinDays = minDays - activeDays;
+    const baseP = getPrincipalAt(startMs);
+    const activeRateMin = getRateAt(startMs);
+    if (baseP > 0 && activeRateMin.ratePct > 0) {
+      const dailyPctMin =
+        activeRateMin.ratePeriod === 'month'
+          ? activeRateMin.ratePct / 100 / 30
+          : activeRateMin.ratePct / 100 / daysPerYear;
+      const extraInt = baseP * dailyPctMin * extraMinDays;
+      rawGrossInterest += extraInt;
+      activeDays = minDays;
+    }
   }
 
   // Legacy frozen interest support when paused with legacy accruedInterestPaused and no slices/revisions
@@ -406,11 +689,16 @@ export function calculateLoanMetrics(
     totalWaived += w.totalWaived || 0;
   }
 
+  let totalInterestCapitalized = 0;
+  for (const a of additions) {
+    totalInterestCapitalized += Math.max(0, Number(a.interestCapitalized) || 0);
+  }
+
   const currentPrincipal = getPrincipalAt(endMs);
   const totalPaid = round2(totalInterestPaid + totalPrincipalPaid);
   const netInterestDue = Math.max(
     0,
-    round2(grossInterest - totalInterestPaid - totalInterestWaived)
+    round2(grossInterest - totalInterestPaid - totalInterestWaived - totalInterestCapitalized)
   );
   const totalDue =
     settledMs !== null && endMs >= settledMs
@@ -422,7 +710,7 @@ export function calculateLoanMetrics(
   const dailyPctNow =
     activeRate.ratePeriod === 'month'
       ? activeRate.ratePct / 100 / 30
-      : activeRate.ratePct / 100 / 365;
+      : activeRate.ratePct / 100 / daysPerYear;
   const dailyRate =
     isPausedNow || currentPrincipal <= 0 ? 0 : round2(currentPrincipal * dailyPctNow);
 
@@ -431,7 +719,7 @@ export function calculateLoanMetrics(
   const isSettled = totalDue <= 0;
 
   return {
-    daysElapsed: totalDaysElapsed,
+    daysElapsed: Math.max(totalDaysElapsed, loan.includeStartDay && endMs === startMs && activeDays > 0 ? 1 : 0),
     activeDays,
     dailyRate,
     accruedInterest: grossInterest,
@@ -448,6 +736,7 @@ export function calculateLoanMetrics(
     activeRatePct: activeRate.ratePct,
     activeRatePeriod: activeRate.ratePeriod,
     activeInterestType: activeRate.interestType,
+    activeCompoundFrequency: activeRate.compoundFrequency,
     slices,
   };
 }
@@ -532,7 +821,7 @@ export function groupLoansByPerson(
 }
 
 /**
- * Computes portfolio-wide aggregates for the top dashboard cards.
+ * Computes portfolio-wide aggregates with strict Lend vs Borrow separation for dashboard cards.
  */
 export function computeInterestPortfolioSummary(
   loans: InterestLoan[],
@@ -543,15 +832,23 @@ export function computeInterestPortfolioSummary(
   let totalDailyRate = 0;
   let totalDue = 0;
   let givenPrincipal = 0;
+  let givenInterest = 0;
+  let givenDailyRate = 0;
   let givenDue = 0;
+  let givenCount = 0;
   let takenPrincipal = 0;
+  let takenInterest = 0;
+  let takenDailyRate = 0;
   let takenDue = 0;
+  let takenCount = 0;
   let activeCount = 0;
   let overdueCount = 0;
+  let settledCount = 0;
 
   for (const loan of loans) {
     const m = calculateLoanMetrics(loan, refDateIso);
     if (m.totalDue > 0) activeCount++;
+    else settledCount++;
     if (m.isOverdue) overdueCount++;
 
     totalPrincipal += m.currentPrincipal;
@@ -560,13 +857,22 @@ export function computeInterestPortfolioSummary(
     totalDue += m.totalDue;
 
     if (loan.direction === 'given') {
+      givenCount++;
       givenPrincipal += m.currentPrincipal;
+      givenInterest += m.netInterestDue;
+      givenDailyRate += m.dailyRate;
       givenDue += m.totalDue;
     } else {
+      takenCount++;
       takenPrincipal += m.currentPrincipal;
+      takenInterest += m.netInterestDue;
+      takenDailyRate += m.dailyRate;
       takenDue += m.totalDue;
     }
   }
+
+  const netDue = round2(givenDue - takenDue);
+  const netDailyRate = round2(givenDailyRate - takenDailyRate);
 
   return {
     totalPrincipal: round2(totalPrincipal),
@@ -574,12 +880,173 @@ export function computeInterestPortfolioSummary(
     totalDailyRate: round2(totalDailyRate),
     totalDue: round2(totalDue),
     givenPrincipal: round2(givenPrincipal),
+    givenInterest: round2(givenInterest),
+    givenDailyRate: round2(givenDailyRate),
     givenDue: round2(givenDue),
+    givenCount,
     takenPrincipal: round2(takenPrincipal),
+    takenInterest: round2(takenInterest),
+    takenDailyRate: round2(takenDailyRate),
     takenDue: round2(takenDue),
+    takenCount,
+    netDue,
+    netDailyRate,
     activeCount,
     overdueCount,
+    settledCount,
   };
+}
+
+/**
+ * Filter-Linked Dynamic Hero Summary for Byaj Khata:
+ * Guarantees Borrowed loans never show in Emerald Green, and tapping Given/Taken/Overdue/Settled
+ * updates the Hero headline & semantic colour to reflect that exact subset.
+ */
+export function computeFilteredInterestHero(
+  loans: InterestLoan[],
+  filter: 'all' | 'given' | 'taken' | 'overdue' | 'settled',
+  hi = false,
+  refDateIso = getTodayIso()
+): InterestHeroSummary {
+  const full = computeInterestPortfolioSummary(loans, refDateIso);
+
+  if (filter === 'given') {
+    const givenActive = loans.filter(
+      (l) => l.direction === 'given' && !calculateLoanMetrics(l, refDateIso).isSettled
+    );
+    return {
+      headlineAmount: full.givenDue,
+      headlineTone: full.givenDue > 0 ? 'positive' : 'neutral',
+      statusLabel: hi ? 'दिया गया ब्याज (लेना है)' : 'Lent Portfolio (You Get)',
+      subtitle: hi
+        ? `${givenActive.length} चालू खाते · +₹${full.givenDailyRate}/दिन`
+        : `${givenActive.length} active lent · +₹${full.givenDailyRate}/day`,
+      principalLabel: hi ? 'मूलधन दिया' : 'Principal Lent',
+      principalAmount: full.givenPrincipal,
+      interestLabel: hi ? 'लेने वाला ब्याज' : 'Interest Receivable',
+      interestAmount: full.givenInterest,
+      dailyRateAmount: full.givenDailyRate,
+      dailyRateDirection: 'earn',
+      count: givenActive.length,
+    };
+  }
+
+  if (filter === 'taken') {
+    const takenActive = loans.filter(
+      (l) => l.direction === 'taken' && !calculateLoanMetrics(l, refDateIso).isSettled
+    );
+    return {
+      headlineAmount: full.takenDue,
+      headlineTone: full.takenDue > 0 ? 'negative' : 'neutral',
+      statusLabel: hi ? 'लिया गया ब्याज (देना है)' : 'Borrowed Portfolio (You Owe)',
+      subtitle: hi
+        ? `${takenActive.length} चालू खाते · -₹${full.takenDailyRate}/दिन`
+        : `${takenActive.length} active borrowed · -₹${full.takenDailyRate}/day`,
+      principalLabel: hi ? 'मूलधन लिया' : 'Principal Borrowed',
+      principalAmount: full.takenPrincipal,
+      interestLabel: hi ? 'देने वाला ब्याज' : 'Interest Payable',
+      interestAmount: full.takenInterest,
+      dailyRateAmount: full.takenDailyRate,
+      dailyRateDirection: 'owe',
+      count: takenActive.length,
+    };
+  }
+
+  if (filter === 'overdue') {
+    const overdueLoans = loans.filter((l) => calculateLoanMetrics(l, refDateIso).isOverdue);
+    const overSum = computeInterestPortfolioSummary(overdueLoans, refDateIso);
+    return {
+      headlineAmount: overSum.totalDue,
+      headlineTone: overSum.totalDue > 0 ? 'negative' : 'neutral',
+      statusLabel: hi ? 'समय से ऊपर (Overdue)' : 'Overdue Interest Loans',
+      subtitle: hi
+        ? `${overdueLoans.length} खाते तारीख पार`
+        : `${overdueLoans.length} ${overdueLoans.length === 1 ? 'loan' : 'loans'} past due date`,
+      principalLabel: hi ? 'बकाया मूलधन' : 'Overdue Principal',
+      principalAmount: overSum.totalPrincipal,
+      interestLabel: hi ? 'बकाया ब्याज' : 'Overdue Interest',
+      interestAmount: overSum.totalLiveInterest,
+      dailyRateAmount: overSum.totalDailyRate,
+      dailyRateDirection: 'owe',
+      count: overdueLoans.length,
+    };
+  }
+
+  if (filter === 'settled') {
+    const settledLoans = loans.filter((l) => calculateLoanMetrics(l, refDateIso).isSettled);
+    const paidSum = settledLoans.reduce(
+      (sum, l) => sum + calculateLoanMetrics(l, refDateIso).totalPaid,
+      0
+    );
+    return {
+      headlineAmount: round2(paidSum),
+      headlineTone: 'neutral',
+      statusLabel: hi ? 'चुकता खाते (Settled)' : 'Settled & Closed Total Repaid',
+      subtitle: hi
+        ? `${settledLoans.length} बंद खाते`
+        : `${settledLoans.length} closed ${settledLoans.length === 1 ? 'loan' : 'loans'}`,
+      principalLabel: hi ? 'चुकता खाते' : 'Closed Accounts',
+      principalAmount: settledLoans.length,
+      interestLabel: hi ? 'कुल चुकता राशि' : 'Total Repaid',
+      interestAmount: round2(paidSum),
+      dailyRateAmount: 0,
+      dailyRateDirection: 'net',
+      count: settledLoans.length,
+    };
+  }
+
+  // Default 'all': strictly Net Position = givenDue - takenDue
+  const netAbs = Math.abs(full.netDue);
+  return {
+    headlineAmount: netAbs,
+    headlineTone: full.netDue > 0 ? 'positive' : full.netDue < 0 ? 'negative' : 'neutral',
+    statusLabel:
+      full.netDue > 0
+        ? hi
+          ? 'शुद्ध ब्याज स्थिति (लेना है)'
+          : 'Net Position · You Get'
+        : full.netDue < 0
+          ? hi
+            ? 'शुद्ध ब्याज स्थिति (देना है)'
+            : 'Net Position · You Owe'
+          : hi
+            ? 'शुद्ध ब्याज स्थिति (बराबर)'
+            : 'Net Position · Balanced',
+    subtitle: hi
+      ? `दिया: ₹${full.givenDue.toLocaleString('en-IN')} · लिया: ₹${full.takenDue.toLocaleString('en-IN')}`
+      : `Lent ${full.givenCount} · Borrowed ${full.takenCount}`,
+    principalLabel: hi ? 'दिया (लेना है)' : 'Lent (You Get)',
+    principalAmount: full.givenDue,
+    interestLabel: hi ? 'लिया (देना है)' : 'Borrowed (You Owe)',
+    interestAmount: full.takenDue,
+    dailyRateAmount: Math.abs(full.netDailyRate),
+    dailyRateDirection: full.netDailyRate >= 0 ? 'earn' : 'owe',
+    count: full.activeCount,
+  };
+}
+
+/**
+ * Filters Interest loans by Indian Financial Year (Apr 1 - Mar 31) without deleting old records.
+ * Carried-over active loans started before FY start remain visible when viewing current/selected FY
+ * if they were not already settled before that FY began!
+ */
+export function filterLoansByFinancialYear(
+  loans: InterestLoan[],
+  fyStartIso: string | null,
+  fyEndIso: string | null
+): InterestLoan[] {
+  if (!fyStartIso || !fyEndIso) return loans;
+  return loans.filter((loan) => {
+    const started = String(loan.startDate || '').slice(0, 10);
+    if (!started) return true;
+    // Loan started in the future after this FY -> exclude
+    if (started > fyEndIso) return false;
+    // Loan started inside this FY -> include
+    if (started >= fyStartIso && started <= fyEndIso) return true;
+    // Loan started BEFORE this FY: include if still open OR settled/transacted during/after fyStartIso!
+    if (!loan.settledAt) return true;
+    return loan.settledAt >= fyStartIso;
+  });
 }
 
 /**
@@ -637,16 +1104,29 @@ export function generatePersonCombinedWhatsAppText(
   );
 }
 
+let memoryLoans: InterestLoan[] = [];
+
+export function clearInterestLoansForTests(): void {
+  memoryLoans = [];
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(INTEREST_LOANS_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export function getStarterLoans(): InterestLoan[] {
   return [];
 }
 
 export function loadInterestLoans(): InterestLoan[] {
-  if (typeof window === 'undefined') return [];
+  if (typeof window === 'undefined') return memoryLoans;
   try {
-    const raw = localStorage.getItem(INTEREST_LOANS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(INTEREST_LOANS_STORAGE_KEY);
     if (!raw) {
-      return [];
+      return memoryLoans;
     }
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
@@ -665,18 +1145,20 @@ export function loadInterestLoans(): InterestLoan[] {
       if (cleaned.length !== parsed.length) {
         saveInterestLoans(cleaned);
       }
+      memoryLoans = cleaned;
       return cleaned;
     }
-    return [];
+    return memoryLoans;
   } catch {
-    return [];
+    return memoryLoans;
   }
 }
 
 export function saveInterestLoans(loans: InterestLoan[]): void {
+  memoryLoans = loans;
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(INTEREST_LOANS_STORAGE_KEY, JSON.stringify(loans));
+    window.localStorage.setItem(INTEREST_LOANS_STORAGE_KEY, JSON.stringify(loans));
     window.dispatchEvent(new CustomEvent(INTEREST_LOANS_EVENT));
   } catch {
     // ignore
@@ -692,6 +1174,12 @@ export function createInterestLoan(payload: {
   ratePct: number;
   ratePeriod: InterestRatePeriod;
   interestType: InterestType;
+  compoundFrequency?: CompoundFrequency;
+  dayCountConvention?: 'calendar' | 'mahajani_30';
+  includeStartDay?: boolean;
+  minimumInterestDays?: number;
+  reminderDayOfMonth?: number;
+  girviCollateral?: InterestGirviCollateral;
   startDate?: string;
   dueDate?: string;
   note?: string;
@@ -709,6 +1197,17 @@ export function createInterestLoan(payload: {
     ratePct: Math.max(0, Number(payload.ratePct) || 0),
     ratePeriod: payload.ratePeriod,
     interestType: payload.interestType,
+    compoundFrequency:
+      payload.interestType === 'compound' ? payload.compoundFrequency || 'half-yearly' : undefined,
+    dayCountConvention: payload.dayCountConvention || 'calendar',
+    includeStartDay: Boolean(payload.includeStartDay),
+    ...(payload.minimumInterestDays && payload.minimumInterestDays > 0
+      ? { minimumInterestDays: Math.round(payload.minimumInterestDays) }
+      : {}),
+    ...(payload.reminderDayOfMonth && payload.reminderDayOfMonth >= 1 && payload.reminderDayOfMonth <= 28
+      ? { reminderDayOfMonth: Math.round(payload.reminderDayOfMonth) }
+      : {}),
+    ...(payload.girviCollateral ? { girviCollateral: payload.girviCollateral } : {}),
     startDate: payload.startDate || getTodayIso(),
     dueDate: payload.dueDate || undefined,
     isPaused: false,
@@ -885,6 +1384,7 @@ export function reviseLoanRate(
     ratePct: number;
     ratePeriod: InterestRatePeriod;
     interestType: InterestType;
+    compoundFrequency?: CompoundFrequency;
     note?: string;
   }
 ): InterestLoan | null {
@@ -899,6 +1399,7 @@ export function reviseLoanRate(
     ratePct: Math.max(0, Number(payload.ratePct) || 0),
     ratePeriod: payload.ratePeriod,
     interestType: payload.interestType,
+    compoundFrequency: payload.compoundFrequency,
     note: payload.note?.trim(),
     createdAt: new Date().toISOString(),
   };
@@ -974,16 +1475,195 @@ export function settleLoanWithWaiver(
     paidAmount: number;
     allocation: PaymentAllocation;
     paymentDate?: string;
+    waiverCategory?: InterestWaiverCategory;
     note?: string;
   }
 ): InterestLoan | null {
-  return recordLoanPayment(loanId, {
+  const current = loadInterestLoans();
+  const idx = current.findIndex((l) => l.id === loanId);
+  if (idx === -1) return null;
+  const updated = applyPaymentToLoanObject(current[idx], {
     amount: payload.paidAmount,
     allocation: payload.allocation,
     paymentDate: payload.paymentDate,
     note: payload.note || 'Settled & waived remaining balance',
     waiveRemaining: true,
   });
+  if (payload.waiverCategory && updated.waivers && updated.waivers.length > 0) {
+    const lastIdx = updated.waivers.length - 1;
+    updated.waivers[lastIdx] = {
+      ...updated.waivers[lastIdx],
+      waiverCategory: payload.waiverCategory,
+    };
+  }
+  current[idx] = updated;
+  saveInterestLoans(current);
+  return updated;
+}
+
+/**
+ * Panchayati Bahi Badli: Capitalizes unpaid accrued interest cleanly into principal
+ * on `actionDate` without inflating totalPaid or totalWaived.
+ */
+export function capitalizeInterestBahiBadli(
+  loanId: string,
+  actionDate = getTodayIso(),
+  note?: string
+): InterestLoan | null {
+  const current = loadInterestLoans();
+  const idx = current.findIndex((l) => l.id === loanId);
+  if (idx === -1) return null;
+  const target = current[idx];
+  const m = calculateLoanMetrics(target, actionDate);
+  if (m.netInterestDue <= 0) return target;
+
+  const capAmt = round2(m.netInterestDue);
+  const capRecord: InterestLoanPrincipalAddition = {
+    id: `badli_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    loanId,
+    date: actionDate,
+    amount: capAmt,
+    isBahiBadli: true,
+    interestCapitalized: capAmt,
+    note: note?.trim() || 'Bahi Badli · Interest capitalized into Principal',
+    createdAt: new Date().toISOString(),
+  };
+
+  const draft: InterestLoan = {
+    ...target,
+    principalAdditions: [...(target.principalAdditions || []), capRecord],
+    updatedAt: new Date().toISOString(),
+  };
+  const nextMetrics = calculateLoanMetrics(draft, actionDate);
+  const updated: InterestLoan = {
+    ...draft,
+    currentPrincipal: nextMetrics.currentPrincipal,
+  };
+  current[idx] = updated;
+  saveInterestLoans(current);
+  return updated;
+}
+
+/**
+ * Pure waterfall helper allocating a lump-sum payment across multiple loans of one person
+ * ordered by highest effective monthly interest rate first.
+ */
+export function applyCascadingPaymentToLoansList(
+  loans: InterestLoan[],
+  personKey: string,
+  businessId: string,
+  payload: {
+    amount: number;
+    direction?: LoanDirection;
+    allocation?: PaymentAllocation;
+    paymentDate?: string;
+    note?: string;
+  }
+): {
+  nextLoans: InterestLoan[];
+  appliedBreakdown: Array<{ loanId: string; amountApplied: number; remainingDue: number }>;
+  unappliedSurplus: number;
+} {
+  const paymentDate = payload.paymentDate || getTodayIso();
+  const allocation: PaymentAllocation = payload.allocation || 'interest-first';
+  let remainingPayment = Math.max(0, Number(payload.amount) || 0);
+  const normalizedPerson = personKey.trim().toLowerCase();
+
+  const matchingIndices = loans
+    .map((loan, idx) => ({ loan, idx, metrics: calculateLoanMetrics(loan, paymentDate) }))
+    .filter(
+      ({ loan, metrics }) =>
+        loan.businessId === businessId &&
+        loan.personName.trim().toLowerCase() === normalizedPerson &&
+        (!payload.direction || loan.direction === payload.direction) &&
+        !metrics.isSettled &&
+        metrics.totalDue > 0
+    )
+    .sort((a, b) => {
+      const rA = getMonthlyEquivalentRate(a.metrics.activeRatePct, a.metrics.activeRatePeriod);
+      const rB = getMonthlyEquivalentRate(b.metrics.activeRatePct, b.metrics.activeRatePeriod);
+      return rB - rA;
+    });
+
+  const nextLoans = [...loans];
+  const appliedBreakdown: Array<{ loanId: string; amountApplied: number; remainingDue: number }> = [];
+
+  for (const item of matchingIndices) {
+    if (remainingPayment <= 0) break;
+    const maxPayable =
+      allocation === 'principal-only'
+        ? item.metrics.currentPrincipal
+        : allocation === 'interest-only'
+          ? item.metrics.netInterestDue
+          : item.metrics.totalDue;
+    const applyAmt = round2(Math.min(remainingPayment, maxPayable));
+    if (applyAmt <= 0) continue;
+
+    const updatedLoan = applyPaymentToLoanObject(item.loan, {
+      amount: applyAmt,
+      allocation,
+      paymentDate,
+      note: payload.note || 'Multi-loan waterfall payment',
+    });
+    nextLoans[item.idx] = updatedLoan;
+    const postMetrics = calculateLoanMetrics(updatedLoan, paymentDate);
+    appliedBreakdown.push({
+      loanId: item.loan.id,
+      amountApplied: applyAmt,
+      remainingDue: postMetrics.totalDue,
+    });
+    remainingPayment = round2(Math.max(0, remainingPayment - applyAmt));
+  }
+
+  return { nextLoans, appliedBreakdown, unappliedSurplus: remainingPayment };
+}
+
+export function recordCascadingPersonPayment(
+  personKey: string,
+  businessId: string,
+  payload: {
+    amount: number;
+    direction?: LoanDirection;
+    allocation?: PaymentAllocation;
+    paymentDate?: string;
+    note?: string;
+  }
+) {
+  const current = loadInterestLoans();
+  const res = applyCascadingPaymentToLoansList(current, personKey, businessId, payload);
+  if (res.appliedBreakdown.length > 0) {
+    saveInterestLoans(res.nextLoans);
+  }
+  return res;
+}
+
+export function updateInterestLoanDetails(
+  loanId: string,
+  patch: Partial<
+    Pick<
+      InterestLoan,
+      | 'personPhone'
+      | 'dueDate'
+      | 'note'
+      | 'dayCountConvention'
+      | 'includeStartDay'
+      | 'minimumInterestDays'
+      | 'reminderDayOfMonth'
+      | 'girviCollateral'
+    >
+  >
+): InterestLoan | null {
+  const current = loadInterestLoans();
+  const idx = current.findIndex((l) => l.id === loanId);
+  if (idx === -1) return null;
+  const updated: InterestLoan = {
+    ...current[idx],
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  };
+  current[idx] = updated;
+  saveInterestLoans(current);
+  return updated;
 }
 
 export function deleteInterestLoan(loanId: string): void {

@@ -476,5 +476,28 @@ test('parseAgricultureVoicePhrase parses fertilizer credit, labour work, advance
   }
 });
 
+test('parser handles percentage and flat discount clauses without polluting party name', () => {
+  const pctDisc = parseHinglishEntry('Ramesh 2000 me se 10% chhod kar udhaar');
+  assert.equal(pctDisc.name, 'Ramesh');
+  assert.equal(pctDisc.grossAmount, 2000);
+  assert.equal(pctDisc.discountPct, 10);
+  assert.equal(pctDisc.discountAmount, 200);
+  assert.equal(pctDisc.amount, 1800);
+  assert.equal(pctDisc.type, 'credit');
+
+  const flatDisc = parseHinglishEntry('Ramesh se 5000 me 200 chhod kar mila');
+  assert.equal(flatDisc.name, 'Ramesh');
+  assert.equal(flatDisc.grossAmount, 5000);
+  assert.equal(flatDisc.discountAmount, 200);
+  assert.equal(flatDisc.amount, 4800);
+  assert.equal(flatDisc.type, 'debit');
+
+  const devFraction = parseHinglishEntry('अमित को साढ़े तीन हज़ार उधार');
+  assert.equal(devFraction.name, 'Amit');
+  assert.equal(devFraction.amount, 3500);
+  assert.equal(devFraction.type, 'credit');
+});
+
+
 
 

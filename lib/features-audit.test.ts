@@ -226,7 +226,7 @@ describe('Ucred Audit Pure Logic Suites', () => {
     assert.equal(p2.amount, 300);
 
     const p3 = parseVoiceCommand('गल्ला 2500 नकद');
-    assert.ok(p3.intent === 'galla_cash' || p3.entries.length >= 1);
+    assert.ok(p3.intent === 'entries' && p3.entries.length >= 1);
   });
 
   it('tracks offline queued operations and skips weekly backup reminder below 5 records', () => {

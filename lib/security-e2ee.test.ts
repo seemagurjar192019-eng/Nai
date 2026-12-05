@@ -6,13 +6,16 @@ import {
   decryptString,
   encryptString,
   generateDekBytes,
+  generateEmergencyRecoveryPhrase,
   importDekKey,
   isEncryptedEnvelope,
   tryDecryptString,
   unwrapDekAutoForUid,
   unwrapDekWithPin,
+  unwrapDekWithRecoveryPhrase,
   wrapDekAutoForUid,
   wrapDekWithPin,
+  wrapDekWithRecoveryPhrase,
 } from './e2ee';
 import {
   applyAddTransactionAtomic,
@@ -27,11 +30,15 @@ import { formatLastBackupLabel, hashPinForUid, maskContactIdentifier, verifyStor
 import {
   clearDeviceSecurityPrefs,
   getAutoLockSeconds,
+  getLastAutoBackupDate,
   getLastBackupAt,
+  getNightlyAutoBackupEnabled,
   getPinCooldownSeconds,
   getPrivacyCurtainEnabled,
   getScramblePinPadEnabled,
+  getStealthModeEnabled,
   getStoredPasskeyId,
+  getStoredRecoveryEnvelopeJson,
   hasValidImageMagicBytes,
   normalizeAutoLockSeconds,
   recordLastBackupAt,
@@ -39,9 +46,13 @@ import {
   resetPinGuard,
   sanitizeCsvCell,
   setAutoLockSeconds,
+  setLastAutoBackupDate,
+  setNightlyAutoBackupEnabled,
   setPrivacyCurtainEnabled,
   setScramblePinPadEnabled,
+  setStealthModeEnabled,
   setStoredPasskeyId,
+  setStoredRecoveryEnvelopeJson,
   stripDangerousKeys,
   validateSafeBackupJson,
   verifyApiRequestBoundary,
@@ -124,6 +135,17 @@ describe('Zero-Knowledge E2EE Crypto Engine', () => {
     assert.deepEqual(unwrappedAuto, dekBytes);
 
     await assert.rejects(() => unwrapDekAutoForUid(autoEnvelope, 'uid_attacker_2'), E2EEDecryptError);
+
+    const phrase = generateEmergencyRecoveryPhrase();
+    assert.match(phrase, /^UCRED-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    const recoveryEnvelope = await wrapDekWithRecoveryPhrase(dekBytes, phrase, 10_000);
+    assert.equal(recoveryEnvelope.mode, 'recovery');
+    const unwrappedViaRecovery = await unwrapDekWithRecoveryPhrase(recoveryEnvelope, phrase.toLowerCase());
+    assert.deepEqual(unwrappedViaRecovery, dekBytes);
+    await assert.rejects(
+      () => unwrapDekWithRecoveryPhrase(recoveryEnvelope, 'UCRED-AAAA-BBBB-CCCC'),
+      E2EEDecryptError
+    );
   });
 });
 
@@ -350,6 +372,29 @@ describe('Security Hardening Helpers (CSV, JSON Backup, Image Magic Bytes, API B
     assert.equal(receivedStep.vault.accounts.length, 1);
     assert.equal(receivedStep.newBalance, 300);
     assert.equal(receivedStep.vault.transactions.length, 2);
+  });
+
+  it('persists and clears Stealth Mode, Nightly Auto-Backup, and Recovery Envelope prefs cleanly', () => {
+    installMockWindowStorage();
+    assert.equal(getStealthModeEnabled(), false);
+    setStealthModeEnabled(true);
+    assert.equal(getStealthModeEnabled(), true);
+
+    assert.equal(getNightlyAutoBackupEnabled(), true);
+    setNightlyAutoBackupEnabled(false);
+    assert.equal(getNightlyAutoBackupEnabled(), false);
+
+    setLastAutoBackupDate('2026-12-05');
+    assert.equal(getLastAutoBackupDate(), '2026-12-05');
+
+    setStoredRecoveryEnvelopeJson('{"mode":"recovery"}');
+    assert.equal(getStoredRecoveryEnvelopeJson(), '{"mode":"recovery"}');
+
+    clearDeviceSecurityPrefs();
+    assert.equal(getStealthModeEnabled(), false);
+    assert.equal(getNightlyAutoBackupEnabled(), true);
+    assert.equal(getLastAutoBackupDate(), '');
+    assert.equal(getStoredRecoveryEnvelopeJson(), '');
   });
 });
 

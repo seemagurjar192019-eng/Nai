@@ -12,22 +12,34 @@ import {
   ChevronDown,
   ChevronUp,
   Edit3,
+  FileSignature,
+  FileText,
+  Layers,
+  MessageSquare,
   Pause,
   Percent,
   Play,
   Plus,
+  Printer,
+  RefreshCw,
+  Scale,
   Share2,
   ShieldCheck,
+  Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   calculateLoanMetrics,
+  computeFilteredInterestHero,
   computeInterestPortfolioSummary,
   createInterestLoan,
   deleteInterestLoan,
+  filterLoansByFinancialYear,
+  formatSaikdaRate,
   generateInterestWhatsAppText,
   generatePersonCombinedWhatsAppText,
+  getCompoundFrequencyLabel,
   getMonthlyEquivalentRate,
   getTodayIso,
   groupLoansByPerson,
@@ -37,15 +49,35 @@ import {
   addLoanPrincipal,
   settleLoanWithWaiver,
   togglePauseInterest,
+  capitalizeInterestBahiBadli,
+  recordCascadingPersonPayment,
+  computeLiveSecondFractionAccrual,
   INTEREST_LOANS_EVENT,
+  type CompoundFrequency,
   type InterestLoan,
   type InterestRatePeriod,
   type InterestType,
   type LoanDirection,
   type PaymentAllocation,
+  type DayCountConvention,
+  type GirviCollateral,
+  type InterestWaiverCategory,
 } from '@/lib/interest-store';
-import { formatINR, getAppCopy } from '@/lib/i18n';
-import { shareTextNatively } from '@/lib/native-permissions';
+import { getFinancialYearRange, type FinancialYearId } from '@/lib/fy-session';
+import {
+  buildInterestStatementPdfBase64,
+  buildPromissoryNotePdfBase64,
+  buildLegalDemandNoticePdfBase64,
+} from '@/lib/pdf-statement';
+import {
+  formatEscPosLoanReceipt,
+  printEscPosViaBluetooth,
+} from '@/lib/thermal-printer';
+import { saveMediaDataUrlToIdb } from '@/lib/idb-vault';
+import { formatINR, getAppCopy, buildSmsUrl } from '@/lib/i18n';
+import { formatStealthSafeAmount } from '@/lib/ux-helpers';
+import { getStealthModeEnabled } from '@/lib/security';
+import { saveAndShareDocument, shareTextNatively } from '@/lib/native-permissions';
 import { useBackStack } from '@/hooks/useBackStack';
 import { haptics } from '@/utils/haptics';
 import {
@@ -61,6 +93,7 @@ import {
 } from '@/lib/motion-physics';
 import { OdometerNumber } from '../motion/OdometerNumber';
 import { SmoothListContainer, SmoothListItem } from '../motion/SmoothListContainer';
+import { SwipeActionRow } from '../motion/SwipeActionRow';
 import type { LanguageCode, LedgerAccount } from '@/types';
 
 const emptySubscribe = () => () => {};
@@ -68,12 +101,25 @@ const emptySubscribe = () => () => {};
 export interface InterestViewProps {
   accounts: LedgerAccount[];
   language?: LanguageCode;
+  activeFyId?: FinancialYearId;
+  fyLabel?: string;
+  onCycleFy?: () => void;
+  businessName?: string;
+  upiId?: string;
   onOpenVoice?: () => void;
 }
 
 type FilterTab = 'all' | 'given' | 'taken' | 'overdue' | 'settled';
 
-export const InterestView: React.FC<InterestViewProps> = ({ accounts, language = 'en' }) => {
+export const InterestView: React.FC<InterestViewProps> = ({
+  accounts,
+  language = 'en',
+  activeFyId = 'all',
+  fyLabel,
+  onCycleFy,
+  businessName = 'Ucred Byaj Khata',
+  upiId,
+}) => {
   const copy = getAppCopy(language);
   const [loans, setLoans] = useState<InterestLoan[]>(() => loadInterestLoans());
   const [activeFilter, setActiveFilter] = useState<FilterTab>('all');
@@ -83,6 +129,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
   // Modals & Sheets
   const [showAddModal, setShowAddModal] = useState(false);
   const [showPaymentSheet, setShowPaymentSheet] = useState(false);
+  const [showWaterfallSheet, setShowWaterfallSheet] = useState(false);
   const [showAddPrincipalModal, setShowAddPrincipalModal] = useState(false);
   const [showReviseRateModal, setShowReviseRateModal] = useState(false);
   const [showPauseModal, setShowPauseModal] = useState(false);
@@ -92,6 +139,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
   useBackStack(Boolean(selectedPersonKey), () => setSelectedPersonKey(null));
   useBackStack(showAddModal, () => setShowAddModal(false));
   useBackStack(showPaymentSheet, () => setShowPaymentSheet(false));
+  useBackStack(showWaterfallSheet, () => setShowWaterfallSheet(false));
   useBackStack(showAddPrincipalModal, () => setShowAddPrincipalModal(false));
   useBackStack(showReviseRateModal, () => setShowReviseRateModal(false));
   useBackStack(showPauseModal, () => setShowPauseModal(false));
@@ -106,6 +154,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
   useModalDepthRegistration(
     showAddModal ||
       showPaymentSheet ||
+      showWaterfallSheet ||
       showAddPrincipalModal ||
       showReviseRateModal ||
       showPauseModal ||
@@ -124,6 +173,19 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
   const [newRatePct, setNewRatePct] = useState('2');
   const [newRatePeriod, setNewRatePeriod] = useState<InterestRatePeriod>('month');
   const [newInterestType, setNewInterestType] = useState<InterestType>('simple');
+  const [newCompoundFrequency, setNewCompoundFrequency] =
+    useState<CompoundFrequency>('half-yearly');
+  const [newDayCountConvention, setNewDayCountConvention] =
+    useState<DayCountConvention>('calendar');
+  const [newIncludeStartDay, setNewIncludeStartDay] = useState(false);
+  const [newMinimumInterestDays, setNewMinimumInterestDays] = useState<number>(0);
+  const [newReminderDayOfMonth, setNewReminderDayOfMonth] = useState<string>('');
+  const [hasCollateral, setHasCollateral] = useState(false);
+  const [collateralItemType, setCollateralItemType] = useState('gold');
+  const [collateralDescription, setCollateralDescription] = useState('');
+  const [collateralWeightGrams, setCollateralWeightGrams] = useState('');
+  const [collateralEstimatedValue, setCollateralEstimatedValue] = useState('');
+  const [collateralPhotoUri, setCollateralPhotoUri] = useState('');
   const [newStartDate, setNewStartDate] = useState(() => getTodayIso());
   const [newDueDate, setNewDueDate] = useState('');
   const [newNote, setNewNote] = useState('');
@@ -135,6 +197,11 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
   const [paymentNote, setPaymentNote] = useState('');
   const [paymentWaiveDust, setPaymentWaiveDust] = useState(false);
 
+  // Form states for Waterfall Payment
+  const [waterfallAmount, setWaterfallAmount] = useState('');
+  const [waterfallDate, setWaterfallDate] = useState(() => getTodayIso());
+  const [waterfallNote, setWaterfallNote] = useState('');
+
   // Form states for Add Principal
   const [additionAmount, setAdditionAmount] = useState('');
   const [additionDate, setAdditionDate] = useState(() => getTodayIso());
@@ -144,6 +211,8 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
   const [revRatePct, setRevRatePct] = useState('2');
   const [revRatePeriod, setRevRatePeriod] = useState<InterestRatePeriod>('month');
   const [revInterestType, setRevInterestType] = useState<InterestType>('simple');
+  const [revCompoundFrequency, setRevCompoundFrequency] =
+    useState<CompoundFrequency>('half-yearly');
   const [revEffectiveDate, setRevEffectiveDate] = useState(() => getTodayIso());
   const [revNote, setRevNote] = useState('');
 
@@ -154,10 +223,28 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
   const [settlePaidAmount, setSettlePaidAmount] = useState('');
   const [settleDate, setSettleDate] = useState(() => getTodayIso());
   const [settleNote, setSettleNote] = useState('');
+  const [settleWaiverCategory, setSettleWaiverCategory] =
+    useState<InterestWaiverCategory>('discount');
+
+  // Live second fraction tick + midnight rollover watcher
+  const [, setLiveTick] = useState(0);
 
   const refreshLoans = useCallback(() => {
     setLoans(loadInterestLoans());
   }, []);
+
+  useEffect(() => {
+    let lastDate = getTodayIso();
+    const interval = setInterval(() => {
+      setLiveTick((t) => (t + 1) % 60);
+      const curr = getTodayIso();
+      if (curr !== lastDate) {
+        lastDate = curr;
+        refreshLoans();
+      }
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [refreshLoans]);
 
   useEffect(() => {
     const handleSync = () => refreshLoans();
@@ -169,9 +256,20 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
     dispatchIslandToast({ kind: 'info', title: msg });
   };
 
-  const portfolio = useMemo(() => computeInterestPortfolioSummary(loans), [loans]);
+  const fyLoans = useMemo(() => {
+    if (!activeFyId || activeFyId === 'all') return loans;
+    const range = getFinancialYearRange(activeFyId);
+    return range ? filterLoansByFinancialYear(loans, range.startIso, range.endIso) : loans;
+  }, [loans, activeFyId]);
 
-  const personGroups = useMemo(() => groupLoansByPerson(loans), [loans]);
+  const portfolio = useMemo(() => computeInterestPortfolioSummary(fyLoans), [fyLoans]);
+
+  const heroSummary = useMemo(
+    () => computeFilteredInterestHero(fyLoans, activeFilter, copy.isHindi),
+    [fyLoans, activeFilter, copy.isHindi]
+  );
+
+  const personGroups = useMemo(() => groupLoansByPerson(fyLoans), [fyLoans]);
 
   const filteredGroups = useMemo(() => {
     return personGroups.filter((group) => {
@@ -231,6 +329,17 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
     setNewRatePct('2');
     setNewRatePeriod('month');
     setNewInterestType('simple');
+    setNewCompoundFrequency('half-yearly');
+    setNewDayCountConvention('calendar');
+    setNewIncludeStartDay(false);
+    setNewMinimumInterestDays(0);
+    setNewReminderDayOfMonth('');
+    setHasCollateral(false);
+    setCollateralItemType('gold');
+    setCollateralDescription('');
+    setCollateralWeightGrams('');
+    setCollateralEstimatedValue('');
+    setCollateralPhotoUri('');
     setNewStartDate(getTodayIso());
     setNewDueDate('');
     setNewNote('');
@@ -248,6 +357,14 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
     setShowPaymentSheet(true);
   };
 
+  const openWaterfallModal = () => {
+    if (!selectedGroup) return;
+    setWaterfallAmount(String(Math.round(selectedGroup.totalDue)));
+    setWaterfallDate(getTodayIso());
+    setWaterfallNote('');
+    setShowWaterfallSheet(true);
+  };
+
   const openAddPrincipal = (loanId: string) => {
     setActionLoanId(loanId);
     setAdditionAmount('');
@@ -262,6 +379,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
     setRevRatePct(String(m.activeRatePct));
     setRevRatePeriod(m.activeRatePeriod);
     setRevInterestType(m.activeInterestType);
+    setRevCompoundFrequency(m.activeCompoundFrequency || 'half-yearly');
     setRevEffectiveDate(getTodayIso());
     setRevNote('');
     setShowReviseRateModal(true);
@@ -279,6 +397,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
     setSettlePaidAmount(String(Math.round(m.totalDue)));
     setSettleDate(getTodayIso());
     setSettleNote('');
+    setSettleWaiverCategory('discount');
     setShowSettleModal(true);
   };
 
@@ -299,6 +418,26 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       return;
     }
 
+    const parsedRemDay = parseInt(newReminderDayOfMonth, 10);
+    const reminderDay =
+      !isNaN(parsedRemDay) && parsedRemDay >= 1 && parsedRemDay <= 28
+        ? parsedRemDay
+        : undefined;
+
+    let collateral: GirviCollateral | undefined = undefined;
+    if (
+      hasCollateral &&
+      (collateralDescription.trim() || parseFloat(collateralEstimatedValue) > 0)
+    ) {
+      collateral = {
+        itemType: collateralItemType || 'gold',
+        description: collateralDescription.trim() || 'Pawn / Security Item',
+        weightGrams: parseFloat(collateralWeightGrams) || undefined,
+        estimatedValue: parseFloat(collateralEstimatedValue) || undefined,
+        photoUri: collateralPhotoUri.trim() || undefined,
+      };
+    }
+
     const created = createInterestLoan({
       personName: newName.trim(),
       personPhone: newPhone.trim() || undefined,
@@ -307,6 +446,14 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       ratePct: rateNum,
       ratePeriod: newRatePeriod,
       interestType: newInterestType,
+      compoundFrequency:
+        newInterestType === 'compound' ? newCompoundFrequency : undefined,
+      dayCountConvention: newDayCountConvention,
+      includeStartDay: newIncludeStartDay,
+      minimumInterestDays:
+        newMinimumInterestDays > 0 ? newMinimumInterestDays : undefined,
+      reminderDayOfMonth: reminderDay,
+      girviCollateral: collateral,
       startDate: newStartDate,
       dueDate: newDueDate || undefined,
       note: newNote.trim() || undefined,
@@ -378,6 +525,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       ratePct: rateNum,
       ratePeriod: revRatePeriod,
       interestType: revInterestType,
+      compoundFrequency: revInterestType === 'compound' ? revCompoundFrequency : undefined,
       note: revNote.trim() || undefined,
     });
 
@@ -408,11 +556,146 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       allocation: 'interest-first',
       paymentDate: settleDate,
       note: settleNote.trim() || 'Final settlement waiver',
+      waiverCategory: settleWaiverCategory,
     });
 
     haptics.success();
     setShowSettleModal(false);
     showToast('Loan settled cleanly (₹0 due)');
+  };
+
+  const handleBahiBadli = (loanId: string) => {
+    haptics.tap();
+    const updated = capitalizeInterestBahiBadli(
+      loanId,
+      getTodayIso(),
+      copy.isHindi
+        ? 'बही बदली (ब्याज मूलधन में जोड़ा गया)'
+        : 'Bahi Badli (Interest Capitalized)'
+    );
+    if (updated) {
+      showToast(
+        copy.isHindi
+          ? 'बही बदली पूरी हुई: नया मूलधन अपडेट हो गया'
+          : 'Bahi Badli applied: Principal updated'
+      );
+      refreshLoans();
+    }
+  };
+
+  const handleWaterfallPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedGroup) return;
+    const amountNum = parseFloat(waterfallAmount);
+    if (isNaN(amountNum) || amountNum <= 0) {
+      showToast('Please enter a valid amount');
+      return;
+    }
+    const result = recordCascadingPersonPayment(selectedGroup.personName, 'default-business', {
+      amount: amountNum,
+      paymentDate: waterfallDate,
+      note: waterfallNote.trim() || undefined,
+    });
+    haptics.success();
+    setShowWaterfallSheet(false);
+    showToast(
+      `Paid ₹${amountNum.toLocaleString('en-IN')} across ${result.appliedBreakdown.length} loans`
+    );
+    refreshLoans();
+  };
+
+  const handleExportPromissoryNote = async (loan: InterestLoan) => {
+    haptics.tap();
+    const base64 = buildPromissoryNotePdfBase64({
+      businessName,
+      loan,
+      generatedDate: getTodayIso(),
+    });
+    if (!base64) {
+      showToast('Could not generate promissory note');
+      return;
+    }
+    const res = await saveAndShareDocument({
+      fileName: `ucred-iqrarnama-${loan.personName.toLowerCase().replace(/[^a-z0-9]/g, '-')}.pdf`,
+      content: base64,
+      isBase64: true,
+      mimeType: 'application/pdf',
+      title: 'Iqrarnama / Promissory Note',
+      text: `Promissory note for loan taken by ${loan.personName}`,
+    });
+    dispatchIslandToast({
+      kind: res.success ? 'added' : 'error',
+      title: res.success
+        ? 'Iqrarnama PDF saved & ready'
+        : res.error || 'Failed to save PDF',
+    });
+  };
+
+  const handleExportLegalNotice = async (loan: InterestLoan) => {
+    haptics.tap();
+    const metrics = calculateLoanMetrics(loan);
+    const base64 = buildLegalDemandNoticePdfBase64({
+      senderBusinessName: businessName,
+      recipientName: loan.personName,
+      recipientPhone: loan.personPhone,
+      principalOrInvoiceDue: metrics.currentPrincipal,
+      interestDue: metrics.netInterestDue,
+      totalDue: metrics.totalDue,
+      dueSinceDate: loan.startDate,
+      referenceSummary: `Interest-bearing loan started on ${loan.startDate} with principal ₹${metrics.currentPrincipal.toLocaleString('en-IN')}`,
+      noticeDays: 15,
+      generatedDate: getTodayIso(),
+    });
+    if (!base64) {
+      showToast('Could not generate legal notice');
+      return;
+    }
+    const res = await saveAndShareDocument({
+      fileName: `ucred-legal-notice-${loan.personName.toLowerCase().replace(/[^a-z0-9]/g, '-')}.pdf`,
+      content: base64,
+      isBase64: true,
+      mimeType: 'application/pdf',
+      title: 'Legal Demand Notice',
+      text: `15-day statutory demand notice for ${loan.personName}`,
+    });
+    dispatchIslandToast({
+      kind: res.success ? 'added' : 'error',
+      title: res.success
+        ? 'Legal Demand Notice saved'
+        : res.error || 'Failed to save PDF',
+    });
+  };
+
+  const handlePrintThermalReceipt = async (loan: InterestLoan) => {
+    haptics.tap();
+    try {
+      const bytes = formatEscPosLoanReceipt(loan, businessName, getTodayIso());
+      await printEscPosViaBluetooth(bytes);
+      dispatchIslandToast({
+        kind: 'added',
+        title: copy.isHindi ? 'थर्मल पर्ची प्रिंट हो गई' : 'Thermal receipt printed successfully',
+      });
+    } catch (err) {
+      dispatchIslandToast({
+        kind: 'error',
+        title: err instanceof Error ? err.message : 'Could not connect to thermal printer',
+      });
+    }
+  };
+
+  const handleCollateralPhotoChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = reader.result as string;
+      const idbRef = await saveMediaDataUrlToIdb(dataUrl);
+      setCollateralPhotoUri(idbRef);
+      showToast('Girvi photo attached');
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleDeleteLoan = () => {
@@ -442,6 +725,44 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
       title: 'Interest Statement',
       text,
       fallbackUrl: url,
+    });
+  };
+
+  const handleExportInterestPdf = async (targetLoans: InterestLoan[], titleSlug: string, titleOverride?: string) => {
+    haptics.tap();
+    if (targetLoans.length === 0) {
+      showToast(copy.isHindi ? 'कोई ब्याज खाता नहीं मिला' : 'No interest loans to export');
+      return;
+    }
+    const todayIso = getTodayIso();
+    const base64 = buildInterestStatementPdfBase64({
+      businessName,
+      upiId,
+      loans: targetLoans,
+      fyLabel: fyLabel || 'All Time',
+      refDateIso: todayIso,
+      titleOverride,
+    });
+    if (!base64) {
+      showToast('Could not generate PDF statement');
+      return;
+    }
+    const cleanSlug = titleSlug.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'byaj';
+    const res = await saveAndShareDocument({
+      fileName: `ucred-${cleanSlug}-interest-statement.pdf`,
+      content: base64,
+      isBase64: true,
+      mimeType: 'application/pdf',
+      title: titleOverride || 'Byaj Khata Interest Statement',
+      text: `Standard interest statement (${fyLabel || 'All Time'})`,
+    });
+    dispatchIslandToast({
+      kind: res.success ? 'added' : 'error',
+      title: res.success
+        ? copy.isHindi
+          ? 'स्टैंडर्ड PDF डाउनलोड हो गई'
+          : 'Standard PDF statement saved'
+        : res.error || 'Could not export PDF statement',
     });
   };
 
@@ -490,13 +811,28 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
               <button
                 type="button"
                 onClick={() =>
+                  void handleExportInterestPdf(
+                    selectedGroup.loans.map((item) => item.loan),
+                    selectedGroup.personName,
+                    `${selectedGroup.personName} Interest Statement`
+                  )
+                }
+                aria-label="Download PDF Statement"
+                className="w-10 h-10 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-[0.965] transition shrink-0"
+                title="Download PDF Statement"
+              >
+                <FileText className="w-4 h-4" strokeWidth={1.6} />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
                   shareText(
                     generatePersonCombinedWhatsAppText(selectedGroup),
                     selectedGroup.personPhone
                   )
                 }
                 aria-label="Share Combined Statement"
-                className="w-10 h-10 rounded-full ios-liquid-glass-tinted-jama text-[var(--debit-green)] flex items-center justify-center active:scale-[0.965] transition shrink-0"
+                className="w-10 h-10 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-[0.965] transition shrink-0"
                 title="Share Combined Statement"
               >
                 <Share2 className="w-4 h-4" strokeWidth={1.6} />
@@ -516,7 +852,15 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                 {selectedGroup.personPhone ? ` · ${selectedGroup.personPhone}` : ''}
               </p>
             </div>
-            <span className="text-xs font-semibold text-[var(--ink-muted)] shrink-0">
+            <span
+              className={`text-xs font-bold shrink-0 px-2.5 py-1 rounded-full ${
+                selectedGroup.givenDue > 0 && selectedGroup.takenDue > 0
+                  ? 'bg-[var(--surface-subtle)] text-[var(--ink)]'
+                  : selectedGroup.takenDue > 0 && selectedGroup.givenDue === 0
+                    ? 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
+                    : 'bg-[var(--debit-tint)] text-[var(--debit-green)]'
+              }`}
+            >
               {selectedGroup.givenDue > 0 && selectedGroup.takenDue > 0
                 ? 'Mixed'
                 : selectedGroup.takenDue > 0 && selectedGroup.givenDue === 0
@@ -526,57 +870,139 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
           </div>
 
           {/* Person Combined Summary Card */}
-          <div className="rounded-[24px] ios27-ceramic-tile p-4 space-y-3 font-tabular">
-            <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)] border-b border-[var(--glass-border)] pb-2.5">
-              <span>Total Principal</span>
-              <span className="font-semibold text-[var(--ink)] truncate">
-                ₹{selectedGroup.totalPrincipal.toLocaleString('en-IN')}
-              </span>
-            </div>
+          {(() => {
+            const isPureBorrow = selectedGroup.takenDue > 0 && selectedGroup.givenDue === 0;
+            const isMixed = selectedGroup.takenDue > 0 && selectedGroup.givenDue > 0;
+            const netInterestTone = isPureBorrow
+              ? 'text-[var(--credit-red)]'
+              : isMixed && selectedGroup.takenDue > selectedGroup.givenDue
+                ? 'text-[var(--credit-red)]'
+                : 'text-[var(--debit-green)]';
+            const netDueDir = Math.round((selectedGroup.givenDue - selectedGroup.takenDue) * 100) / 100;
+            return (
+              <div className="rounded-[24px] ios27-ceramic-tile p-4 space-y-3 font-tabular">
+                <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-muted)] border-b border-[var(--glass-border)] pb-2.5">
+                  <span>Total Principal</span>
+                  <span className="font-semibold text-[var(--ink)] truncate">
+                    ₹{selectedGroup.totalPrincipal.toLocaleString('en-IN')}
+                  </span>
+                </div>
 
-            <div className="flex items-center justify-between gap-2 text-xs border-b border-[var(--glass-border)] pb-2.5">
-              <span className="text-[var(--ink-muted)]">Total Live Interest</span>
-              <span className="font-semibold text-[var(--debit-green)] truncate">
-                +₹{selectedGroup.totalLiveInterest.toLocaleString('en-IN')}
-              </span>
-            </div>
+                <div className="flex items-center justify-between gap-2 text-xs border-b border-[var(--glass-border)] pb-2.5">
+                  <span className="text-[var(--ink-muted)]">
+                    {isPureBorrow ? 'Interest Payable' : 'Live Interest Accrued'}
+                  </span>
+                  <span className={`font-semibold truncate ${netInterestTone}`}>
+                    {isPureBorrow ? '-' : '+'}₹{selectedGroup.totalLiveInterest.toLocaleString('en-IN')}
+                  </span>
+                </div>
 
-            <div className="flex items-baseline justify-between gap-2 pt-1">
-              <div className="min-w-0">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block">
-                  Combined Grand Total
-                </span>
-                <span className="text-[11px] text-[var(--ink-muted)] block truncate">
-                  {selectedGroup.isAllSettled
-                    ? 'All loans settled'
-                    : selectedGroup.isAllPaused
-                      ? 'Interest paused'
-                      : `+${formatINR(selectedGroup.totalDailyRate)}/day across active loans`}
-                </span>
+                {isMixed && (
+                  <div className="grid grid-cols-2 gap-2 text-[11px] border-b border-[var(--glass-border)] pb-2.5">
+                    <div className="min-w-0">
+                      <span className="text-[var(--ink-muted)] block">Lent (Get)</span>
+                      <span className="font-bold text-[var(--debit-green)] truncate block">
+                        +₹{selectedGroup.givenDue.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <span className="text-[var(--ink-muted)] block">Borrowed (Owe)</span>
+                      <span className="font-bold text-[var(--credit-red)] truncate block">
+                        -₹{selectedGroup.takenDue.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-baseline justify-between gap-2 pt-1">
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block">
+                      {isMixed
+                        ? netDueDir >= 0
+                          ? 'Net Receivable'
+                          : 'Net Payable'
+                        : isPureBorrow
+                          ? 'Total Payable (Owe)'
+                          : 'Total Receivable (Get)'}
+                    </span>
+                    <span className={`text-[11px] font-semibold block truncate ${netInterestTone}`}>
+                      {selectedGroup.isAllSettled
+                        ? 'All loans settled'
+                        : selectedGroup.isAllPaused
+                          ? 'Interest paused'
+                          : `${isPureBorrow ? '-' : '+'}${formatINR(selectedGroup.totalDailyRate)}/day across active loans`}
+                    </span>
+                  </div>
+                  <span
+                    className={`font-display text-2xl font-extrabold shrink-0 ${
+                      selectedGroup.isAllSettled
+                        ? 'text-[var(--ink)]'
+                        : isMixed
+                          ? netDueDir >= 0
+                            ? 'text-[var(--debit-green)]'
+                            : 'text-[var(--credit-red)]'
+                          : isPureBorrow
+                            ? 'text-[var(--credit-red)]'
+                            : 'text-[var(--debit-green)]'
+                    }`}
+                  >
+                    ₹{(isMixed ? Math.abs(netDueDir) : selectedGroup.totalDue).toLocaleString('en-IN')}
+                  </span>
+                </div>
+
+                {activeLoansForSelectedGroup.length > 0 && (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        openPaymentModal();
+                      }}
+                      className={`w-full min-h-[46px] rounded-2xl text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition ${
+                        isPureBorrow ? 'bg-[var(--credit-red)]' : 'bg-[var(--debit-green)]'
+                      }`}
+                    >
+                      {isPureBorrow ? (
+                        <ArrowUpRight className="w-4 h-4" />
+                      ) : (
+                        <ArrowDownLeft className="w-4 h-4" />
+                      )}
+                      <span>
+                        {isPureBorrow ? 'Make Payment' : 'Receive Payment'}
+                      </span>
+                    </button>
+
+                    {activeLoansForSelectedGroup.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.tap();
+                          openWaterfallModal();
+                        }}
+                        className="w-full min-h-[42px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+                      >
+                        <Layers className="w-4 h-4 text-[var(--brand)]" />
+                        <span>Pay All Waterfall (Auto-settles highest rate first)</span>
+                      </button>
+                    )}
+
+                    {selectedGroup.personPhone && (
+                      <a
+                        href={buildSmsUrl(
+                          selectedGroup.personPhone,
+                          `Ucred: Dear ${selectedGroup.personName}, your current balance with ${businessName} is ₹${Math.round(selectedGroup.totalDue).toLocaleString('en-IN')}. Please contact for settlement details.`
+                        )}
+                        className="w-full min-h-[36px] rounded-xl bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] text-[11px] font-semibold flex items-center justify-center gap-1.5 transition"
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        <span>Send Offline SMS (बिना इंटरनेट SMS भेजें)</span>
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
-              <span className="font-display text-2xl font-extrabold text-[var(--ink)] shrink-0">
-                ₹{selectedGroup.totalDue.toLocaleString('en-IN')}
-              </span>
-            </div>
-
-            {activeLoansForSelectedGroup.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.tap();
-                  openPaymentModal();
-                }}
-                className="w-full min-h-[46px] rounded-2xl bg-[var(--debit-green)] text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition"
-              >
-                <ArrowDownLeft className="w-4 h-4" />
-                <span>
-                  {selectedGroup.takenDue > 0 && selectedGroup.givenDue === 0
-                    ? 'Make Payment'
-                    : 'Receive Payment'}
-                </span>
-              </button>
-            )}
-          </div>
+            );
+          })()}
 
           {/* Individual Active & Settled Loan Cards */}
           <div className="space-y-3">
@@ -626,14 +1052,60 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                             <span className="text-[var(--debit-green)] font-semibold">Settled (₹0)</span>
                           </>
                         )}
+                        {loan.dayCountConvention === 'mahajani_30' && (
+                          <>
+                            <span className="text-[var(--ink-muted)]">·</span>
+                            <span className="text-[var(--brand)] font-semibold">30/360 Mahajani</span>
+                          </>
+                        )}
+                        {loan.includeStartDay && (
+                          <>
+                            <span className="text-[var(--ink-muted)]">·</span>
+                            <span className="text-[var(--ink-muted)] font-medium">Day-0 Incl.</span>
+                          </>
+                        )}
+                        {loan.minimumInterestDays && (
+                          <>
+                            <span className="text-[var(--ink-muted)]">·</span>
+                            <span className="text-[var(--ink-muted)] font-medium">Min {loan.minimumInterestDays}d</span>
+                          </>
+                        )}
+                        {loan.isBahiBadli && (
+                          <>
+                            <span className="text-[var(--ink-muted)]">·</span>
+                            <span className="text-[var(--debit-green)] font-bold">बही बदली (Rolled)</span>
+                          </>
+                        )}
                       </div>
                       <p className="text-[11px] text-[var(--ink-muted)]">
-                        Started {loan.startDate} · {metrics.daysElapsed} days ·{' '}
-                        {metrics.activeRatePct}%/{metrics.activeRatePeriod} (
-                        {metrics.activeInterestType})
+                        Started {loan.startDate} · {metrics.daysElapsed}d ·{' '}
+                        {formatSaikdaRate(metrics.activeRatePct, metrics.activeRatePeriod, copy.isHindi)}{' '}
+                        (
+                        {metrics.activeInterestType === 'compound'
+                          ? getCompoundFrequencyLabel(metrics.activeCompoundFrequency, copy.isHindi)
+                          : copy.isHindi
+                            ? 'साधारण'
+                            : 'Simple'}
+                        )
                       </p>
                       {loan.note && (
                         <p className="text-[11px] text-[var(--ink-muted)] italic break-words">{loan.note}</p>
+                      )}
+                      {loan.girviCollateral && (
+                        <div className="mt-1.5 p-2 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="font-bold text-[var(--ink)] block">
+                              Girvi: {loan.girviCollateral.itemType.toUpperCase()} · {loan.girviCollateral.description}
+                            </span>
+                            <span className="text-[10px] text-[var(--ink-muted)]">
+                              {loan.girviCollateral.weightGrams ? `${loan.girviCollateral.weightGrams}g` : ''}
+                              {loan.girviCollateral.estimatedValue ? ` · Est. ₹${loan.girviCollateral.estimatedValue.toLocaleString('en-IN')}` : ''}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[var(--alert-tint)] text-[var(--alert-amber)]">
+                            Secured
+                          </span>
+                        </div>
                       )}
                     </div>
 
@@ -641,10 +1113,25 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       <button
                         type="button"
                         onClick={() =>
+                          void handleExportInterestPdf(
+                            [loan],
+                            `${loan.personName}-${idx + 1}`,
+                            `${loan.personName} · Loan #${idx + 1}`
+                          )
+                        }
+                        aria-label="Download Loan PDF"
+                        className="min-w-[38px] min-h-[38px] rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
+                        title="Download Loan PDF"
+                      >
+                        <FileText className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
                           shareText(generateInterestWhatsAppText(loan), loan.personPhone)
                         }
                         aria-label="Share Loan Statement"
-                        className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
+                        className="min-w-[38px] min-h-[38px] rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
                         title="Share Loan Statement"
                       >
                         <Share2 className="w-4 h-4" />
@@ -653,7 +1140,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                         type="button"
                         onClick={() => setDeleteTargetLoan(loan)}
                         aria-label="Delete Loan"
-                        className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--credit-tint)] text-[var(--credit-red)] flex items-center justify-center active:scale-95 transition"
+                        className="min-w-[38px] min-h-[38px] rounded-full bg-[var(--credit-tint)] text-[var(--credit-red)] flex items-center justify-center active:scale-95 transition"
                         title="Delete Loan"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -670,14 +1157,30 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       </span>
                     </div>
                     <div className="min-w-0">
-                      <span className="text-[10px] text-[var(--ink-muted)] block">Live Interest</span>
-                      <span className="font-bold text-[var(--debit-green)] truncate block">
-                        +₹{metrics.netInterestDue.toLocaleString('en-IN')}
+                      <span className="text-[10px] text-[var(--ink-muted)] block">
+                        {isGiven ? 'Interest Earn' : 'Interest Payable'}
+                      </span>
+                      <span
+                        className={`font-bold truncate block ${
+                          isGiven ? 'text-[var(--debit-green)]' : 'text-[var(--credit-red)]'
+                        }`}
+                      >
+                        {isGiven ? '+' : '-'}₹{metrics.netInterestDue.toLocaleString('en-IN')}
                       </span>
                     </div>
                     <div className="min-w-0 text-right">
-                      <span className="text-[10px] text-[var(--ink-muted)] block">Total Due</span>
-                      <span className="font-extrabold text-[var(--ink)] truncate block">
+                      <span className="text-[10px] text-[var(--ink-muted)] block">
+                        {isGiven ? 'Total Get' : 'Total Owe'}
+                      </span>
+                      <span
+                        className={`font-extrabold truncate block ${
+                          metrics.isSettled
+                            ? 'text-[var(--ink)]'
+                            : isGiven
+                              ? 'text-[var(--debit-green)]'
+                              : 'text-[var(--credit-red)]'
+                        }`}
+                      >
                         ₹{metrics.totalDue.toLocaleString('en-IN')}
                       </span>
                     </div>
@@ -716,18 +1219,27 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                                   {sl.fromDate} → {sl.toDate}
                                 </span>{' '}
                                 <span>({sl.days}d)</span>
+                                {sl.isCompoundRollover && (
+                                  <span className="ml-1.5 text-[10px] font-bold text-[var(--alert-amber)]">
+                                    · Cycle Rollover
+                                  </span>
+                                )}
                                 <div className="text-[10px]">
                                   {sl.isPaused
                                     ? 'Paused (₹0/day)'
-                                    : `₹${sl.principal.toLocaleString('en-IN')} @ ${sl.ratePct}%/${sl.ratePeriod}`}
+                                    : `Base ₹${(sl.compoundedBase ?? sl.principal).toLocaleString('en-IN')} @ ${sl.ratePct}%/${sl.ratePeriod}`}
                                 </div>
                               </div>
                               <span
                                 className={`font-semibold shrink-0 ${
-                                  sl.isPaused ? 'text-[var(--alert-amber)]' : 'text-[var(--debit-green)]'
+                                  sl.isPaused
+                                    ? 'text-[var(--alert-amber)]'
+                                    : isGiven
+                                      ? 'text-[var(--debit-green)]'
+                                      : 'text-[var(--credit-red)]'
                                 }`}
                               >
-                                +₹{sl.interestAccrued.toLocaleString('en-IN')}
+                                {isGiven ? '+' : '-'}₹{sl.interestAccrued.toLocaleString('en-IN')}
                               </span>
                             </div>
                           ))}
@@ -745,7 +1257,11 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                           haptics.tap();
                           openPaymentModal(loan.id);
                         }}
-                        className="min-h-[40px] rounded-xl ios-liquid-glass-tinted-jama text-[var(--debit-green)] font-bold text-[11px] flex items-center justify-center gap-1 active:scale-[0.965] transition"
+                        className={`min-h-[40px] rounded-xl font-bold text-[11px] flex items-center justify-center gap-1 active:scale-[0.965] transition ${
+                          isGiven
+                            ? 'ios-liquid-glass-tinted-jama text-[var(--debit-green)]'
+                            : 'ios-liquid-glass-tinted-udhar text-[var(--credit-red)]'
+                        }`}
                       >
                         {isGiven ? (
                           <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
@@ -811,6 +1327,53 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                         >
                           <ShieldCheck className="w-3 h-3 shrink-0" />
                           <span>Settle</span>
+                        </button>
+                      </div>
+
+                      {/* Bahi Badli & Legal Tools Row */}
+                      <div className="col-span-2 pt-1 border-t border-[var(--glass-border)] grid grid-cols-4 gap-1.5">
+                        {metrics.netInterestDue > 0 && !metrics.isSettled ? (
+                          <button
+                            type="button"
+                            onClick={() => handleBahiBadli(loan.id)}
+                            className="min-h-[36px] rounded-xl bg-[var(--brand-tint)] text-[var(--ink)] font-semibold text-[10px] flex items-center justify-center gap-1 active:scale-95 transition"
+                            title="बही बदली (ब्याज मूलधन में जोड़ें)"
+                          >
+                            <RefreshCw className="w-3 h-3 text-[var(--brand)] shrink-0" />
+                            <span className="truncate">बही बदली</span>
+                          </button>
+                        ) : (
+                          <div />
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => void handlePrintThermalReceipt(loan)}
+                          className="min-h-[36px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[10px] flex items-center justify-center gap-1 active:scale-95 transition"
+                          title="Print 58mm POS receipt over Bluetooth"
+                        >
+                          <Printer className="w-3 h-3 shrink-0" />
+                          <span className="truncate">58mm</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleExportPromissoryNote(loan)}
+                          className="min-h-[36px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[10px] flex items-center justify-center gap-1 active:scale-95 transition"
+                          title="Promissory Note (इकरारनामा) PDF"
+                        >
+                          <FileSignature className="w-3 h-3 shrink-0" />
+                          <span className="truncate">इकरारनामा</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleExportLegalNotice(loan)}
+                          className="min-h-[36px] rounded-xl bg-[var(--credit-tint)] text-[var(--credit-red)] font-semibold text-[10px] flex items-center justify-center gap-1 active:scale-95 transition"
+                          title="15-day statutory legal demand notice"
+                        >
+                          <Scale className="w-3 h-3 shrink-0" />
+                          <span className="truncate">Notice</span>
                         </button>
                       </div>
                     </div>
@@ -902,78 +1465,159 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
           exit={{ opacity: 0 }}
           className="space-y-3"
         >
-          {/* Top Header Row with Add Button */}
+          {/* Top Header Row with FY Chip, PDF Export & Add Button */}
           <div className="flex items-center justify-between gap-2 px-1">
             <div className="min-w-0">
-              <h1 className="font-display text-lg font-bold tracking-tight text-[var(--ink)] truncate">
-                {copy.isHindi ? 'ब्याज खाता' : 'Interest Book'}
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="font-display text-lg font-bold tracking-tight text-[var(--ink)] truncate">
+                  {copy.isHindi ? 'ब्याज खाता' : 'Interest Book'}
+                </h1>
+                {fyLabel && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      onCycleFy?.();
+                    }}
+                    className="px-2.5 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap shrink-0 active:scale-95 transition"
+                    title="Switch Financial Year"
+                  >
+                    {fyLabel}
+                  </button>
+                )}
+              </div>
               <p className="text-xs text-[var(--ink-muted)] truncate">
                 {copy.isHindi
                   ? `${portfolio.activeCount} सक्रिय · ${personGroups.length} ${copy.contacts}`
                   : `${portfolio.activeCount} active ${portfolio.activeCount === 1 ? 'loan' : 'loans'} · ${personGroups.length} ${personGroups.length === 1 ? 'person' : 'people'}`}
               </p>
             </div>
-            <motion.button
-              whileTap={{ scale: 0.965 }}
-              transition={IOS26_SPRING}
-              type="button"
-              onPointerDown={(e) => haptics.pointerTap(e)}
-              onClick={(e) => {
-                haptics.clickFallbackTap(e.detail);
-                openAddLoanModal();
-              }}
-              className="min-h-[42px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1.5 tactile-key-primary transition shrink-0 will-change-transform"
-            >
-              <Plus className="w-4 h-4" strokeWidth={1.6} />
-              <span>{copy.isHindi ? 'जोड़ें' : 'Add Loan'}</span>
-            </motion.button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  void handleExportInterestPdf(
+                    fyLoans,
+                    'all-byaj',
+                    `Byaj Khata Statement (${fyLabel || 'All Time'})`
+                  )
+                }
+                aria-label="Export Byaj PDF Statement"
+                title="Export Standard PDF Statement"
+                className="w-10 h-10 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-[0.965] transition shrink-0"
+              >
+                <FileText className="w-4 h-4" strokeWidth={1.6} />
+              </button>
+              <motion.button
+                whileTap={{ scale: 0.965 }}
+                transition={IOS26_SPRING}
+                type="button"
+                onPointerDown={(e) => haptics.pointerTap(e)}
+                onClick={(e) => {
+                  haptics.clickFallbackTap(e.detail);
+                  openAddLoanModal();
+                }}
+                className="min-h-[42px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1.5 tactile-key-primary transition shrink-0 will-change-transform"
+              >
+                <Plus className="w-4 h-4" strokeWidth={1.6} />
+                <span>{copy.isHindi ? 'जोड़ें' : 'Add Loan'}</span>
+              </motion.button>
+            </div>
           </div>
 
-          {/* Top Portfolio Summary Dashboard */}
+          {/* Filter-Adaptive Portfolio Hero Card (Strict Lend Green vs Borrow Coral Red Separation) */}
           <div className="rounded-[24px] ios-liquid-glass-thick p-4 space-y-3 font-tabular">
-            <div className="grid grid-cols-2 gap-3 border-b border-[var(--glass-border)] pb-3">
+            <div className="flex items-baseline justify-between gap-2 border-b border-[var(--glass-border)] pb-3">
               <div className="min-w-0">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block truncate">
-                  {copy.isHindi ? 'मूलधन' : 'Total Principal'}
+                  {heroSummary.statusLabel}
                 </span>
-                <span className="font-display text-base sm:text-lg font-bold text-[var(--ink)] mt-0.5 block truncate">
-                  <OdometerNumber
-                    value={portfolio.totalPrincipal}
-                    compact={portfolio.totalPrincipal >= 10000000}
-                  />
+                <span className="text-[11px] text-[var(--ink-muted)] font-medium block truncate mt-0.5">
+                  {heroSummary.subtitle}
                 </span>
               </div>
-              <div className="min-w-0">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block truncate">
-                  {copy.isHindi ? 'ब्याज' : 'Live Interest Accrued'}
-                </span>
-                <span className="font-display text-base sm:text-lg font-bold text-[var(--debit-green)] mt-0.5 block truncate">
-                  <OdometerNumber
-                    value={portfolio.totalLiveInterest}
-                    prefix="+"
-                    compact={portfolio.totalLiveInterest >= 10000000}
-                  />
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-baseline justify-between gap-2 pt-1">
-              <div className="min-w-0">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block">
-                  {copy.isHindi ? 'कुल बाकी' : 'Total Portfolio Due'}
-                </span>
-                <span className="text-[11px] text-[var(--debit-green)] font-semibold">
-                  +{formatINR(portfolio.totalDailyRate)}/{copy.isHindi ? 'दिन' : 'day'}
-                </span>
-              </div>
-              <span className="font-display text-2xl font-extrabold text-[var(--ink)] shrink-0">
+              <span
+                className={`font-display text-2xl font-extrabold shrink-0 ${
+                  heroSummary.headlineTone === 'positive'
+                    ? 'text-[var(--debit-green)]'
+                    : heroSummary.headlineTone === 'negative'
+                      ? 'text-[var(--credit-red)]'
+                      : 'text-[var(--ink)]'
+                }`}
+              >
                 <OdometerNumber
-                  value={portfolio.totalDue}
-                  compact={portfolio.totalDue >= 10000000}
+                  value={heroSummary.headlineAmount}
+                  compact={heroSummary.headlineAmount >= 10000000}
                 />
               </span>
             </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-0.5">
+              <div className="min-w-0">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block truncate">
+                  {heroSummary.principalLabel}
+                </span>
+                <span
+                  className={`font-display text-base font-bold mt-0.5 block truncate ${
+                    activeFilter === 'all' ? 'text-[var(--debit-green)]' : 'text-[var(--ink)]'
+                  }`}
+                >
+                  {activeFilter === 'settled' ? (
+                    `${heroSummary.principalAmount}`
+                  ) : (
+                    <OdometerNumber
+                      value={heroSummary.principalAmount}
+                      compact={heroSummary.principalAmount >= 10000000}
+                    />
+                  )}
+                </span>
+              </div>
+              <div className="min-w-0 text-right">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block truncate">
+                  {heroSummary.interestLabel}
+                </span>
+                <span
+                  className={`font-display text-base font-bold mt-0.5 block truncate ${
+                    activeFilter === 'all'
+                      ? 'text-[var(--credit-red)]'
+                      : activeFilter === 'given'
+                        ? 'text-[var(--debit-green)]'
+                        : activeFilter === 'taken' || activeFilter === 'overdue'
+                          ? 'text-[var(--credit-red)]'
+                          : 'text-[var(--ink)]'
+                  }`}
+                >
+                  <OdometerNumber
+                    value={heroSummary.interestAmount}
+                    compact={heroSummary.interestAmount >= 10000000}
+                  />
+                </span>
+              </div>
+            </div>
+
+            {heroSummary.dailyRateAmount > 0 && (
+              <div className="flex items-center justify-between text-[11px] pt-1 border-t border-[var(--glass-border)]">
+                <span className="text-[var(--ink-muted)] font-medium">
+                  {copy.isHindi ? 'दैनिक ब्याज दर' : 'Daily Interest Accrual'}
+                </span>
+                <span
+                  className={`font-bold ${
+                    heroSummary.dailyRateDirection === 'earn'
+                      ? 'text-[var(--debit-green)]'
+                      : heroSummary.dailyRateDirection === 'owe'
+                        ? 'text-[var(--credit-red)]'
+                        : 'text-[var(--ink)]'
+                  }`}
+                >
+                  {heroSummary.dailyRateDirection === 'earn'
+                    ? '+'
+                    : heroSummary.dailyRateDirection === 'owe'
+                      ? '-'
+                      : ''}
+                  {formatINR(heroSummary.dailyRateAmount)}/{copy.isHindi ? 'दिन' : 'day'}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Filter Pills */}
@@ -981,8 +1625,8 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
             ariaLabel="Filter interest ledger"
             items={[
               { id: 'all', label: copy.all },
-              { id: 'given', label: copy.isHindi ? 'दिया' : 'Given (Lent)' },
-              { id: 'taken', label: copy.isHindi ? 'लिया' : 'Taken (Borrowed)' },
+              { id: 'given', label: copy.isHindi ? 'दिया (लेना है)' : 'Given (Lent)' },
+              { id: 'taken', label: copy.isHindi ? 'लिया (देना है)' : 'Taken (Borrowed)' },
               { id: 'overdue', label: copy.overdue },
               { id: 'settled', label: copy.settled },
             ]}
@@ -993,7 +1637,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
             scrollMask
           />
 
-          {/* Person Cards List (Groups Multiple Loans Per Person) */}
+          {/* Person Cards List (Swipe Right = Payment, Swipe Left = Settle/Delete) */}
           <SmoothListContainer className="space-y-2">
             {filteredGroups.length === 0 ? (
               <SmoothListItem key="interest-empty">
@@ -1007,86 +1651,149 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
               </SmoothListItem>
             ) : (
               filteredGroups.map((group) => {
+                const isPureBorrow = group.takenDue > 0 && group.givenDue === 0;
+                const isMixed = group.takenDue > 0 && group.givenDue > 0;
+                const targetSwipeLoan =
+                  group.loans.find((x) => x.loan.id === group.highestRateLoanId)?.loan ||
+                  group.loans[0]?.loan;
                 const rateLabels = Array.from(
                   new Set(
-                    group.loans.map(
-                      ({ metrics }) => `${metrics.activeRatePct}%/${metrics.activeRatePeriod}`
+                    group.loans.map(({ metrics }) =>
+                      formatSaikdaRate(metrics.activeRatePct, metrics.activeRatePeriod, copy.isHindi)
                     )
                   )
                 ).join(' · ');
 
                 return (
                   <SmoothListItem key={group.personKey}>
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.965 }}
-                      transition={IOS26_SPRING}
-                      onClick={() => {
-                        haptics.tap();
-                        setSelectedPersonKey(group.personKey);
+                    <SwipeActionRow
+                      rightLabel={isPureBorrow ? 'Pay' : 'Receive'}
+                      rightIcon={
+                        isPureBorrow ? (
+                          <ArrowUpRight className="w-3.5 h-3.5" />
+                        ) : (
+                          <ArrowDownLeft className="w-3.5 h-3.5" />
+                        )
+                      }
+                      onSwipeRight={() => {
+                        if (targetSwipeLoan) openPaymentModal(targetSwipeLoan.id);
                       }}
-                      className="w-full rounded-[22px] ios-liquid-glass-regular p-3.5 text-left transition flex items-center justify-between gap-3 font-tabular will-change-transform"
+                      leftLabel={group.isAllSettled ? 'Delete' : 'Settle'}
+                      leftIcon={
+                        group.isAllSettled ? (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        ) : (
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        )
+                      }
+                      leftTone={group.isAllSettled ? 'danger' : 'amber'}
+                      onSwipeLeft={() => {
+                        if (!targetSwipeLoan) return;
+                        if (group.isAllSettled) {
+                          setDeleteTargetLoan(targetSwipeLoan);
+                        } else {
+                          openSettleModal(targetSwipeLoan);
+                        }
+                      }}
                     >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className="font-semibold text-sm text-[var(--ink)] truncate">
-                            {group.personName}
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.965 }}
+                        transition={IOS26_SPRING}
+                        onClick={() => {
+                          haptics.tap();
+                          setSelectedPersonKey(group.personKey);
+                        }}
+                        className="w-full rounded-[22px] ios-liquid-glass-regular p-3.5 text-left transition flex items-center justify-between gap-3 font-tabular will-change-transform"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="font-semibold text-sm text-[var(--ink)] truncate">
+                              {group.personName}
+                            </span>
+                            <span className="text-[var(--ink-muted)]">·</span>
+                            <span
+                              className={`font-semibold ${
+                                isMixed
+                                  ? 'text-[var(--ink)]'
+                                  : isPureBorrow
+                                    ? 'text-[var(--credit-red)]'
+                                    : 'text-[var(--debit-green)]'
+                              }`}
+                            >
+                              {isMixed
+                                ? 'Mixed'
+                                : isPureBorrow
+                                  ? 'Borrowed (Owe)'
+                                  : 'Lent (Get)'}
+                            </span>
+                            {group.loans.length > 1 && (
+                              <>
+                                <span className="text-[var(--ink-muted)]">·</span>
+                                <span className="text-[var(--ink-muted)] font-medium">
+                                  {group.loans.length} loans
+                                </span>
+                              </>
+                            )}
+                            {group.isAllPaused && (
+                              <>
+                                <span className="text-[var(--ink-muted)]">·</span>
+                                <span className="text-[var(--alert-amber)] font-semibold">Paused</span>
+                              </>
+                            )}
+                            {group.overdueCount > 0 && (
+                              <>
+                                <span className="text-[var(--ink-muted)]">·</span>
+                                <span className="text-[var(--credit-red)] font-semibold">Overdue</span>
+                              </>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 text-xs text-[var(--ink-muted)] truncate">
+                            <span className="shrink-0">₹{group.totalPrincipal.toLocaleString('en-IN')}</span>
+                            <span>·</span>
+                            <span className="truncate">{rateLabels}</span>
+                            <span>·</span>
+                            <span
+                              className={`shrink-0 font-semibold ${
+                                isPureBorrow ? 'text-[var(--credit-red)]' : 'text-[var(--debit-green)]'
+                              }`}
+                            >
+                              {isPureBorrow ? '-' : '+'}
+                              {formatINR(group.totalDailyRate)}/d
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <span className="text-[10px] font-medium text-[var(--ink-muted)] block">
+                            {group.isAllSettled
+                              ? 'Settled'
+                              : isPureBorrow
+                                ? 'You Owe'
+                                : isMixed
+                                  ? 'Combined'
+                                  : 'You Get'}
                           </span>
-                          <span className="text-[var(--ink-muted)]">·</span>
                           <span
-                            className={`font-semibold ${
-                              group.takenDue > 0 && group.givenDue === 0
-                                ? 'text-[var(--credit-red)]'
-                                : 'text-[var(--debit-green)]'
+                            className={`font-display text-base font-extrabold ${
+                              group.isAllSettled
+                                ? 'text-[var(--ink-muted)]'
+                                : isPureBorrow
+                                  ? 'text-[var(--credit-red)]'
+                                  : isMixed && group.takenDue > group.givenDue
+                                    ? 'text-[var(--credit-red)]'
+                                    : 'text-[var(--debit-green)]'
                             }`}
                           >
-                            {group.takenDue > 0 && group.givenDue === 0 ? 'Borrowed' : 'Lent'}
-                          </span>
-                          {group.loans.length > 1 && (
-                            <>
-                              <span className="text-[var(--ink-muted)]">·</span>
-                              <span className="text-[var(--ink-muted)] font-medium">
-                                {group.loans.length} loans
-                              </span>
-                            </>
-                          )}
-                          {group.isAllPaused && (
-                            <>
-                              <span className="text-[var(--ink-muted)]">·</span>
-                              <span className="text-[var(--alert-amber)] font-semibold">Paused</span>
-                            </>
-                          )}
-                          {group.overdueCount > 0 && (
-                            <>
-                              <span className="text-[var(--ink-muted)]">·</span>
-                              <span className="text-[var(--credit-red)] font-semibold">Overdue</span>
-                            </>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 text-xs text-[var(--ink-muted)] truncate">
-                          <span className="shrink-0">₹{group.totalPrincipal.toLocaleString('en-IN')}</span>
-                          <span>·</span>
-                          <span className="truncate">{rateLabels}</span>
-                          <span>·</span>
-                          <span className="text-[var(--debit-green)] shrink-0">
-                            +{formatINR(group.totalDailyRate)}/day
+                            <OdometerNumber
+                              value={group.totalDue}
+                              compact={group.totalDue >= 10000000}
+                            />
                           </span>
                         </div>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        <span className="text-[10px] font-medium text-[var(--ink-muted)] block">
-                          Total Due
-                        </span>
-                        <span className="font-display text-base font-extrabold text-[var(--ink)]">
-                          <OdometerNumber
-                            value={group.totalDue}
-                            compact={group.totalDue >= 10000000}
-                          />
-                        </span>
-                      </div>
-                    </motion.button>
+                      </motion.button>
+                    </SwipeActionRow>
                   </SmoothListItem>
                 );
               })
@@ -1223,6 +1930,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                   </label>
                   <input
                     type="number"
+                    inputMode="decimal"
                     required
                     min="1"
                     step="any"
@@ -1240,6 +1948,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     </label>
                     <input
                       type="number"
+                      inputMode="decimal"
                       required
                       min="0"
                       step="0.01"
@@ -1295,6 +2004,50 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                   </div>
                 </div>
 
+                {newInterestType === 'compound' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                      Compound Rollover Cycle (चक्रवृद्धि पलटी)
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        ['monthly', 'quarterly', 'half-yearly', 'yearly'] as CompoundFrequency[]
+                      ).map((freq) => (
+                        <button
+                          key={freq}
+                          type="button"
+                          onClick={() => setNewCompoundFrequency(freq)}
+                          className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-semibold transition ${
+                            newCompoundFrequency === freq
+                              ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                              : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
+                          }`}
+                        >
+                          {getCompoundFrequencyLabel(freq, copy.isHindi)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {parseFloat(newPrincipal) > 0 && parseFloat(newRatePct) >= 0 && (
+                  <div
+                    className={`rounded-xl px-3 py-2 text-[11px] border ${
+                      newDirection === 'given'
+                        ? 'bg-[var(--debit-tint)] border-[var(--debit-green)]/20 text-[var(--debit-green)]'
+                        : 'bg-[var(--credit-tint)] border-[var(--credit-red)]/20 text-[var(--credit-red)]'
+                    }`}
+                  >
+                    {(() => {
+                      const p = parseFloat(newPrincipal) || 0;
+                      const r = parseFloat(newRatePct) || 0;
+                      const monthlyAmt =
+                        newRatePeriod === 'month' ? (p * r) / 100 : (p * r) / 100 / 12;
+                      return `${formatSaikdaRate(r, newRatePeriod, copy.isHindi)} · Approx ₹${Math.round(monthlyAmt).toLocaleString('en-IN')}/month ${newDirection === 'given' ? 'earned' : 'payable'}`;
+                    })()}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-2">
                   <div className="min-w-0">
                     <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
@@ -1318,6 +2071,152 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                     />
                   </div>
+                </div>
+
+                {/* Day Count & Desi Mahajani Conventions */}
+                <div className="p-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-[var(--ink)]">
+                      Day Count / गणना नियम
+                    </span>
+                    <span className="text-[10px] text-[var(--ink-muted)]">
+                      {newDayCountConvention === 'mahajani_30' ? '30/360 महाजनी' : 'Exact Calendar'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setNewDayCountConvention('calendar')}
+                      className={`min-h-[36px] rounded-xl text-[11px] font-semibold transition ${
+                        newDayCountConvention === 'calendar'
+                          ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                          : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      Calendar (365d)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewDayCountConvention('mahajani_30')}
+                      className={`min-h-[36px] rounded-xl text-[11px] font-semibold transition ${
+                        newDayCountConvention === 'mahajani_30'
+                          ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                          : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      Mahajani (30d/mo)
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <label className="flex items-center gap-1.5 cursor-pointer text-[11px] text-[var(--ink)] font-medium">
+                      <input
+                        type="checkbox"
+                        checked={newIncludeStartDay}
+                        onChange={(e) => setNewIncludeStartDay(e.target.checked)}
+                        className="rounded accent-[var(--brand)]"
+                      />
+                      <span>Include Day-0 (पहला दिन)</span>
+                    </label>
+
+                    <div className="min-w-0">
+                      <select
+                        value={newMinimumInterestDays}
+                        onChange={(e) => setNewMinimumInterestDays(parseInt(e.target.value, 10))}
+                        className="w-full min-h-[34px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2 text-[10px] font-semibold text-[var(--ink)] outline-none"
+                      >
+                        <option value={0}>No Minimum Days</option>
+                        <option value={15}>Min 15 Days Floor (कट्टी)</option>
+                        <option value={30}>Min 30 Days (1 Month Floor)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="pt-1">
+                    <label className="block text-[10px] font-semibold text-[var(--ink-muted)] mb-1">
+                      Monthly Reminder Day (1–28)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="28"
+                      placeholder="e.g. 5 (Send reminder on 5th of every month)"
+                      value={newReminderDayOfMonth}
+                      onChange={(e) => setNewReminderDayOfMonth(e.target.value)}
+                      className="w-full min-h-[36px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Girvi / Collateral Security Toggle */}
+                <div className="p-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] space-y-2">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="text-[11px] font-bold text-[var(--ink)] flex items-center gap-1.5">
+                      <Scale className="w-3.5 h-3.5 text-[var(--alert-amber)]" />
+                      <span>Girvi / Collateral Security (गिरवी वस्तु)</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={hasCollateral}
+                      onChange={(e) => setHasCollateral(e.target.checked)}
+                      className="rounded accent-[var(--alert-amber)]"
+                    />
+                  </label>
+
+                  {hasCollateral && (
+                    <div className="space-y-2 pt-1 border-t border-[var(--glass-border)]">
+                      <div className="grid grid-cols-2 gap-2">
+                        <select
+                          value={collateralItemType}
+                          onChange={(e) => setCollateralItemType(e.target.value)}
+                          className="min-h-[36px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2 text-[11px] text-[var(--ink)] font-semibold outline-none"
+                        >
+                          <option value="gold">Gold (सोना)</option>
+                          <option value="silver">Silver (चांदी)</option>
+                          <option value="property">Land / Property</option>
+                          <option value="vehicle">Vehicle (गाड़ी)</option>
+                          <option value="documents">Stamp / Cheque</option>
+                          <option value="other">Other</option>
+                        </select>
+
+                        <input
+                          type="number"
+                          placeholder="Weight (grams)"
+                          value={collateralWeightGrams}
+                          onChange={(e) => setCollateralWeightGrams(e.target.value)}
+                          className="min-h-[36px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          placeholder="Item Description (e.g. 2 Bangles)"
+                          value={collateralDescription}
+                          onChange={(e) => setCollateralDescription(e.target.value)}
+                          className="min-h-[36px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
+                        />
+                        <input
+                          type="number"
+                          placeholder="Est. Value (₹)"
+                          value={collateralEstimatedValue}
+                          onChange={(e) => setCollateralEstimatedValue(e.target.value)}
+                          className="min-h-[36px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] font-bold outline-none"
+                        />
+                      </div>
+
+                      <label className="min-h-[34px] rounded-xl bg-[var(--glass-bg)] border border-dashed border-[var(--glass-border)] px-3 text-[10px] text-[var(--ink-muted)] flex items-center justify-center gap-1.5 cursor-pointer">
+                        <span>{collateralPhotoUri ? 'Photo Attached ✓' : '+ Attach Collateral Photo'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => void handleCollateralPhotoChange(e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -1789,6 +2688,7 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     </label>
                     <input
                       type="number"
+                      inputMode="decimal"
                       required
                       min="0"
                       step="0.01"
@@ -1836,6 +2736,27 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                     Compound Interest
                   </button>
                 </div>
+
+                {revInterestType === 'compound' && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      ['monthly', 'quarterly', 'half-yearly', 'yearly'] as CompoundFrequency[]
+                    ).map((freq) => (
+                      <button
+                        key={freq}
+                        type="button"
+                        onClick={() => setRevCompoundFrequency(freq)}
+                        className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-semibold transition ${
+                          revCompoundFrequency === freq
+                            ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                            : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
+                        }`}
+                      >
+                        {getCompoundFrequencyLabel(freq, copy.isHindi)}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
@@ -2047,6 +2968,22 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
                       </div>
                     </div>
 
+                    <div>
+                      <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                        Waiver Category / छूट का कारण
+                      </label>
+                      <select
+                        value={settleWaiverCategory}
+                        onChange={(e) => setSettleWaiverCategory(e.target.value as InterestWaiverCategory)}
+                        className="w-full min-h-[40px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs font-semibold outline-none"
+                      >
+                        <option value="discount">Mutual Discount (आपसी समझौता / डिस्काउंट)</option>
+                        <option value="kati">Katti / Round-off (कट्टी / राउंड-ऑफ)</option>
+                        <option value="dharmada">Dharmada / Charity (धर्मदा / दान-पुण्य)</option>
+                        <option value="bad_debt">Bad Debt / Loss (डूबा खाता / नुकसान)</option>
+                      </select>
+                    </div>
+
                     <button
                       type="submit"
                       className="w-full min-h-[48px] rounded-full bg-[var(--debit-green)] text-white font-extrabold text-sm active:scale-95 transition mt-2"
@@ -2058,6 +2995,120 @@ export const InterestView: React.FC<InterestViewProps> = ({ accounts, language =
               })()}
             </motion.div>
           </div>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* MODAL 7: Waterfall Cascading Payment */}
+      <AnimatePresence>
+        {showWaterfallSheet && selectedGroup && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowWaterfallSheet(false)}
+              className="fixed inset-0 z-40 ios-glass-scrim"
+            />
+            <div className="fixed inset-0 z-50 pointer-events-none flex items-end sm:items-center justify-center p-0 sm:p-4">
+              <motion.div
+                initial={{ opacity: 0, y: 100 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 100 }}
+                transition={IOS26_SPRING}
+                drag="y"
+                dragConstraints={{ top: 0, bottom: 0 }}
+                dragElastic={{ top: 0.12, bottom: 0.42 }}
+                onDrag={(_, info) =>
+                  setSheetDragProgress(computeSheetDragRatio(info.offset.y))
+                }
+                onDragEnd={(_, info) => {
+                  setSheetDragProgress(0);
+                  if (shouldDismissSheetDrag({ offsetY: info.offset.y, velocityY: info.velocity.y })) {
+                    haptics.swipe();
+                    setShowWaterfallSheet(false);
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="pointer-events-auto w-full max-w-[440px] rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet p-5 pb-safe space-y-4"
+              >
+                <div className="w-10 h-1.5 rounded-full bg-[var(--ink-subtle)]/35 mx-auto -mt-1" />
+                <div className="flex items-center justify-between pb-1 border-b border-[var(--glass-border)]">
+                  <div className="min-w-0">
+                    <h2 className="font-display text-base font-bold text-[var(--ink)] flex items-center gap-1.5">
+                      <Layers className="w-4 h-4 text-[var(--brand)]" />
+                      <span>Waterfall Payment (झरना भुगतान)</span>
+                    </h2>
+                    <p className="text-xs text-[var(--ink-muted)] truncate">{selectedGroup.personName}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowWaterfallSheet(false)}
+                    aria-label="Close"
+                    className="w-10 h-10 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleWaterfallPayment} className="space-y-3 text-xs font-tabular">
+                  <div className="p-3 rounded-2xl bg-[var(--brand-tint)] text-[var(--ink)] space-y-1">
+                    <p className="font-bold text-xs">Auto Waterfall Allocation</p>
+                    <p className="text-[11px] text-[var(--ink-muted)] leading-relaxed">
+                      Money automatically clears the highest interest-rate loan first (interest first, then principal), rolling into lower rate loans automatically.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                      Total Lump-Sum Payment (₹)
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min="1"
+                      step="any"
+                      value={waterfallAmount}
+                      onChange={(e) => setWaterfallAmount(e.target.value)}
+                      className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-base font-bold outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="min-w-0">
+                      <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                        Payment Date
+                      </label>
+                      <input
+                        type="date"
+                        value={waterfallDate}
+                        onChange={(e) => setWaterfallDate(e.target.value)}
+                        className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                        Note
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Combined waterfall pay"
+                        value={waterfallNote}
+                        onChange={(e) => setWaterfallNote(e.target.value)}
+                        className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm tactile-key-primary active:scale-95 transition mt-2"
+                  >
+                    Execute Waterfall Payment
+                  </button>
+                </form>
+              </motion.div>
+            </div>
           </>
         )}
       </AnimatePresence>

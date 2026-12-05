@@ -1,6 +1,7 @@
 import { hasValidImageMagicBytes } from './security';
 import { getLocalDateKey } from './i18n';
-import type { LedgerTransaction, TxDirection } from './types';
+import { transliterateDevanagari } from './bolbahi-parser';
+import type { CashbookMode, LedgerTransaction, StaffRole, TxDirection } from './types';
 
 export const MAX_AVATAR_DATA_URL_LENGTH = 85_000;
 const RECENT_SEARCHES_STORAGE_KEY = 'ucred_recent_searches_v1';
@@ -218,4 +219,178 @@ export function formatPartySummaryClipboardText(params: {
     lines.push(`Pay via UPI: ${params.upiId}`);
   }
   return lines.join('\n');
+}
+
+/**
+ * Phonetic Hinglish + Devanagari normalizer bridging Latin spelling variants ("Ramesh"/"Rmesh"/"रमेश", "Shyam"/"Syam").
+ */
+export function phoneticNormalize(input: string): string {
+  const raw = String(input || '').trim();
+  if (!raw) return '';
+  const tokens = raw.split(/\s+/).map((tok) =>
+    /[\u0900-\u097F]/.test(tok) ? transliterateDevanagari(tok) : tok
+  );
+  return tokens
+    .join(' ')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/ph/g, 'f')
+    .replace(/bh/g, 'b')
+    .replace(/gh/g, 'g')
+    .replace(/kh/g, 'k')
+    .replace(/dh/g, 'd')
+    .replace(/th/g, 't')
+    .replace(/sh/g, 's')
+    .replace(/chh/g, 'c')
+    .replace(/ch/g, 'c')
+    .replace(/v/g, 'w')
+    .replace(/q/g, 'k')
+    .replace(/z/g, 'j')
+    .replace(/(ee|ii|iy)/g, 'i')
+    .replace(/(oo|uu)/g, 'u')
+    .replace(/aa/g, 'a')
+    .replace(/(.)\1+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function toConsonantSkeleton(phonetic: string): string {
+  if (!phonetic) return '';
+  return phonetic
+    .split(/\s+/)
+    .map((word) => {
+      if (word.length <= 2) return word;
+      return word[0] + word.slice(1).replace(/[aeiou]/g, '');
+    })
+    .join(' ');
+}
+
+/**
+ * Checks if `haystack` matches `query` either verbatim, phonetically (Latin <-> Devanagari), or via consonant skeleton.
+ */
+export function matchesPhoneticQuery(haystack: string | undefined | null, query: string): boolean {
+  const qRaw = String(query || '').trim();
+  if (!qRaw) return true;
+  const hRaw = String(haystack || '');
+  if (!hRaw) return false;
+  if (hRaw.toLowerCase().includes(qRaw.toLowerCase())) return true;
+
+  const hNorm = phoneticNormalize(hRaw);
+  const qNorm = phoneticNormalize(qRaw);
+  if (!qNorm) return true;
+  if (hNorm.includes(qNorm)) return true;
+
+  const qCompact = qNorm.replace(/\s+/g, '');
+  const hCompact = hNorm.replace(/\s+/g, '');
+  if (qCompact.length >= 2 && hCompact.includes(qCompact)) return true;
+
+  if (qCompact.length >= 3) {
+    const qSkel = toConsonantSkeleton(qNorm).replace(/\s+/g, '');
+    const hSkel = toConsonantSkeleton(hNorm).replace(/\s+/g, '');
+    if (qSkel.length >= 2 && hSkel.includes(qSkel)) return true;
+  }
+  return false;
+}
+
+/**
+ * Checks whether a cash drawer outflow exceeds current physical cash balance in Galla.
+ */
+export function checkGallaDeficitWarning(
+  currentCashBalance: number,
+  outflowAmount: number,
+  mode: CashbookMode
+): { isDeficit: boolean; projectedBalance: number; deficitAmount: number } {
+  const cleanOutflow = Math.max(0, Number(outflowAmount) || 0);
+  const cleanBal = Number.isFinite(currentCashBalance) ? currentCashBalance : 0;
+  if (mode !== 'cash' || cleanOutflow <= 0) {
+    return { isDeficit: false, projectedBalance: cleanBal, deficitAmount: 0 };
+  }
+  const projected = Math.round((cleanBal - cleanOutflow) * 100) / 100;
+  return {
+    isDeficit: projected < 0,
+    projectedBalance: projected,
+    deficitAmount: projected < 0 ? Math.abs(projected) : 0,
+  };
+}
+
+export type RbacAction =
+  | 'create_entry'
+  | 'edit_entry'
+  | 'delete_entry'
+  | 'manage_staff'
+  | 'manage_settings'
+  | 'export_backup'
+  | 'clear_vault'
+  | 'shift_handover';
+
+/**
+ * Role-Based Access Control enforcement for Owner vs Munim (Manager) vs Cashier.
+ */
+export function isOperatorAllowed(role: StaffRole | undefined | null, action: RbacAction): boolean {
+  if (!role || role === 'owner') return true;
+  if (role === 'munim') {
+    return action === 'create_entry' || action === 'edit_entry' || action === 'shift_handover';
+  }
+  // cashier
+  return action === 'create_entry' || action === 'shift_handover';
+}
+
+export function formatStealthSafeAmount(
+  formattedAmount: string,
+  stealthMode: boolean,
+  hideBalance: boolean
+): string {
+  if (stealthMode) return '₹0';
+  if (hideBalance) return '₹••••';
+  return formattedAmount;
+}
+
+function escapeHtmlSafe(str: string | undefined | null): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function buildReadOnlyPartyStatementHtml(params: {
+  shopName: string;
+  partyName: string;
+  partyPhone?: string;
+  balance: number;
+  fyLabel: string;
+  upiId?: string;
+  businessUpiId?: string;
+  businessPhone?: string;
+  openingBalance?: number;
+  transactions: Array<{
+    billDate: string;
+    direction: TxDirection;
+    amount: number;
+    note?: string;
+  }>;
+}): string {
+  const upi = params.upiId || params.businessUpiId;
+  const opening = params.openingBalance || 0;
+  let running = opening;
+  const sorted = [...params.transactions].sort((a, b) => a.billDate.localeCompare(b.billDate));
+  
+  const rows = [
+    ...(opening !== 0 ? [`<tr><td>-</td><td>Opening Balance (B/F)</td><td style="text-align:right;font-weight:600">₹${opening.toLocaleString('en-IN')}</td></tr>`] : []),
+    ...sorted.map((t) => {
+      const isGiven = t.direction === 'given';
+      running += isGiven ? t.amount : -t.amount;
+      return `<tr><td>${escapeHtmlSafe(t.billDate)}</td><td>${escapeHtmlSafe(t.note || (isGiven ? 'Credit Given' : 'Payment Received'))}</td><td style="text-align:right;color:${isGiven ? '#b91c1c' : '#15803d'};font-weight:700">${isGiven ? '-' : '+'}₹${Math.abs(t.amount).toLocaleString('en-IN')}</td></tr>`;
+    })
+  ].join('');
+
+  const netText =
+    Math.abs(params.balance) < 0.01
+      ? 'Settled ₹0'
+      : params.balance > 0
+        ? `Receivable Due: ₹${params.balance.toLocaleString('en-IN')}`
+        : `Advance Balance: ₹${Math.abs(params.balance).toLocaleString('en-IN')}`;
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtmlSafe(params.partyName)} Statement</title><style>body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;padding:16px;max-width:640px;margin:0 auto}header{background:#0f172a;color:#fff;padding:16px;border-radius:14px;margin-bottom:14px}table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0}th,td{padding:10px 12px;border-bottom:1px solid #f1f5f9;font-size:13px;text-align:left}th{background:#f1f5f9;font-size:11px;text-transform:uppercase}</style></head><body><header><div style="font-size:12px;opacity:.7">${escapeHtmlSafe(params.shopName)} · Read-Only Statement (${escapeHtmlSafe(params.fyLabel)})</div><h2 style="margin:4px 0 2px">${escapeHtmlSafe(params.partyName)}</h2><div style="font-size:14px;font-weight:700">${escapeHtmlSafe(netText)}</div>${params.upiId && params.balance > 0 ? `<div style="margin-top:6px;font-size:12px">UPI: ${escapeHtmlSafe(params.upiId)}</div>` : ''}</header><table><thead><tr><th>Date</th><th>Details</th><th style="text-align:right">Amount</th></tr></thead><tbody>${rows || '<tr><td colspan="3">No entries in selected period.</td></tr>'}</tbody></table></body></html>`;
 }

@@ -110,6 +110,54 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
       .sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
   }, [accounts, filter, searchQuery]);
 
+  const filteredHero = useMemo(() => {
+    let rec = 0;
+    let pay = 0;
+    for (const acc of filtered) {
+      if (acc.balance > 0) rec += acc.balance;
+      else if (acc.balance < 0) pay += Math.abs(acc.balance);
+    }
+    const net = Math.round((rec - pay) * 100) / 100;
+    if (filter === 'get') {
+      return {
+        headline: Math.round(rec * 100) / 100,
+        tone: rec > 0 ? 'positive' : 'neutral',
+        label: copy.receivable,
+        rec: Math.round(rec * 100) / 100,
+        pay: 0,
+        count: filtered.length,
+      };
+    }
+    if (filter === 'give') {
+      return {
+        headline: Math.round(pay * 100) / 100,
+        tone: pay > 0 ? 'negative' : 'neutral',
+        label: copy.payable,
+        rec: 0,
+        pay: Math.round(pay * 100) / 100,
+        count: filtered.length,
+      };
+    }
+    if (filter === 'settled') {
+      return {
+        headline: 0,
+        tone: 'neutral',
+        label: copy.settled,
+        rec: 0,
+        pay: 0,
+        count: filtered.length,
+      };
+    }
+    return {
+      headline: Math.abs(net),
+      tone: net > 0 ? 'positive' : net < 0 ? 'negative' : 'neutral',
+      label: net >= 0 ? copy.receivable : copy.payable,
+      rec: summary.youWillGet,
+      pay: summary.youWillGive,
+      count: summary.count,
+    };
+  }, [filtered, filter, copy, summary]);
+
   const masked = (amt: number) => (hideBalance ? '•••••' : formatINRCompact(amt));
 
   const openAdd = () => {
@@ -150,25 +198,33 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
     <div className="space-y-4 pb-32 pt-1">
       {/* SUMMARY CARD */}
       <div className="rounded-[26px] ios27-ceramic-tile p-5 space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
             <p className="text-xs font-medium text-[var(--ink-muted)] truncate">
-              {copy.dealers} &amp; {copy.buyers} · {summary.count}{' '}
-              {hi ? copy.contacts : summary.count === 1 ? 'Party' : 'Parties'}
+              {copy.dealers} &amp; {copy.buyers} · {filteredHero.count}{' '}
+              {hi ? copy.contacts : filteredHero.count === 1 ? 'Party' : 'Parties'}
             </p>
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-1 min-w-0">
-              <span className="font-display text-xl sm:text-2xl font-extrabold font-tabular text-[var(--ink)] min-w-0 truncate">
+              <span
+                className={`font-display text-xl sm:text-2xl font-extrabold font-tabular min-w-0 truncate ${
+                  filteredHero.tone === 'positive'
+                    ? 'text-[var(--debit-green)]'
+                    : filteredHero.tone === 'negative'
+                      ? 'text-[var(--credit-red)]'
+                      : 'text-[var(--ink)]'
+                }`}
+              >
                 {hideBalance ? (
                   '•••••'
                 ) : (
                   <OdometerNumber
-                    value={Math.abs(summary.youWillGet - summary.youWillGive)}
-                    compact={Math.abs(summary.youWillGet - summary.youWillGive) >= 100000}
+                    value={filteredHero.headline}
+                    compact={filteredHero.headline >= 100000}
                   />
                 )}
               </span>
               <span className="text-xs font-semibold text-[var(--ink-muted)] shrink-0">
-                {summary.youWillGet >= summary.youWillGive ? copy.receivable : copy.payable}
+                {filteredHero.label}
               </span>
             </div>
           </div>
@@ -196,9 +252,9 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
             </p>
             <p className="text-base font-extrabold text-[var(--debit-green)] mt-0.5 truncate">
               <OdometerNumber
-                value={summary.youWillGet}
+                value={filteredHero.rec}
                 hidden={hideBalance}
-                compact={summary.youWillGet >= 100000}
+                compact={filteredHero.rec >= 100000}
               />
             </p>
           </div>
@@ -208,9 +264,9 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
             </p>
             <p className="text-base font-extrabold text-[var(--credit-red)] mt-0.5 truncate">
               <OdometerNumber
-                value={summary.youWillGive}
+                value={filteredHero.pay}
                 hidden={hideBalance}
-                compact={summary.youWillGive >= 100000}
+                compact={filteredHero.pay >= 100000}
               />
             </p>
           </div>

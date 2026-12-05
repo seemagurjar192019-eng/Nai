@@ -97,6 +97,9 @@ export interface LedgerAccount {
   balance: number;
   lastNote: string;
   lastActivityAt: string;
+  trustScore?: number;
+  acknowledgedAt?: string;
+  acknowledgmentNote?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -116,6 +119,7 @@ export interface LedgerTransaction {
   createdByName?: string;
   createdByRole?: StaffRole;
   gallaSynced?: boolean;
+  waiverCategory?: 'kati' | 'dharmada' | 'bad_debt' | 'discount';
   createdAt?: unknown;
   updatedAt?: unknown;
 }

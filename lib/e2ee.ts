@@ -10,7 +10,7 @@ const AUTO_WRAP_DOMAIN_CONTEXT = 'ucred:e2ee:v1:auto-wrap';
 
 export interface VaultKeyEnvelope {
   version: 1;
-  mode: 'auto' | 'pin';
+  mode: 'auto' | 'pin' | 'recovery';
   wrappedDek: string;
   iv: string;
   salt: string;
@@ -222,6 +222,70 @@ export async function unwrapDekWithPin(
   const iv = base64ToBytes(envelope.iv);
   const ciphertext = base64ToBytes(envelope.wrappedDek);
   const kek = await deriveWrappingKey(cleanPin, salt, envelope.iterations || DEFAULT_PIN_ITERATIONS);
+  return decryptBytesWithKey(kek, iv, ciphertext);
+}
+
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** Generates an unambiguous 12-character CSPRNG recovery code formatted as UCRED-XXXX-XXXX-XXXX. */
+export function generateEmergencyRecoveryPhrase(): string {
+  const bytes = new Uint8Array(12);
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 12; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const chars = Array.from(bytes, (b) => RECOVERY_ALPHABET[b % RECOVERY_ALPHABET.length]).join('');
+  return `UCRED-${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}`;
+}
+
+export function normalizeRecoveryPhrase(phrase: string): string {
+  return String(phrase || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .replace(/^UCRED/, '');
+}
+
+export async function wrapDekWithRecoveryPhrase(
+  dekBytes: Uint8Array,
+  phrase: string,
+  iterations = DEFAULT_PIN_ITERATIONS
+): Promise<VaultKeyEnvelope> {
+  const norm = normalizeRecoveryPhrase(phrase);
+  if (norm.length < 8) {
+    throw new Error('Recovery code must be at least 8 characters.');
+  }
+  const crypto = getCrypto();
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+  const kek = await deriveWrappingKey(`ucred:recovery:${norm}`, salt, iterations);
+  const { iv, ciphertext } = await encryptBytesWithKey(kek, dekBytes);
+  return {
+    version: 1,
+    mode: 'recovery',
+    wrappedDek: bytesToBase64(ciphertext),
+    iv: bytesToBase64(iv),
+    salt: bytesToBase64(salt),
+    iterations,
+  };
+}
+
+export async function unwrapDekWithRecoveryPhrase(
+  envelope: VaultKeyEnvelope,
+  phrase: string
+): Promise<Uint8Array> {
+  const norm = normalizeRecoveryPhrase(phrase);
+  if (norm.length < 8) {
+    throw new E2EEDecryptError('Invalid recovery code.');
+  }
+  const salt = base64ToBytes(envelope.salt);
+  const iv = base64ToBytes(envelope.iv);
+  const ciphertext = base64ToBytes(envelope.wrappedDek);
+  const kek = await deriveWrappingKey(
+    `ucred:recovery:${norm}`,
+    salt,
+    envelope.iterations || DEFAULT_PIN_ITERATIONS
+  );
   return decryptBytesWithKey(kek, iv, ciphertext);
 }
 

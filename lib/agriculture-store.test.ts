@@ -1,23 +1,29 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addAgriDocRecord,
+  addAgriInputBatch,
+  addAgriMachineLog,
   addCropExpenseWithWorkerSync,
   addCropSale,
   addDaysIso,
   archiveAgriCrop,
   assignMiscLabourToWorker,
   buildBataidarHisaabSlip,
+  buildHarvestStockDelta,
   buildWorkerWhatsAppSlip,
   clearMemoryAgriStateForTests,
   computeCropSummary,
   computeFarmSummary,
   computeKantaNetWeight,
+  computeMandiSaleCharges,
   computeMiscLabourSummary,
   computeWorkerSummary,
   createAgriCrop,
   deleteCropExpenseWithSync,
   deleteWorkerEntry,
   ensureGeneralFarmCrop,
+  getExpiringInputBatches,
   loadAgriState,
   logBulkDailyAttendance,
   markReminderDone,
@@ -30,6 +36,7 @@ import {
   updateCropExpense,
   updateWorkerEntry,
   upsertAgriWorker,
+  upsertMandiRate,
 } from './agriculture-store';
 
 describe('Agriculture & Farming Store', () => {
@@ -491,7 +498,7 @@ describe('Agriculture & Farming Store', () => {
       areaUnit: 'Acre',
       partnerSplit: {
         enabled: true,
-        model: 'full',
+        model: 'full_share',
         partnerName: 'Mahesh',
         ownerPct: 50,
         partnerPct: 50,
@@ -586,6 +593,88 @@ describe('Agriculture & Farming Store', () => {
     const farm = computeFarmSummary(state.crops, state.expenses, state.sales, '2026-11-25', state.workerEntries);
     assert.equal(farm.totalRetainedQty, 2);
     assert.equal(farm.totalRetainedValue, 2000);
+  });
+
+  it('computes Mandi fee deductions, supports piece-rate + overtime labour, and tracks Mandi rates, tractor logs, input expiry & docs', () => {
+    const charges = computeMandiSaleCharges({
+      grossAmount: 50000,
+      bagCount: 40,
+      palledariPerBag: 12,
+      tulaiFlat: 120,
+      dalaliPct: 2,
+      mandiCessPct: 1.5,
+      otherDeduction: 50,
+    });
+    assert.equal(charges.palledariTotal, 480);
+    assert.equal(charges.dalaliAmount, 1000);
+    assert.equal(charges.mandiCessAmount, 750);
+    assert.equal(charges.totalDeductions, 2400);
+    assert.equal(charges.netPayable, 47600);
+
+    const { worker: kamlesh } = upsertAgriWorker({ businessId: BIZ, name: 'Kamlesh', dailyRate: 400 });
+    const pieceLog = recordWorkerWorkDirect({
+      businessId: BIZ,
+      workerId: kamlesh.id,
+      wageMode: 'piece_rate',
+      daysWorked: 1,
+      pieceCount: 25,
+      pieceUnit: 'Bori',
+      overtimeHours: 2,
+      overtimeAmount: 150,
+      amount: 900,
+      paymentStatus: 'unpaid',
+    });
+    assert.equal(pieceLog.entry.wageMode, 'piece_rate');
+    assert.equal(pieceLog.entry.pieceCount, 25);
+    assert.equal(pieceLog.entry.overtimeHours, 2);
+    assert.equal(computeWorkerSummary(kamlesh.id, loadAgriState().workerEntries).unpaidWages, 900);
+
+    upsertMandiRate({
+      businessId: BIZ,
+      cropName: 'Wheat',
+      mandiName: 'Neemuch APMC',
+      ratePerUnit: 2550,
+      unit: 'Quintal',
+    });
+    addAgriMachineLog({
+      businessId: BIZ,
+      machineName: 'Mahindra 575 DI',
+      hoursUsed: 5.5,
+      dieselLitres: 22,
+      dieselCost: 2100,
+    });
+    addAgriDocRecord({
+      businessId: BIZ,
+      docType: 'khasra',
+      title: 'Khasra 114/2',
+      surveyPlotNo: '114/2',
+    });
+    addAgriInputBatch({
+      businessId: BIZ,
+      itemName: 'Roundup Herbicide',
+      category: 'pesticide',
+      batchNo: 'B-99',
+      quantityText: '5 Ltr',
+      expiryDate: '2026-11-28',
+    });
+
+    const st = loadAgriState();
+    assert.equal(st.mandiRates?.length, 1);
+    assert.equal(st.machineLogs?.length, 1);
+    assert.equal(st.docRecords?.length, 1);
+    const expiring = getExpiringInputBatches(st.inputBatches || [], 15, '2026-11-20');
+    assert.equal(expiring.length, 1);
+    assert.equal(expiring[0].itemName, 'Roundup Herbicide');
+
+    const delta = buildHarvestStockDelta({
+      cropName: 'Wheat',
+      qty: 30,
+      unit: 'Quintal',
+      salePricePerUnit: 2600,
+    });
+    assert.equal(delta.name, 'Wheat (Harvest)');
+    assert.equal(delta.unit, 'Qtl');
+    assert.equal(delta.quantityDelta, 30);
   });
 });
 

@@ -3,6 +3,9 @@ export type ParsedTxType = 'credit' | 'debit';
 export interface ParsedHinglishEntry {
   name: string;
   amount: number;
+  grossAmount?: number;
+  discountPct?: number;
+  discountAmount?: number;
   type: ParsedTxType;
   note?: string;
   raw: string;
@@ -289,7 +292,7 @@ function normalizeDigitsAndPunctuation(raw: string): string {
   out = out.replace(/₹/g, ' ');
   out = out.replace(/(\d),(?=\d)/g, '$1');
   out = out.replace(/\b(rs|inr)\.?(\d+)/gi, '$1 $2');
-  out = out.replace(/[.,!?;:'"()\/\-]+/g, ' ');
+  out = out.replace(/[%.,!?;:'"()\/\-]+/g, ' ');
   return out.trim();
 }
 
@@ -388,8 +391,56 @@ function computeAmount(numTokens: Array<Extract<TokenClass, { kind: 'num' | 'sca
   return Math.round(total * 100) / 100;
 }
 
+function extractDiscountClause(rawInput: string): {
+  cleanedInput: string;
+  discountPct?: number;
+  flatDiscount?: number;
+  discountLabel?: string;
+} {
+  const raw = String(rawInput || '');
+  // Match percentage discount: "10% chhod kar", "10% discount", "10 percent kam", "10% off"
+  const pctMatch = raw.match(
+    /(?:\b(?:me\s+se|mein\s+se|me|mein|par|pe)\s+)?(\d+(?:\.\d+)?)\s*(?:%|percent|pratishat)\s*(?:chhod\s*kar|chhodkar|chhod\s*ke|chhodke|chhoot|discount|off|kam|katoti|kati|less|rebate|waive)?/i
+  );
+  if (pctMatch && /\b(?:chhod|chhoot|discount|off|kam|katoti|kati|less|rebate|waive|percent|pratishat)\b|%/i.test(pctMatch[0])) {
+    const pct = Math.min(100, Math.max(0, parseFloat(pctMatch[1]) || 0));
+    if (pct > 0 && pct < 100) {
+      const stripped = raw
+        .replace(pctMatch[0], ' ')
+        .replace(/\b(?:me\s+se|mein\s+se)\b/gi, ' ');
+      return {
+        cleanedInput: stripped,
+        discountPct: pct,
+        discountLabel: `${pct}% chhoot`,
+      };
+    }
+  }
+
+  // Match flat discount: "me se 200 chhod kar" / "200 kam karke" / "200 discount"
+  const flatMatch = raw.match(
+    /(?:\b(?:me\s+se|mein\s+se)\s+)(\d+(?:\.\d+)?)\s*(?:rupaye|rs\.?)?\s*(?:chhod\s*kar|chhodkar|chhod\s*ke|chhodke|chhoot|discount|off|kam|katoti|kati|less|rebate|waive)/i
+  ) || raw.match(/(\d+(?:\.\d+)?)\s*(?:rupaye|rs\.?)?\s*(?:chhod\s*kar|chhodkar|chhod\s*ke|chhodke|chhoot|discount|katoti|kati|less|rebate)/i);
+
+  if (flatMatch) {
+    const flatAmt = Math.max(0, parseFloat(flatMatch[1]) || 0);
+    if (flatAmt > 0) {
+      const stripped = raw
+        .replace(flatMatch[0], ' ')
+        .replace(/\b(?:me\s+se|mein\s+se)\b/gi, ' ');
+      return {
+        cleanedInput: stripped,
+        flatDiscount: flatAmt,
+        discountLabel: `-₹${flatAmt} chhoot`,
+      };
+    }
+  }
+
+  return { cleanedInput: raw };
+}
+
 export function parseHinglishEntry(input: string): ParsedHinglishEntry {
-  const cleaned = normalizeDigitsAndPunctuation(input);
+  const { cleanedInput, discountPct, flatDiscount, discountLabel } = extractDiscountClause(input);
+  const cleaned = normalizeDigitsAndPunctuation(cleanedInput);
   if (!cleaned) {
     return { name: '', amount: 0, type: 'credit', raw: String(input || '') };
   }
@@ -417,11 +468,32 @@ export function parseHinglishEntry(input: string): ParsedHinglishEntry {
     }
   }
 
-  const amount = computeAmount(numTokens);
-  const note = extraWords.length > 0 ? extraWords.join(' ').slice(0, 80) : undefined;
+  const grossAmount = computeAmount(numTokens);
+  let netAmount = grossAmount;
+  let computedDiscountAmount = 0;
+  if (grossAmount > 0 && discountPct && discountPct > 0) {
+    computedDiscountAmount = Math.round(((grossAmount * discountPct) / 100) * 100) / 100;
+    netAmount = Math.max(0, Math.round((grossAmount - computedDiscountAmount) * 100) / 100);
+  } else if (grossAmount > 0 && flatDiscount && flatDiscount > 0 && flatDiscount < grossAmount) {
+    computedDiscountAmount = Math.round(flatDiscount * 100) / 100;
+    netAmount = Math.max(0, Math.round((grossAmount - computedDiscountAmount) * 100) / 100);
+  }
+
+  const noteParts = [...extraWords];
+  if (computedDiscountAmount > 0 && discountLabel) {
+    noteParts.push(`${discountLabel} (-₹${computedDiscountAmount})`);
+  }
+  const note = noteParts.length > 0 ? noteParts.join(' ').slice(0, 80) : undefined;
   return {
     name,
-    amount,
+    amount: netAmount,
+    ...(computedDiscountAmount > 0
+      ? {
+          grossAmount,
+          ...(discountPct ? { discountPct } : {}),
+          discountAmount: computedDiscountAmount,
+        }
+      : {}),
     type: txType,
     ...(note ? { note } : {}),
     raw: String(input || ''),

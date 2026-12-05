@@ -560,6 +560,7 @@ export function SegmentedGlassStrip<T extends string>({
 
   const displayActive = scrubHoverId ?? activeId;
   const isTrack = variant === 'track';
+  const applyScrollMask = !isTrack && scrollMask && items.length > 4;
 
   return (
     <div
@@ -573,8 +574,8 @@ export function SegmentedGlassStrip<T extends string>({
       className={cn(
         isTrack
           ? 'relative grid rounded-full ios-glass-regular p-1 select-none'
-          : 'flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-1 select-none',
-        !isTrack && scrollMask && 'ios-pill-scroll-mask',
+          : 'flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5 select-none',
+        applyScrollMask && 'ios-pill-scroll-mask',
         className
       )}
     >
@@ -598,8 +599,8 @@ export function SegmentedGlassStrip<T extends string>({
             }}
             className={cn(
               isTrack
-                ? 'relative min-h-[40px] px-3 rounded-full text-xs font-semibold whitespace-nowrap transition-colors will-change-transform'
-                : 'relative min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors will-change-transform',
+                ? 'relative min-h-[40px] px-2.5 sm:px-3 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-colors will-change-transform'
+                : 'relative min-h-[36px] px-2.5 sm:px-3.5 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors will-change-transform',
               active
                 ? isTrack
                   ? 'text-[var(--ink)]'
@@ -616,7 +617,7 @@ export function SegmentedGlassStrip<T extends string>({
                   prefersReducedMotion
                     ? undefined
                     : scrubHoverId
-                      ? { scaleX: 1.06, scaleY: 1.04 }
+                      ? { scaleX: 1.04, scaleY: 1.03 }
                       : { scaleX: 1, scaleY: 1 }
                 }
                 transition={IOS26_SPRING}

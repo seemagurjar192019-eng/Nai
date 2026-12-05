@@ -43,6 +43,8 @@ import {
 } from '@/lib/agriculture-store';
 import {
   createInterestLoan,
+  getCompoundFrequencyLabel,
+  type CompoundFrequency,
   type InterestRatePeriod,
   type InterestType,
   type LoanDirection,
@@ -123,6 +125,7 @@ interface VoiceEntryModalProps {
   defaultKind?: AccountKind;
   initialCounterMode?: boolean;
   personaAdaptation?: PersonaAdaptation;
+  activeTabContext?: 'ledger' | 'interest' | 'labour' | 'dealers' | 'agri' | 'bills' | 'stock';
   allowBills?: boolean;
   onClose: () => void;
   onOpenAccount: (account: LedgerAccount) => void;
@@ -169,6 +172,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
   defaultKind = 'customer',
   initialCounterMode = false,
   personaAdaptation,
+  activeTabContext = 'ledger',
   allowBills = true,
   onClose,
   onOpenAccount,
@@ -185,7 +189,10 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
     [personaAdaptation]
   );
   const isPersonal = activeAdaptation.activeFocus === 'personal';
-  const isAgriculture = activeAdaptation.activeFocus === 'mandi';
+  const isAgriculture =
+    activeAdaptation.activeFocus === 'mandi' ||
+    activeTabContext === 'agri' ||
+    activeTabContext === 'labour';
   const [stage, setStage] = useState<
     'listen' | 'confirm' | 'interest' | 'agri' | 'batch' | 'bill' | 'balance' | 'saved'
   >('listen');
@@ -261,6 +268,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
   const [intRatePeriod, setIntRatePeriod] = useState<InterestRatePeriod>('month');
   const [intDirection, setIntDirection] = useState<LoanDirection>('given');
   const [intType, setIntType] = useState<InterestType>('simple');
+  const [intCompoundFreq, setIntCompoundFreq] = useState<CompoundFrequency>('half-yearly');
 
   // Agriculture voice draft state
   const [agriDraft, setAgriDraft] = useState<ParsedAgriVoiceEntry | null>(null);
@@ -1025,7 +1033,19 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     </span>
                     <div className="min-w-0">
                       <h2 className="font-display text-lg font-extrabold text-[var(--ink)] truncate">
-                        {continuousMode ? 'Hands-Free Counter Mode' : 'Speak to Save'}
+                        {continuousMode
+                          ? 'Hands-Free Counter Mode'
+                          : activeTabContext === 'interest'
+                            ? 'Byaj Khata Voice'
+                            : activeTabContext === 'labour'
+                              ? 'Labour & Wages Voice'
+                              : activeTabContext === 'dealers'
+                                ? 'Dealers & Buyers Voice'
+                                : activeTabContext === 'agri'
+                                  ? 'Farm Crop Voice'
+                                  : activeTabContext === 'bills'
+                                    ? 'Quick Bill Voice'
+                                    : 'Speak to Save'}
                       </h2>
                       <p className="text-[11px] font-semibold text-[var(--ink-muted)] truncate">
                         {aiParsing ? 'Analyzing spoken entry...' : statusText}
@@ -1349,6 +1369,49 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   </div>
                 )}
 
+                {/* Contextual Example Quick Chips */}
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  {(activeTabContext === 'interest'
+                    ? [
+                        'Ramesh 50000 2% monthly byaj diya',
+                        'Suresh se 20000 1.5% byaj liya',
+                      ]
+                    : activeTabContext === 'labour'
+                      ? [
+                          'Rahul mazdoor 1 din 400 gehun',
+                          'Kalu 500 advance diya',
+                        ]
+                      : activeTabContext === 'agri'
+                        ? [
+                            'Gehun 1500 urea Sharma',
+                            'Soybean 20 quintal mandi 4800',
+                          ]
+                        : activeTabContext === 'dealers'
+                          ? [
+                              'Sharma Krishi 5000 udhaar',
+                              'Patel Mandi 12000 mila',
+                            ]
+                          : [
+                              'Ramesh 500 diya',
+                              'Suresh 1200 mila',
+                              'Aman 25000 2% byaj diya',
+                            ]
+                  ).map((sample) => (
+                    <button
+                      key={sample}
+                      type="button"
+                      onClick={() => {
+                        haptic.tap();
+                        setManualText(sample);
+                        applyTranscriptToConfirm(sample);
+                      }}
+                      className="px-2.5 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)] whitespace-nowrap shrink-0 transition"
+                    >
+                      &ldquo;{sample}&rdquo;
+                    </button>
+                  ))}
+                </div>
+
                 {/* Manual Entry Input */}
                 <div className="space-y-2">
                   <div className="flex gap-2">
@@ -1366,7 +1429,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       placeholder={
                         prefillCustomerName
                           ? `${prefillCustomerName} · Enter amount & note`
-                          : 'Type or speak entry...'
+                          : activeTabContext === 'interest'
+                            ? 'e.g. Ramesh 50000 2% monthly byaj diya'
+                            : activeTabContext === 'labour'
+                              ? 'e.g. Rahul 1 din 400 gehun OR Kalu 500 advance'
+                              : isAgriculture
+                                ? 'e.g. Gehun 1500 urea OR Mandi 20q 4800'
+                                : 'Type or speak entry (e.g. Ramesh 500 diya)...'
                       }
                       className="flex-1 min-w-0 min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-medium text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
                     />
@@ -1491,6 +1560,25 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     <span>Listen</span>
                   </button>
                 </div>
+
+                {activeTabContext === 'interest' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic.tap();
+                      setIntPersonName(name || 'Person');
+                      setIntPrincipal(amount || 0);
+                      setIntRatePct(2);
+                      setIntRatePeriod('month');
+                      setIntDirection(direction === 'given' ? 'given' : 'taken');
+                      setIntType('simple');
+                      setStage('interest');
+                    }}
+                    className="w-full min-h-[38px] rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition"
+                  >
+                    <span>Move to Interest Book (Byaj Loan @ 2%/mo) →</span>
+                  </button>
+                )}
 
                 {willExceedLimit && (
                   <div className="rounded-2xl bg-[var(--alert-tint)] p-3.5 flex items-start gap-2.5 text-[var(--alert-amber)]">
@@ -2041,6 +2129,52 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       </select>
                     </div>
                   </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIntType('simple')}
+                      className={`min-h-[36px] rounded-xl font-bold transition ${
+                        intType === 'simple'
+                          ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                          : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      Simple
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIntType('compound')}
+                      className={`min-h-[36px] rounded-xl font-bold transition ${
+                        intType === 'compound'
+                          ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                          : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      Compound
+                    </button>
+                  </div>
+
+                  {intType === 'compound' && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        ['monthly', 'quarterly', 'half-yearly', 'yearly'] as CompoundFrequency[]
+                      ).map((freq) => (
+                        <button
+                          key={freq}
+                          type="button"
+                          onClick={() => setIntCompoundFreq(freq)}
+                          className={`min-h-[34px] px-2 rounded-xl text-[11px] font-semibold transition ${
+                            intCompoundFreq === freq
+                              ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                              : 'bg-[var(--surface)] text-[var(--ink-muted)]'
+                          }`}
+                        >
+                          {getCompoundFrequencyLabel(freq, false)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {confirmError && (
@@ -2076,6 +2210,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         ratePct: intRatePct,
                         ratePeriod: intRatePeriod,
                         interestType: intType,
+                        compoundFrequency: intType === 'compound' ? intCompoundFreq : undefined,
                         note: rawPhrase ? `Voice: ${rawPhrase}` : undefined,
                       });
                       setSavedSnapshot({
