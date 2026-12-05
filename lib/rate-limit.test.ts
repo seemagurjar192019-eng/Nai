@@ -48,3 +48,18 @@ test('extracts primary client IP from x-forwarded-for cleanly', () => {
   assert.equal(getClientIpFromHeaders(headers), '203.0.113.9');
   assert.equal(getClientIpFromHeaders(new Headers()), 'unknown-client');
 });
+
+test('prefers platform-set headers over a spoofable x-forwarded-for', () => {
+  // A client can send any x-forwarded-for; the edge-written headers must win.
+  const cf = new Headers({
+    'cf-connecting-ip': '198.51.100.7',
+    'x-forwarded-for': '1.2.3.4',
+  });
+  assert.equal(getClientIpFromHeaders(cf), '198.51.100.7');
+
+  const real = new Headers({
+    'x-real-ip': '198.51.100.8',
+    'x-forwarded-for': '1.2.3.4',
+  });
+  assert.equal(getClientIpFromHeaders(real), '198.51.100.8');
+});
