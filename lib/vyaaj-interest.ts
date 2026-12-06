@@ -67,14 +67,40 @@ export function estimateInterestDaysForParty(
     return Math.max(1, Math.round((todayMs - dueMs) / 86_400_000));
   }
 
-  const givenTxs = transactions
-    .filter((t) => t.accountId === account.id && t.direction === 'given')
-    .map((t) => parseIsoDayMs(t.billDate))
-    .filter((ms): ms is number => ms !== null)
-    .sort((a, b) => a - b);
+  const partyTxs = transactions.filter((t) => t.accountId === account.id);
 
-  if (givenTxs.length > 0 && todayMs >= givenTxs[0]) {
-    return Math.max(1, Math.round((todayMs - givenTxs[0]) / 86_400_000));
+  // Credits (money given out) oldest-first, so received payments can be settled
+  // against them FIFO. Without this, a party who has paid back most of an old
+  // credit still accrues interest from the original date — an over-estimate.
+  const givenTxs = partyTxs
+    .filter((t) => t.direction === 'given')
+    .map((t) => ({ ms: parseIsoDayMs(t.billDate), amount: Math.max(0, Number(t.amount) || 0) }))
+    .filter((t): t is { ms: number; amount: number } => t.ms !== null)
+    .sort((a, b) => a.ms - b.ms);
+
+  if (givenTxs.length === 0) return 30;
+
+  let receivedTotal = partyTxs
+    .filter((t) => t.direction === 'received')
+    .reduce((sum, t) => sum + Math.max(0, Number(t.amount) || 0), 0);
+
+  // Walk the credits oldest-first, consuming received payments. The first credit
+  // still carrying an outstanding balance is the one interest should run from.
+  let oldestUnsettledMs: number | null = null;
+  for (const credit of givenTxs) {
+    if (receivedTotal >= credit.amount) {
+      receivedTotal -= credit.amount;
+      continue;
+    }
+    oldestUnsettledMs = credit.ms;
+    break;
+  }
+
+  // Everything has been paid back — no outstanding principal, so no interest days.
+  if (oldestUnsettledMs === null) return 0;
+
+  if (todayMs >= oldestUnsettledMs) {
+    return Math.max(1, Math.round((todayMs - oldestUnsettledMs) / 86_400_000));
   }
 
   return 30;
