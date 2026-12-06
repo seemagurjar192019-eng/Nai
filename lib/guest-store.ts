@@ -34,6 +34,7 @@ import {
 } from './idb-vault';
 
 import { sanitizeAvatarDataUrl } from './ux-helpers';
+import { trackFunnelEvent } from './funnel';
 export const GUEST_VAULT_STORAGE_KEY = 'ucred_guest_vault_v1';
 export const GUEST_ENCRYPTED_VAULT_KEY = 'ucred_guest_vault_enc_v1';
 export const GUEST_OWNER_ID = 'guest';
@@ -554,6 +555,7 @@ export function applyCreateAccount(
     lastNote: 'Added Today',
     lastActivityAt: new Date().toISOString(),
   };
+  trackFunnelEvent('first_party');
   return {
     created,
     vault: {
@@ -729,6 +731,7 @@ export function applyAddTransactionAtomic(
     ];
   }
 
+  trackFunnelEvent('first_entry');
   return {
     accountId: resolvedAccount.id,
     txId,
@@ -1058,6 +1061,7 @@ export function applySaveBillDocument(
     }
   }
 
+  trackFunnelEvent('first_bill');
   return {
     billId,
     deductedCount,
