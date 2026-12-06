@@ -5,7 +5,7 @@ import {
   generateContentWithFallback,
   getGeminiServerClient,
 } from '@/lib/gemini-server';
-import { checkRateLimit, getClientIpFromHeaders } from '@/lib/rate-limit';
+import { checkRateLimitAsync, getClientIpFromHeaders } from '@/lib/rate-limit';
 import { hasValidImageMagicBytes, verifyApiRequestBoundary } from '@/lib/security';
 
 export const runtime = 'nodejs';
@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
     }
 
     const clientIp = getClientIpFromHeaders(req.headers);
-    const minuteLimit = checkRateLimit(`parchi:min:${clientIp}`, {
+    const minuteLimit = await checkRateLimitAsync(`parchi:min:${clientIp}`, {
       windowMs: 60_000,
       maxRequests: 12,
     });
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
         }
       );
     }
-    const hourLimit = checkRateLimit(`parchi:hr:${clientIp}`, {
+    const hourLimit = await checkRateLimitAsync(`parchi:hr:${clientIp}`, {
       windowMs: 3_600_000,
       maxRequests: 80,
     });
