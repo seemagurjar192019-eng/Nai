@@ -1,3 +1,4 @@
+import { formatExactINR } from './i18n';
 import type { LanguageCode } from './types';
 
 export type PersonaCategoryId = 'personal' | 'kirana' | 'mandi' | 'wholesale';
@@ -262,7 +263,9 @@ export function getPersonaAdaptation(
         quickNotePlaceholder: isHi ? 'नोट (बिल, पेटी, NEFT)' : 'Note (e.g. 5 Cartons Oil, Invoice #42)',
         quickNotePresets: isHi ? ['बिल', 'NEFT', 'पेटी', 'तकादा'] : ['GST Bill', 'NEFT Received', 'Carton Lot', 'Route Due'],
         voicePlaceholder: isHi ? 'बोलें "गुप्ता ट्रेडर्स 15000 उधार"' : 'Say "Gupta Traders 15000 credit" or "8000 received"',
-        voiceSamples: ['Gupta Traders 15000 credit', '8000 received', 'Today summary'],
+        voiceSamples: isHi
+          ? ['गुप्ता ट्रेडर्स 15000 उधार', '8000 जमा', 'आज का हिसाब']
+          : ['Gupta Traders 15000 credit', '8000 received', 'Today summary'],
         emptyStateHint: isHi ? 'थोक खाता जल्द आ रहा है।' : 'Track distributor credit limits and collections.',
         addPartyPlaceholder: isHi ? 'गुप्ता ट्रेडर्स' : 'Gupta Distributors',
         featuredToolsLabel: isHi ? 'बिल और स्टॉक' : 'GST Bills & Stock Dispatch',
@@ -275,8 +278,10 @@ export function getPersonaAdaptation(
         heroCaption: isHi ? 'दुकान · जल्द आ रहा है' : 'Daily Store Ledger & Live Cashbook',
         quickNotePlaceholder: isHi ? 'नोट (सामान, UPI, उधार)' : 'Optional note (e.g. Sugar, Flour, Oil, UPI)',
         quickNotePresets: isHi ? ['राशन', 'UPI', 'उधार', 'गल्ला'] : ['Groceries', 'UPI Received', 'Credit Slip', 'Milk & Bread'],
-        voicePlaceholder: isHi ? 'बोलें "रमेश 500 उधार"' : 'Say "Ramesh 500 credit" or "Suresh 300 mila"',
-        voiceSamples: ['Ramesh 500 credit', 'Suresh 300 received', 'Today summary'],
+        voicePlaceholder: isHi ? 'बोलें "रमेश 500 उधार"' : 'Say "Ramesh 500 credit" or "Suresh 300 received"',
+        voiceSamples: isHi
+          ? ['रमेश 500 उधार', 'सुरेश 300 जमा', 'आज का हिसाब']
+          : ['Ramesh 500 credit', 'Suresh 300 received', 'Today summary'],
         emptyStateHint: isHi ? 'दुकान खाता जल्द आ रहा है।' : 'Add your first customer or tap Speak below.',
         addPartyPlaceholder: isHi ? 'रमेश स्टोर' : 'Ramesh Store',
         featuredToolsLabel: isHi ? 'गल्ला और बिल' : 'Cashbook, Stock & Scanner',
@@ -421,16 +426,16 @@ export function calculateMandiAadatTotals(input: MandiAadatInput): MandiAadatCal
   const netTotal = Math.round((grossAmount + aadatFee) * 100) / 100;
 
   const parts: string[] = [];
-  if (bori > 0) parts.push(`${bori} Bori`);
+  if (bori > 0) parts.push(`${bori} Bags`);
   if (kg > 0) parts.push(`${kg}kg`);
-  if (rate > 0) parts.push(`@ ₹${rate.toLocaleString('en-IN')}/qtl`);
-  if (pct > 0) parts.push(`+${pct}% Aadat`);
+  if (rate > 0) parts.push(`@ ${formatExactINR(rate)}/qtl`);
+  if (pct > 0) parts.push(`+${pct}% Fee`);
 
   return {
     grossAmount,
     aadatFee,
     netTotal,
-    formattedNote: parts.join(' · ') || 'Mandi Lot',
+    formattedNote: parts.join(' · ') || 'Market Lot',
   };
 }
 

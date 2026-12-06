@@ -328,7 +328,7 @@ const HI_COPY: AppCopy = {
   dealers: 'डीलर',
   overdue: 'तकादा',
   notes: 'नोट्स',
-  activity: 'एक्टिविटी',
+  activity: 'गतिविधि',
   settings: 'सेटिंग',
   speak: 'बोलें',
   summary: 'रिपोर्ट',
@@ -342,7 +342,7 @@ const HI_COPY: AppCopy = {
   payable: 'देने हैं',
   netBalance: 'कुल हिसाब',
   due: 'बाकी',
-  advance: 'एडवांस',
+  advance: 'अग्रिम',
   settled: 'बराबर',
   listen: 'सुनें',
   call: 'कॉल',
@@ -451,38 +451,184 @@ export function getAvatarColor(name: string): string {
   return AVATAR_COLORS[sum % AVATAR_COLORS.length];
 }
 
+export const MAX_SAFE_MONEY_AMOUNT = 9_999_999_999_999;
+
+/**
+ * Sanitizes any numeric input string from forms: removes 'e'/'E'/signs,
+ * clamps integer digits cleanly, and limits fractional decimals.
+ */
+export function sanitizeAmountInput(
+  raw: string,
+  maxIntegerDigits = 12,
+  maxDecimals = 2
+): string {
+  const cleaned = String(raw || '').replace(/[^\d.]/g, '');
+  if (!cleaned) return '';
+  const firstDot = cleaned.indexOf('.');
+  const rawInt = (firstDot >= 0 ? cleaned.slice(0, firstDot) : cleaned).replace(/^0+(?=\d)/, '');
+  const intPart = rawInt.slice(0, Math.max(1, maxIntegerDigits));
+  if (firstDot < 0 || maxDecimals <= 0) return intPart;
+  const decPart = cleaned
+    .slice(firstDot + 1)
+    .replace(/\./g, '')
+    .slice(0, maxDecimals);
+  return `${intPart || '0'}.${decPart}`;
+}
+
+export function blockNonNumericKeys(e: { key: string; preventDefault: () => void }): void {
+  if (e.key === 'e' || e.key === 'E' || e.key === '+' || e.key === '-') {
+    e.preventDefault();
+  }
+}
+
+export function sanitizeMoneyAmount(num: unknown, fallback = 0): number {
+  const n = typeof num === 'number' ? num : Number(num);
+  if (!Number.isFinite(n)) return fallback;
+  return n;
+}
+
+function expandPositiveToDecimalParts(absNum: number): { intDigits: string; fracDigits: string } {
+  if (!Number.isFinite(absNum) || absNum <= 0) {
+    return { intDigits: '0', fracDigits: '' };
+  }
+  const raw = absNum.toString().toLowerCase();
+  if (!raw.includes('e')) {
+    const [intPart = '0', fracPart = ''] = raw.split('.');
+    return {
+      intDigits: intPart.replace(/^0+(?=\d)/, '') || '0',
+      fracDigits: fracPart,
+    };
+  }
+  const [mantissa = '0', expRaw = '0'] = raw.split('e');
+  const exp = Number.parseInt(expRaw, 10) || 0;
+  const [mInt = '0', mFrac = ''] = mantissa.split('.');
+  const digits = `${mInt}${mFrac}`.replace(/^0+/, '') || '0';
+  if (digits === '0') return { intDigits: '0', fracDigits: '' };
+  const decimalPos = mInt.length + exp;
+  if (decimalPos <= 0) {
+    return {
+      intDigits: '0',
+      fracDigits: `${'0'.repeat(Math.abs(decimalPos))}${digits}`,
+    };
+  }
+  if (decimalPos >= digits.length) {
+    return {
+      intDigits: `${digits}${'0'.repeat(decimalPos - digits.length)}`,
+      fracDigits: '',
+    };
+  }
+  return {
+    intDigits: digits.slice(0, decimalPos) || '0',
+    fracDigits: digits.slice(decimalPos),
+  };
+}
+
+export function groupIndianDigits(intDigits: string): string {
+  const clean = intDigits.replace(/\D/g, '').replace(/^0+(?=\d)/, '') || '0';
+  if (clean.length <= 3) return clean;
+  const lastThree = clean.slice(-3);
+  const rest = clean.slice(0, -3);
+  const groupedRest = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',');
+  return `${groupedRest},${lastThree}`;
+}
+
+function formatDividedPowerOfTen(absNum: number, zeros: number, maxDecimals: number): string {
+  const { intDigits, fracDigits } = expandPositiveToDecimalParts(absNum);
+  const totalIntLen = intDigits.length;
+  let shiftedInt = '0';
+  let shiftedFrac = '';
+  if (totalIntLen > zeros) {
+    const splitAt = totalIntLen - zeros;
+    shiftedInt = intDigits.slice(0, splitAt);
+    shiftedFrac = `${intDigits.slice(splitAt)}${fracDigits}`;
+  } else {
+    shiftedInt = '0';
+    shiftedFrac = `${'0'.repeat(zeros - totalIntLen)}${intDigits}${fracDigits}`;
+  }
+  if (maxDecimals <= 0) {
+    let outInt = shiftedInt;
+    if (shiftedFrac.length > 0 && shiftedFrac[0] >= '5') {
+      const arr = outInt.split('').map(Number);
+      let carry = 1;
+      for (let i = arr.length - 1; i >= 0 && carry > 0; i--) {
+        const s = arr[i] + carry;
+        arr[i] = s % 10;
+        carry = Math.floor(s / 10);
+      }
+      if (carry > 0) arr.unshift(carry);
+      outInt = arr.join('');
+    }
+    return groupIndianDigits(outInt);
+  }
+  const takenFrac = shiftedFrac.slice(0, maxDecimals).padEnd(maxDecimals, '0');
+  const nextDigit = shiftedFrac[maxDecimals] || '0';
+  if (nextDigit >= '5') {
+    const combined = `${shiftedInt}${takenFrac}`.split('').map(Number);
+    let carry = 1;
+    for (let i = combined.length - 1; i >= 0 && carry > 0; i--) {
+      const s = combined[i] + carry;
+      combined[i] = s % 10;
+      carry = Math.floor(s / 10);
+    }
+    if (carry > 0) combined.unshift(carry);
+    const fullStr = combined.join('');
+    const finalInt = fullStr.slice(0, fullStr.length - maxDecimals) || '0';
+    const finalFrac = fullStr.slice(fullStr.length - maxDecimals).replace(/0+$/, '');
+    return finalFrac ? `${groupIndianDigits(finalInt)}.${finalFrac}` : groupIndianDigits(finalInt);
+  }
+  const trimmedFrac = takenFrac.replace(/0+$/, '');
+  return trimmedFrac ? `${groupIndianDigits(shiftedInt)}.${trimmedFrac}` : groupIndianDigits(shiftedInt);
+}
+
+/**
+ * Exact non-abbreviated Indian Rupee formatting without scientific notation (never emits 6e+11 or NaN).
+ */
+export function formatExactINR(num: number, maxDecimals = 2, withSymbol = true): string {
+  const raw = Number(num);
+  if (!Number.isFinite(raw)) return withSymbol ? '₹0' : '0';
+  if (Math.abs(raw) < 0.005) return withSymbol ? '₹0' : '0';
+  const sign = raw < 0 ? '-' : '';
+  const abs = Math.abs(raw);
+  const body = formatDividedPowerOfTen(abs, 0, Math.max(0, Math.min(2, maxDecimals)));
+  if (body === '0') return withSymbol ? '₹0' : '0';
+  return `${sign}${withSymbol ? '₹' : ''}${body}`;
+}
+
 export function formatINR(num: number): string {
-  const n = Math.round(Number(num) || 0);
-  const abs = Math.abs(n);
-  if (abs >= 100000000000) {
-    return (n < 0 ? '-₹' : '₹') + (abs / 10000000).toFixed(0) + 'Cr';
+  const raw = Number(num);
+  if (!Number.isFinite(raw)) return '₹0';
+  const abs = Math.abs(raw);
+  if (abs < 0.5) return '₹0';
+  const sign = raw < 0 ? '-₹' : '₹';
+  if (abs >= 100_000_000_000) {
+    return `${sign}${formatDividedPowerOfTen(abs, 7, 0)}Cr`;
   }
-  if (abs >= 10000000) {
-    return (n < 0 ? '-₹' : '₹') + (abs / 10000000).toFixed(2).replace(/\.?0+$/, '') + 'Cr';
+  if (abs >= 10_000_000) {
+    return `${sign}${formatDividedPowerOfTen(abs, 7, 2)}Cr`;
   }
-  let formatted = String(abs);
-  try {
-    formatted = abs.toLocaleString('en-IN');
-  } catch {
-    formatted = String(abs);
-  }
-  return (n < 0 ? '-₹' : '₹') + formatted;
+  const rounded = Math.round(abs);
+  return `${sign}${groupIndianDigits(String(rounded))}`;
 }
 
 export function formatINRCompact(num: number): string {
-  const n = Math.round(Number(num) || 0);
-  const abs = Math.abs(n);
-  const sign = n < 0 ? '-₹' : '₹';
-  if (abs >= 10000000) {
-    return sign + (abs / 10000000).toFixed(2).replace(/\.?0+$/, '') + 'Cr';
+  const raw = Number(num);
+  if (!Number.isFinite(raw)) return '₹0';
+  const abs = Math.abs(raw);
+  if (abs < 0.5) return '₹0';
+  const sign = raw < 0 ? '-₹' : '₹';
+  if (abs >= 100_000_000_000) {
+    return `${sign}${formatDividedPowerOfTen(abs, 7, 0)}Cr`;
   }
-  if (abs >= 100000) {
-    return sign + (abs / 100000).toFixed(2).replace(/\.?0+$/, '') + 'L';
+  if (abs >= 10_000_000) {
+    return `${sign}${formatDividedPowerOfTen(abs, 7, 2)}Cr`;
   }
-  if (abs >= 1000) {
-    return sign + (abs / 1000).toFixed(1).replace(/\.?0+$/, '') + 'K';
+  if (abs >= 100_000) {
+    return `${sign}${formatDividedPowerOfTen(abs, 5, 2)}L`;
   }
-  return formatINR(n);
+  if (abs >= 1_000) {
+    return `${sign}${formatDividedPowerOfTen(abs, 3, 1)}K`;
+  }
+  return formatINR(raw);
 }
 
 export function formatDateTime(iso: string): string {
@@ -562,8 +708,8 @@ export function buildTieredReminderMessage(params: {
     : '';
   const ackPrompt = params.includeReplyAck
     ? isHi
-      ? '\n\nकृपया हिसाब सही होने पर इस मैसेज का जवाब "OK" या "स्वीकार है" लिखकर दें।'
-      : '\n\nPlease reply "OK" or "Sweekar Hai" to confirm this balance.'
+      ? '\n\nकृपया हिसाब सही होने पर इस मैसेज का जवाब "ठीक है" या "स्वीकार है" लिखकर दें।'
+      : '\n\nPlease reply "OK" to confirm this balance.'
     : '';
 
   if (isHi) {
@@ -644,7 +790,7 @@ export function buildTransactionSlipMessage(params: {
 
   if (normalizeLanguageCode(params.language) === 'hi') {
     const action = params.direction === 'given' ? `${txAmt} उधार` : `${txAmt} जमा`;
-    return `${params.shopName} पर्ची:\n${params.customerName} जी · ${action}\nकुल बाकी: ${absBal} (${params.newBalance > 0 ? 'बाकी' : params.newBalance < 0 ? 'एडवांस' : 'बराबर'})${upiLine}`;
+    return `${params.shopName} पर्ची:\n${params.customerName} जी · ${action}\nकुल बाकी: ${absBal} (${params.newBalance > 0 ? 'बाकी' : params.newBalance < 0 ? 'अग्रिम' : 'बराबर'})${upiLine}`;
   }
   const action = params.direction === 'given' ? `${txAmt} Credit added` : `${txAmt} Payment received`;
   return `${params.shopName} Receipt:\n${params.customerName}, ${action}.\nUpdated Balance: ${absBal} ${balStatus}${upiLine}`;
@@ -925,21 +1071,34 @@ export function buildBillShareMessage(params: {
   billDate: string;
   paymentStatus?: 'paid' | 'unpaid' | 'partial';
   upiId?: string;
+  language?: LanguageCode;
   items: Array<{ name: string; qty: number; rate: number }>;
 }): string {
-  const heading = params.docType === 'quote' ? 'Quotation / Estimate' : 'Tax Bill / Invoice';
+  const isHi = normalizeLanguageCode(params.language) === 'hi';
+  const heading = isHi
+    ? params.docType === 'quote'
+      ? 'अनुमानित बिल'
+      : 'बिल / रसीद'
+    : params.docType === 'quote'
+      ? 'Quotation / Estimate'
+      : 'Tax Bill / Invoice';
   const lines = params.items
     .slice(0, 8)
     .map((i) => `• ${i.name} (${i.qty} x ${formatINR(i.rate)}) = ${formatINR(i.qty * i.rate)}`)
     .join('\n');
   const statusLine =
     params.docType === 'bill' && params.paymentStatus
-      ? `\nStatus: ${params.paymentStatus === 'paid' ? 'Paid' : 'Pending / Udhaar'}`
+      ? isHi
+        ? `\nस्थिति: ${params.paymentStatus === 'paid' ? 'चुकता' : 'बाकी'}`
+        : `\nStatus: ${params.paymentStatus === 'paid' ? 'Paid' : 'Pending'}`
       : '';
   const upiLine =
     params.upiId && params.paymentStatus !== 'paid' && params.totalAmount > 0
       ? `\nUPI (${params.upiId}): ${buildUpiUri(params.upiId, params.shopName, params.totalAmount)}`
       : '';
+  if (isHi) {
+    return `${params.shopName} — ${heading} #${params.billNumber}\nतारीख: ${params.billDate}\nग्राहक: ${params.customerName}\n\n${lines}\n\nकुल: ${formatINR(params.totalAmount)}${statusLine}${upiLine}\nधन्यवाद!`;
+  }
   return `${params.shopName} — ${heading} #${params.billNumber}\nDate: ${params.billDate}\nCustomer: ${params.customerName}\n\n${lines}\n\nTotal: ${formatINR(params.totalAmount)}${statusLine}${upiLine}\nThank you!`;
 }
 

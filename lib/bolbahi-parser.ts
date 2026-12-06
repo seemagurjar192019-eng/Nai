@@ -112,6 +112,17 @@ const DEVANAGARI_WORD_MAP: Record<string, string> = {
   'सुनाओ': 'sunao', 'रोकड़': 'rokad', 'रोकड': 'rokad', 'नकद': 'nagad', 'नगद': 'nagad',
   'वसूली': 'vasooli', 'वसूल': 'vasool', 'उगाही': 'ugrahi', 'खर्च': 'kharch',
   'लिखो': 'likho', 'लिख': 'likh', 'भेजा': 'bheja', 'लेना': 'lena',
+  'ब्याज': 'byaj', 'व्याज': 'byaj', 'मासिक': 'monthly', 'महीने': 'monthly', 'महीना': 'month',
+  'वार्षिक': 'yearly', 'सालाना': 'yearly', 'साल': 'year', 'प्रतिशत': 'percent', 'फीसदी': 'percent',
+  'मजदूर': 'majdoor', 'मज़दूर': 'majdoor', 'मजदूरी': 'majdoori', 'दिन': 'din', 'काम': 'kaam',
+  'अग्रिम': 'advance', 'एडवांस': 'advance',
+  'गेहूँ': 'gehun', 'गेहूं': 'gehun', 'सोयाबीन': 'soybean', 'चना': 'chana', 'सरसों': 'sarson',
+  'मक्का': 'makka', 'धान': 'dhan', 'चावल': 'rice', 'कपास': 'kapas', 'लहसुन': 'lahsun',
+  'प्याज': 'pyaj', 'गन्ना': 'ganna', 'आलू': 'aloo', 'टमाटर': 'tamatar', 'मूंगफली': 'moongfali',
+  'खाद': 'khad', 'यूरिया': 'urea', 'डीएपी': 'dap', 'बीज': 'beej', 'दवाई': 'dawai',
+  'स्प्रे': 'spray', 'ट्रैक्टर': 'tractor', 'डीजल': 'diesel', 'सिंचाई': 'sinchai', 'मरम्मत': 'repair',
+  'मंडी': 'mandi', 'क्विंटल': 'quintal', 'बोरी': 'bori', 'किलो': 'kg',
+  'बेचा': 'becha', 'बेची': 'bechi', 'बिक्री': 'bikri', 'भाव': 'bhav', 'में': 'mein', 'पर': 'par',
 };
 
 const CONS_MAP: Record<string, string> = {
@@ -208,6 +219,26 @@ export function transliterateDevanagari(word: string): string {
     }
   }
   return out;
+}
+
+function transliterateSentenceForRegex(raw: string): string {
+  const normalized = String(raw || '').normalize('NFC');
+  if (!/[\u0900-\u097F\u0966-\u096F]/.test(normalized)) return normalized;
+  return normalized
+    .split(/(\s+)/)
+    .map((part) => {
+      if (/^\s+$/.test(part)) return part;
+      // Preserve trailing % or punctuation while transliterating Devanagari tokens
+      const m = part.match(/^([^\u0900-\u097F]*)([\u0900-\u097F]+)([^\u0900-\u097F]*)$/);
+      if (m) {
+        return `${m[1]}${transliterateDevanagari(m[2])}${m[3]}`;
+      }
+      if (isDevanagariWord(part)) {
+        return transliterateDevanagari(part);
+      }
+      return part;
+    })
+    .join('');
 }
 
 const UNITS: Record<string, number> = {
@@ -527,8 +558,9 @@ const SUMMARY_CONTEXT_WORDS = new Set([
 ]);
 
 export function parseInterestVoicePhrase(input: string): ParsedInterestLoan | null {
-  const raw = String(input || '').trim();
-  if (!raw) return null;
+  const rawOriginal = String(input || '').trim();
+  if (!rawOriginal) return null;
+  const raw = transliterateSentenceForRegex(rawOriginal);
 
   const hasInterestIntent =
     /\b(interest|vyaaj|byaaj|byaj|percent|pct|monthly|yearly|annual)\b/i.test(raw) ||
@@ -567,7 +599,7 @@ export function parseInterestVoicePhrase(input: string): ParsedInterestLoan | nu
     ratePct,
     ratePeriod,
     direction,
-    raw,
+    raw: rawOriginal,
   };
 }
 
@@ -659,8 +691,9 @@ function extractCropNameFromText(text: string): string {
 }
 
 export function parseAgricultureVoicePhrase(input: string): ParsedAgriVoiceEntry | null {
-  const raw = String(input || '').trim();
-  if (!raw) return null;
+  const rawOriginal = String(input || '').trim();
+  if (!rawOriginal) return null;
+  const raw = transliterateSentenceForRegex(rawOriginal);
 
   const cleanRaw = raw
     .replace(/₹/g, ' ')
@@ -711,6 +744,7 @@ export function parseAgricultureVoicePhrase(input: string): ParsedAgriVoiceEntry
     );
     const rateMatch =
       cleanRaw.match(/(\d+(?:\.\d+)?)\s*(?:ke\s+bhav|bhav\s*se|rate\s*se|per\s*(?:quintal|bag|kg)|@)/i) ||
+      cleanRaw.match(/(?:mandi|bhav|@)\s*(?:rs\.?\s*)?(\d+(?:\.\d+)?)/i) ||
       cleanRaw.match(/\bbecha\s+(?:rs\.?\s*)?(\d+(?:\.\d+)?)/i);
 
     if (qtyUnitMatch && rateMatch) {

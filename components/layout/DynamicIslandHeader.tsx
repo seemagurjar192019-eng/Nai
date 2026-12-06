@@ -91,6 +91,7 @@ export interface DynamicIslandHeaderProps {
   headerContextLabel?: string;
   activeFyLabel?: string;
   onCycleFy?: () => void;
+  onOpenFySelector?: () => void;
 }
 
 /**
@@ -139,6 +140,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
   headerContextLabel,
   activeFyLabel,
   onCycleFy,
+  onOpenFySelector,
 }) => {
   const prefersReducedMotion = useReducedMotion();
   const [islandExpanded, setIslandExpanded] = useState(false);
@@ -700,7 +702,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                 <div className="rounded-2xl bg-[var(--surface-subtle)] px-3 py-2.5">
                   <div className="flex items-center gap-1 text-[10px] font-medium text-[var(--ink-muted)]">
                     <Wallet className="w-3 h-3 shrink-0" />
-                    <span className="truncate">{capabilities.gallaSegmentLabel || 'Cashbook'}</span>
+                    <span className="truncate">{capabilities.gallaSegmentLabel || copy.galla}</span>
                   </div>
                   <p className="font-display text-xs font-semibold font-tabular text-[var(--ink)] mt-0.5 truncate">
                     {hideBalance
@@ -720,9 +722,9 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                   type="button"
                   onClick={() => {
                     haptics.tap();
-                    onCycleFy?.();
+                    (onOpenFySelector || onCycleFy)?.();
                   }}
-                  className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)]"
+                  className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] active:scale-95 transition"
                 >
                   {activeFyLabel}
                 </button>

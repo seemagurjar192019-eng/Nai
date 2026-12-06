@@ -8,11 +8,14 @@ import {
   parseVoiceCommand,
 } from './bolbahi-parser';
 import {
+  formatExactINR,
+  formatINR,
+  formatINRCompact,
   getLocalDateKey,
   isValidGstNumber,
   isValidIndianMobile,
   isValidUpiId,
-  formatINRCompact,
+  sanitizeAmountInput,
 } from './i18n';
 import {
   computeCustomerTrustScore,
@@ -368,6 +371,30 @@ test('formatINRCompact formats amounts in lakhs, crores, and thousands per Maste
   assert.equal(formatINRCompact(12500), '₹12.5K');
   assert.equal(formatINRCompact(125000), '₹1.25L');
   assert.equal(formatINRCompact(10000000), '₹1Cr');
+});
+
+test('large numbers never emit scientific notation (6e+11 / 6e+21 / NaN / Infinity)', () => {
+  assert.equal(formatINR(600_000_000_000), '₹60,000Cr');
+  assert.equal(formatINRCompact(600_000_000_000), '₹60,000Cr');
+  assert.equal(formatExactINR(600_000_000_000, 0), '₹6,00,00,00,00,000');
+
+  for (const val of [6e11, 6e15, 6e21, 6e28, -6e21, 1.5e18]) {
+    for (const out of [formatINR(val), formatINRCompact(val), formatExactINR(val)]) {
+      assert.equal(out.includes('e+'), false, `Unexpected scientific notation in ${out}`);
+      assert.equal(out.includes('e-'), false, `Unexpected scientific notation in ${out}`);
+      assert.equal(out.includes('NaN'), false);
+      assert.equal(out.includes('Infinity'), false);
+    }
+  }
+
+  assert.equal(formatINR(Number.NaN), '₹0');
+  assert.equal(formatINR(Number.POSITIVE_INFINITY), '₹0');
+  assert.equal(formatINRCompact(Number.NaN), '₹0');
+  assert.equal(formatExactINR(Number.POSITIVE_INFINITY), '₹0');
+
+  assert.equal(sanitizeAmountInput('6e11'), '611');
+  assert.equal(sanitizeAmountInput('123456789012345.678'), '123456789012.67');
+  assert.equal(sanitizeAmountInput('-500.5'), '500.5');
 });
 
 test('parseAgricultureVoicePhrase parses fertilizer credit, labour work, advance, and harvest sale', () => {

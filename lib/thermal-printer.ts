@@ -1,3 +1,5 @@
+import { formatExactINR } from './i18n';
+
 export interface ThermalReceiptLine {
   label: string;
   qty?: number;
@@ -33,11 +35,12 @@ function toAsciiSafe(text: string | undefined | null): string {
 }
 
 function formatMoney(val: number): string {
-  const n = Math.round((Number(val) || 0) * 100) / 100;
-  return `Rs.${n.toLocaleString('en-IN', {
-    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
-    maximumFractionDigits: 2,
-  })}`;
+  const raw = Number(val);
+  if (!Number.isFinite(raw)) return 'Rs.0';
+  const n = Math.abs(raw) >= 1e13 ? Math.round(raw) : Math.round(raw * 100) / 100;
+  const sign = n < 0 ? '-' : '';
+  const abs = Math.abs(n);
+  return `${sign}Rs.${formatExactINR(abs, Number.isInteger(abs) ? 0 : 2, false)}`;
 }
 
 function padTwoCol(left: string, right: string, width: number): string {

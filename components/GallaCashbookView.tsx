@@ -21,7 +21,15 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { useBackStack } from '@/hooks/useBackStack';
-import { formatDateTime, formatINR, getLocalDateKey } from '@/lib/i18n';
+import {
+  MAX_SAFE_MONEY_AMOUNT,
+  blockNonNumericKeys,
+  formatDateTime,
+  formatExactINR,
+  formatINR,
+  getLocalDateKey,
+  sanitizeAmountInput,
+} from '@/lib/i18n';
 import { computeDailyGallaPulse } from '@/lib/ucred-intelligence';
 import { checkGallaDeficitWarning } from '@/lib/ux-helpers';
 import type {
@@ -29,6 +37,7 @@ import type {
   CashbookEntry,
   CashbookEntryType,
   CashbookMode,
+  LanguageCode,
   LedgerTransaction,
   StockItem,
 } from '@/lib/types';
@@ -42,6 +51,7 @@ interface GallaCashbookViewProps {
   bills: BillDocument[];
   stockItems: StockItem[];
   activeOperatorName: string;
+  language?: LanguageCode;
   hideBalance?: boolean;
   onToggleHideBalance?: () => void;
   onAddEntry: (payload: {
@@ -56,8 +66,19 @@ interface GallaCashbookViewProps {
   onBack?: () => void;
 }
 
-const INFLOW_CATEGORIES = ['Cash Sale', 'Opening Cash', 'Collection', 'Other Income'];
-const OUTFLOW_CATEGORIES = ['Expense', 'Staff & Petty', 'Supplier Payment', 'Rent & Utilities', 'Withdrawal'];
+const INFLOW_CATEGORIES: Array<{ id: string; hi: string }> = [
+  { id: 'Cash Sale', hi: 'नकद बिक्री' },
+  { id: 'Opening Cash', hi: 'शुरुआती नकदी' },
+  { id: 'Collection', hi: 'वसूली' },
+  { id: 'Other Income', hi: 'अन्य आय' },
+];
+const OUTFLOW_CATEGORIES: Array<{ id: string; hi: string }> = [
+  { id: 'Expense', hi: 'खर्च' },
+  { id: 'Staff & Petty', hi: 'स्टाफ व छोटे खर्च' },
+  { id: 'Supplier Payment', hi: 'आपूर्तिकर्ता भुगतान' },
+  { id: 'Rent & Utilities', hi: 'किराया व बिजली-पानी' },
+  { id: 'Withdrawal', hi: 'निकासी' },
+];
 const SEG_SPRING = SNAPPY_SPRING;
 
 export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
@@ -66,12 +87,14 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
   bills,
   stockItems,
   activeOperatorName,
+  language = 'en',
   hideBalance = false,
   onToggleHideBalance,
   onAddEntry,
   onDeleteEntry,
   onBack,
 }) => {
+  const hi = language === 'hi';
   const prefersReducedMotion = useReducedMotion();
   const todayStr = getLocalDateKey();
   const [dateScope, setDateScope] = useState<'today' | 'all'>('today');
@@ -133,6 +156,12 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
       .sort((a, b) => b.entryDate.localeCompare(a.entryDate));
   }, [cashbookEntries, dateScope, modeFilter, todayStr]);
 
+  const getCatLabel = (cat: string) => {
+    const found = [...INFLOW_CATEGORIES, ...OUTFLOW_CATEGORIES].find((c) => c.id === cat);
+    if (!found) return cat;
+    return hi ? found.hi : found.id;
+  };
+
   const openEntryModal = (type: CashbookEntryType) => {
     haptics.tap();
     setModalType(type);
@@ -149,14 +178,22 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
     if (!modalType) return;
     setFormError('');
     const num = Math.round((Number(amount) || 0) * 100) / 100;
-    if (num <= 0) {
-      setFormError('Enter an amount greater than ₹0.');
+    if (!Number.isFinite(num) || num <= 0) {
+      setFormError(hi ? '₹0 से बड़ी रकम लिखें।' : 'Enter an amount greater than ₹0.');
+      return;
+    }
+    if (num > MAX_SAFE_MONEY_AMOUNT) {
+      setFormError(hi ? 'रकम तय सीमा से अधिक है।' : 'Amount exceeds supported ledger limit.');
       return;
     }
     if (modalType === 'outflow' && mode === 'cash') {
       const deficit = checkGallaDeficitWarning(pulse.cashDrawerBalance, num, mode);
       if (deficit.isDeficit && !confirmDeficit) {
-        setFormError(`Warning: Outflow exceeds physical cash drawer balance (Deficit: ₹${deficit.deficitAmount.toLocaleString('en-IN')}). Tap Save again to proceed anyway.`);
+        setFormError(
+          hi
+            ? `चेतावनी: खर्च नकद दराज के शेष से अधिक है (कमी: ${formatExactINR(deficit.deficitAmount)})। फिर भी सेव करने के लिए सेव पर दोबारा टैप करें।`
+            : `Warning: Outflow exceeds physical cash drawer balance (Deficit: ${formatExactINR(deficit.deficitAmount)}). Tap Save again to proceed anyway.`
+        );
         setConfirmDeficit(true);
         return;
       }
@@ -177,7 +214,13 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
       haptics.success();
       setModalType(null);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Could not save cashbook entry.');
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : hi
+            ? 'कैशबुक एंट्री सेव नहीं हो सकी।'
+            : 'Could not save cashbook entry.'
+      );
     } finally {
       setSaving(false);
     }
@@ -194,7 +237,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
             <button
               type="button"
               onClick={onBack}
-              aria-label="Back to Ledger"
+              aria-label={hi ? 'वापस जाएं' : 'Back to Ledger'}
               className="min-w-[44px] min-h-[44px] rounded-full ios-liquid-glass-regular flex items-center justify-center active:scale-[0.965] transition shrink-0"
             >
               <ArrowLeft className="w-5 h-5 text-[var(--ink)]" strokeWidth={1.6} />
@@ -202,10 +245,12 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
           )}
           <div className="min-w-0">
             <h2 className="font-display text-2xl font-extrabold tracking-tight text-[var(--ink)] truncate">
-              Cashbook
+              {hi ? 'कैशबुक' : 'Cashbook'}
             </h2>
             <p className="text-xs font-medium text-[var(--ink-muted)] truncate">
-              Cash drawer, UPI &amp; daily pulse · {activeOperatorName}
+              {hi
+                ? `नकद दराज, UPI और दैनिक स्थिति · ${activeOperatorName}`
+                : `Cash drawer, UPI & daily pulse · ${activeOperatorName}`}
             </p>
           </div>
         </div>
@@ -216,17 +261,17 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
               haptics.tap();
               setShowDenomSheet(true);
             }}
-            aria-label="Count Cash Notes"
+            aria-label={hi ? 'नोट गिनें' : 'Count Cash Notes'}
             className="min-h-[44px] px-3 rounded-full ios-liquid-glass-regular inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)] active:scale-[0.965] transition shrink-0"
           >
             <Calculator className="w-3.5 h-3.5" strokeWidth={1.6} />
-            <span>Notes</span>
+            <span>{hi ? 'नोट गिनती' : 'Notes'}</span>
           </button>
           {onToggleHideBalance && (
             <button
               type="button"
               onClick={onToggleHideBalance}
-              aria-label={hideBalance ? 'Show balances' : 'Hide balances'}
+              aria-label={hideBalance ? (hi ? 'रकम दिखाएं' : 'Show balances') : hi ? 'रकम छिपाएं' : 'Hide balances'}
               className="min-w-[44px] min-h-[44px] rounded-full ios-liquid-glass-regular flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] active:scale-[0.965] transition shrink-0"
             >
               {hideBalance ? <EyeOff className="w-4 h-4" strokeWidth={1.6} /> : <Eye className="w-4 h-4" strokeWidth={1.6} />}
@@ -245,7 +290,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
           className="min-h-[48px] px-4 rounded-full ios-liquid-glass-tinted-jama text-[var(--debit-green)] text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition"
         >
           <PlusCircle className="w-4 h-4 shrink-0" strokeWidth={1.6} />
-          <span>Cash In</span>
+          <span>{hi ? 'नकद आवक' : 'Cash In'}</span>
         </motion.button>
         <motion.button
           whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
@@ -255,7 +300,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
           className="min-h-[48px] px-4 rounded-full ios-liquid-glass-tinted-udhar text-[var(--credit-red)] text-sm font-bold inline-flex items-center justify-center gap-2 shadow-sm transition"
         >
           <MinusCircle className="w-4 h-4 shrink-0" strokeWidth={1.6} />
-          <span>Expense</span>
+          <span>{hi ? 'खर्च' : 'Expense'}</span>
         </motion.button>
       </div>
 
@@ -264,7 +309,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
         <div className="min-w-0 rounded-[22px] ios-liquid-glass-regular p-4 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold text-[var(--ink-muted)] tracking-wide truncate">
-              Cash Drawer
+              {hi ? 'नकद दराज' : 'Cash Drawer'}
             </span>
             <span className="w-8 h-8 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
               <Wallet className="w-4 h-4" />
@@ -280,14 +325,14 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
             {hideBalance ? '₹••••' : formatINR(pulse.cashDrawerBalance)}
           </p>
           <p className="text-[11px] font-medium text-[var(--ink-muted)] leading-snug">
-            Physical cash net balance
+            {hi ? 'दराज का नकद शेष' : 'Physical cash net balance'}
           </p>
         </div>
 
         <div className="min-w-0 rounded-[22px] ios27-ceramic-tile p-4 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold text-[var(--ink-muted)] tracking-wide truncate">
-              UPI &amp; Bank
+              {hi ? 'UPI व बैंक' : 'UPI & Bank'}
             </span>
             <span className="w-8 h-8 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
               <Landmark className="w-4 h-4" />
@@ -297,7 +342,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
             {hideBalance ? '₹••••' : formatINR(pulse.upiBankBalance)}
           </p>
           <p className="text-[11px] font-medium text-[var(--ink-muted)] font-tabular leading-snug truncate">
-            In {hideBalance ? '₹••' : formatINR(pulse.todayInflow)} · Out{' '}
+            {hi ? 'आवक' : 'In'} {hideBalance ? '₹••' : formatINR(pulse.todayInflow)} · {hi ? 'खर्च' : 'Out'}{' '}
             {hideBalance ? '₹••' : formatINR(pulse.todayOutflow)}
           </p>
         </div>
@@ -313,7 +358,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
                 )}
               </span>
               <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)] truncate">
-                Today&apos;s Profit Pulse
+                {hi ? 'आज की शुद्ध स्थिति' : "Today's Profit Pulse"}
               </span>
             </div>
             <p className="text-xs font-medium text-[var(--ink-muted)] leading-snug">
@@ -337,8 +382,8 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
         <div className="relative grid grid-cols-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 w-full sm:w-auto sm:min-w-[165px]">
           {(
             [
-              { id: 'today', label: 'Today' },
-              { id: 'all', label: 'All Dates' },
+              { id: 'today', label: hi ? 'आज' : 'Today' },
+              { id: 'all', label: hi ? 'सभी तारीखें' : 'All Dates' },
             ] as const
           ).map((d) => {
             const active = dateScope === d.id;
@@ -370,10 +415,10 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
         <div className="relative grid grid-cols-4 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 w-full sm:flex-1 sm:min-w-[220px]">
           {(
             [
-              { id: 'all', label: 'All' },
-              { id: 'cash', label: 'Cash' },
+              { id: 'all', label: hi ? 'सभी' : 'All' },
+              { id: 'cash', label: hi ? 'नकद' : 'Cash' },
               { id: 'upi', label: 'UPI' },
-              { id: 'bank', label: 'Bank' },
+              { id: 'bank', label: hi ? 'बैंक' : 'Bank' },
             ] as const
           ).map((m) => {
             const active = modeFilter === m.id;
@@ -406,7 +451,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
       {listError && (
         <div className="rounded-2xl bg-[var(--credit-tint)] px-3.5 py-2.5 text-xs font-bold text-[var(--credit-red)] flex items-center justify-between">
           <span>{listError}</span>
-          <button type="button" onClick={() => setListError('')} aria-label="Dismiss error">
+          <button type="button" onClick={() => setListError('')} aria-label={hi ? 'त्रुटि हटाएं' : 'Dismiss error'}>
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -419,10 +464,12 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
             <Wallet className="w-5 h-5" />
           </div>
           <p className="font-display text-base font-bold text-[var(--ink)]">
-            No cashbook entries yet
+            {hi ? 'अभी कोई कैशबुक प्रविष्टि नहीं है' : 'No cashbook entries yet'}
           </p>
           <p className="text-xs text-[var(--ink-muted)] leading-relaxed max-w-xs mx-auto">
-            Record morning opening cash, walk-in cash sales, or daily expenses like transport and utilities.
+            {hi
+              ? 'सुबह की शुरुआती नकदी, नकद बिक्री, या दैनिक दुकान खर्च दर्ज करें।'
+              : 'Record morning opening cash, walk-in cash sales, or daily expenses like transport and utilities.'}
           </p>
           <div className="flex items-center justify-center gap-2.5 pt-1">
             <button
@@ -430,7 +477,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
               onClick={() => openEntryModal('inflow')}
               className="min-h-[44px] px-5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold tactile-key-primary active:scale-95 transition"
             >
-              Add Cash Entry
+              {hi ? 'नकदी दर्ज करें' : 'Add Cash Entry'}
             </button>
           </div>
         </div>
@@ -440,6 +487,8 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
             {visibleEntries.map((entry, idx) => {
               const isIn = entry.entryType === 'inflow';
               const armed = armedDeleteId === entry.id;
+              const modeLabel =
+                entry.mode === 'cash' ? (hi ? 'नकद' : 'Cash') : entry.mode === 'bank' ? (hi ? 'बैंक' : 'Bank') : 'UPI';
               return (
                 <motion.div
                   key={entry.id}
@@ -460,10 +509,10 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-[var(--ink)] leading-snug truncate">
-                        {entry.note || entry.category}
+                        {entry.note || getCatLabel(entry.category)}
                       </p>
                       <p className="text-[11px] font-medium text-[var(--ink-muted)] leading-snug mt-0.5 truncate">
-                        {entry.category} · {entry.mode.toUpperCase()}
+                        {getCatLabel(entry.category)} · {modeLabel}
                         {entry.actorName ? ` · ${entry.actorName}` : ''} ·{' '}
                         {formatDateTime(entry.entryDate)}
                       </p>
@@ -490,21 +539,21 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
                             setArmedDeleteId(null);
                           } catch (err) {
                             setListError(
-                              err instanceof Error ? err.message : 'Failed to delete entry.'
+                              err instanceof Error ? err.message : hi ? 'प्रविष्टि हटाई नहीं जा सकी।' : 'Failed to delete entry.'
                             );
                           }
                         } else {
                           setArmedDeleteId(entry.id);
                         }
                       }}
-                      aria-label="Delete cashbook entry"
+                      aria-label={hi ? 'प्रविष्टि हटाएं' : 'Delete cashbook entry'}
                       className={`min-w-[44px] min-h-[44px] px-2.5 rounded-full text-xs font-semibold flex items-center justify-center active:scale-95 transition ${
                         armed
                           ? 'bg-[var(--credit-red)] text-white'
                           : 'text-[var(--ink-muted)] hover:text-[var(--credit-red)] hover:bg-[var(--credit-tint)]'
                       }`}
                     >
-                      {armed ? 'Delete?' : <Trash2 className="w-4 h-4" />}
+                      {armed ? (hi ? 'हटाएं?' : 'Delete?') : <Trash2 className="w-4 h-4" />}
                     </button>
                   </div>
                 </motion.div>
@@ -520,45 +569,55 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
         onClose={() => {
           if (!saving) setModalType(null);
         }}
-        title={modalType === 'inflow' ? 'Cash In / Deposit' : 'Shop Expense / Payout'}
+        title={
+          modalType === 'inflow'
+            ? hi ? 'नकद आवक / जमा' : 'Cash In / Deposit'
+            : hi ? 'दुकान खर्च / भुगतान' : 'Shop Expense / Payout'
+        }
         subtitle={activeOperatorName}
         initialDetent="peek"
       >
         <div className="space-y-4">
           <div className="grid grid-cols-3 gap-2">
-            {(['cash', 'upi', 'bank'] as const).map((m) => (
+            {(
+              [
+                { id: 'cash', label: hi ? 'नकद' : 'Cash' },
+                { id: 'upi', label: 'UPI' },
+                { id: 'bank', label: hi ? 'बैंक' : 'Bank' },
+              ] as const
+            ).map((m) => (
               <button
-                key={m}
+                key={m.id}
                 type="button"
-                onClick={() => setMode(m)}
+                onClick={() => setMode(m.id)}
                 className={`min-h-[44px] rounded-full text-xs font-semibold uppercase active:scale-95 transition border ${
-                  mode === m
+                  mode === m.id
                     ? 'bg-[var(--brand)] text-[var(--brand-fg)] border-transparent'
                     : 'bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink)]'
                 }`}
               >
-                {m}
+                {m.label}
               </button>
             ))}
           </div>
 
           <div>
             <span className="block text-xs font-bold text-[var(--ink-muted)] mb-1.5">
-              Category
+              {hi ? 'श्रेणी' : 'Category'}
             </span>
             <div className="flex flex-wrap gap-1.5">
               {(modalType === 'inflow' ? INFLOW_CATEGORIES : OUTFLOW_CATEGORIES).map((cat) => (
                 <button
-                  key={cat}
+                  key={cat.id}
                   type="button"
-                  onClick={() => setCategory(cat)}
+                  onClick={() => setCategory(cat.id)}
                   className={`min-h-[40px] px-3.5 rounded-full text-xs font-semibold active:scale-95 transition border ${
-                    category === cat
+                    category === cat.id
                       ? 'bg-[var(--brand)] text-[var(--brand-fg)] border-transparent shadow-xs'
                       : 'bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink)]'
                   }`}
                 >
-                  {cat}
+                  {hi ? cat.hi : cat.id}
                 </button>
               ))}
             </div>
@@ -567,19 +626,23 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Amount (₹)
+                {hi ? 'रकम (₹)' : 'Amount (₹)'}
               </label>
               <input
                 type="number"
                 min="1"
+                inputMode="decimal"
+                onKeyDown={blockNonNumericKeys}
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => setAmount(sanitizeAmountInput(e.target.value, 12, 2))}
                 placeholder="500"
                 className="w-full min-h-[48px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-lg font-extrabold font-tabular text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">Date</label>
+              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                {hi ? 'तारीख' : 'Date'}
+              </label>
               <input
                 type="date"
                 value={entryDate}
@@ -591,7 +654,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
 
           <div>
             <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-              Note (Optional)
+              {hi ? 'विवरण (वैकल्पिक)' : 'Note (Optional)'}
             </label>
             <input
               type="text"
@@ -599,8 +662,8 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
               onChange={(e) => setNote(e.target.value)}
               placeholder={
                 modalType === 'inflow'
-                  ? 'Morning opening cash / counter sale'
-                  : 'Tea, transport, utilities...'
+                  ? hi ? 'सुबह की शुरुआती नकदी / काउंटर बिक्री' : 'Morning opening cash / counter sale'
+                  : hi ? 'चाय, भाड़ा, बिजली-पानी...' : 'Tea, transport, utilities...'
               }
               className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-base text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
             />
@@ -614,7 +677,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
             onClick={handleSave}
             className="w-full min-h-[50px] rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-sm tactile-key-primary disabled:opacity-60 active:scale-95 transition"
           >
-            {saving ? 'Saving...' : 'Save Entry'}
+            {saving ? (hi ? 'सहेज रहे हैं...' : 'Saving...') : hi ? 'प्रविष्टि सहेजें' : 'Save Entry'}
           </button>
         </div>
       </DetentSheetOverlay>
@@ -625,13 +688,15 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
         onClose={() => {
           if (!denomPosting) setShowDenomSheet(false);
         }}
-        title="Note & Coin Counter"
-        subtitle="Count galla drawer cash accurately"
+        title={hi ? 'नोट व सिक्के गिनती' : 'Note & Coin Counter'}
+        subtitle={hi ? 'दराज की सही नकद राशि गिनें' : 'Count cash drawer balance accurately'}
         initialDetent="full"
       >
         <div className="space-y-3.5 pb-safe">
           <div className="rounded-2xl bg-[var(--app-bg)] px-4 py-3 flex items-center justify-between">
-            <span className="text-xs font-semibold text-[var(--ink-muted)]">Counted Total</span>
+            <span className="text-xs font-semibold text-[var(--ink-muted)]">
+              {hi ? 'कुल गिनी गई रकम' : 'Counted Total'}
+            </span>
             <span className="font-display text-2xl font-extrabold font-tabular text-[var(--debit-green)]">
               {formatINR(denomTotal)}
             </span>
@@ -647,7 +712,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
                   className="px-3.5 py-2.5 flex items-center justify-between gap-3 font-tabular"
                 >
                   <span className="w-16 text-sm font-bold text-[var(--ink)] shrink-0">
-                    {face === 1 ? 'Coins ₹' : `₹${face}`}
+                    {face === 1 ? (hi ? 'सिक्के ₹' : 'Coins ₹') : `₹${face}`}
                   </span>
                   <span className="text-xs text-[var(--ink-muted)]">×</span>
                   <input
@@ -675,17 +740,21 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
           {/* Drawer Reconciliation Variance */}
           <div className="p-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] flex items-center justify-between text-xs font-tabular">
             <div>
-              <span className="text-[var(--ink-muted)] block text-[10px]">Expected Drawer Cash</span>
+              <span className="text-[var(--ink-muted)] block text-[10px]">
+                {hi ? 'अपेक्षित दराज नकदी' : 'Expected Drawer Cash'}
+              </span>
               <span className="font-bold text-[var(--ink)]">{formatINR(pulse.cashDrawerBalance)}</span>
             </div>
             <div className="text-right">
-              <span className="text-[var(--ink-muted)] block text-[10px]">Variance (अंतर)</span>
+              <span className="text-[var(--ink-muted)] block text-[10px]">
+                {hi ? 'अंतर' : 'Variance'}
+              </span>
               {(() => {
                 const diff = denomTotal - pulse.cashDrawerBalance;
-                if (denomTotal === 0) return <span className="font-medium text-[var(--ink-muted)]">Not Counted</span>;
-                if (Math.abs(diff) < 1) return <span className="font-bold text-[var(--debit-green)]">Matched (₹0) ✓</span>;
-                if (diff > 0) return <span className="font-bold text-[var(--debit-green)]">Surplus +₹{diff.toLocaleString('en-IN')}</span>;
-                return <span className="font-bold text-[var(--credit-red)]">Deficit -₹{Math.abs(diff).toLocaleString('en-IN')}</span>;
+                if (denomTotal === 0) return <span className="font-medium text-[var(--ink-muted)]">{hi ? 'गिना नहीं गया' : 'Not Counted'}</span>;
+                if (Math.abs(diff) < 1) return <span className="font-bold text-[var(--debit-green)]">{hi ? 'बराबर (₹0) ✓' : 'Matched (₹0) ✓'}</span>;
+                if (diff > 0) return <span className="font-bold text-[var(--debit-green)]">{hi ? `अधिक +${formatExactINR(diff)}` : `Surplus +${formatExactINR(diff)}`}</span>;
+                return <span className="font-bold text-[var(--credit-red)]">{hi ? `कमी -${formatExactINR(Math.abs(diff))}` : `Deficit -${formatExactINR(Math.abs(diff))}`}</span>;
               })()}
             </div>
           </div>
@@ -699,7 +768,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
               }
               className="min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] text-xs font-bold text-[var(--ink)]"
             >
-              Reset
+              {hi ? 'रीसेट' : 'Reset'}
             </button>
             <button
               type="button"
@@ -710,14 +779,14 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
                 try {
                   const summary = denomNotes
                     .filter((f) => (Number(denomCounts[f]) || 0) > 0)
-                    .map((f) => `${f === 1 ? 'Coins' : `₹${f}`}×${Number(denomCounts[f])}`)
+                    .map((f) => `${f === 1 ? (hi ? 'सिक्के' : 'Coins') : `₹${f}`}×${Number(denomCounts[f])}`)
                     .join(', ');
                   await onAddEntry({
                     entryType: 'inflow',
                     mode: 'cash',
                     category: 'Opening Cash',
                     amount: denomTotal,
-                    note: `Denom: ${summary}`,
+                    note: `${hi ? 'गिनती' : 'Denom'}: ${summary}`,
                     entryDate: new Date().toISOString(),
                   });
                   haptics.success();
@@ -728,7 +797,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
               }}
               className="min-h-[46px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-extrabold disabled:opacity-50 active:scale-95 transition"
             >
-              {denomPosting ? 'Posting...' : 'Post as Opening Cash'}
+              {denomPosting ? (hi ? 'दर्ज कर रहे हैं...' : 'Posting...') : hi ? 'शुरुआती नकदी दर्ज करें' : 'Post as Opening Cash'}
             </button>
           </div>
 
@@ -747,7 +816,9 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
                     mode: 'cash',
                     category: 'Opening Cash',
                     amount: denomTotal,
-                    note: `Shift Handover by ${activeOperatorName || 'Staff'} · Counted ₹${denomTotal} (Var: ${varStr})`,
+                    note: hi
+                      ? `${activeOperatorName || 'स्टाफ'} द्वारा शिफ्ट हैंडओवर · गिनी ₹${denomTotal} (अंतर: ${varStr})`
+                      : `Shift Handover by ${activeOperatorName || 'Staff'} · Counted ₹${denomTotal} (Var: ${varStr})`,
                     entryDate: new Date().toISOString(),
                   });
                   haptics.success();
@@ -759,7 +830,7 @@ export const GallaCashbookView: React.FC<GallaCashbookViewProps> = ({
               className="w-full min-h-[42px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition"
             >
               <Users className="w-4 h-4 text-[var(--brand)]" />
-              <span>Sign Off Staff Shift Handover</span>
+              <span>{hi ? 'शिफ्ट हैंडओवर साइन ऑफ करें' : 'Sign Off Staff Shift Handover'}</span>
             </button>
           )}
         </div>

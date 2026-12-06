@@ -4,14 +4,16 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Check, ChevronDown, Copy, Scale } from 'lucide-react';
 import { formatINR } from '@/lib/i18n';
+import type { LanguageCode } from '@/lib/types';
 import { calculateMandiAadatTotals } from '@/lib/persona';
 import { haptics } from '@/utils/haptics';
 import { SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
 
 /**
- * Compact inline Bori / Wazan / Aadat Commission Calculator rendered strictly in Mandi / Vyapari mode.
+ * Compact inline Batch / Weight / Commission Calculator.
  */
-export const MandiAadatHelper: React.FC = () => {
+export const MandiAadatHelper: React.FC<{ language?: LanguageCode }> = ({ language = 'en' }) => {
+  const isHi = language === 'hi';
   const prefersReducedMotion = useReducedMotion();
   const [expanded, setExpanded] = useState(false);
   const [boriCount, setBoriCount] = useState('10');
@@ -33,7 +35,9 @@ export const MandiAadatHelper: React.FC = () => {
 
   const handleCopySummary = () => {
     haptics.tap();
-    const summary = `${calc.formattedNote} = ${formatINR(calc.netTotal)} (Fee ${formatINR(calc.aadatFee)})`;
+    const summary = isHi
+      ? `${boriCount} बोरा · ${weightKg} किलो @ ${formatINR(Number(ratePerQuintal) || 0)}/क्विंटल = ${formatINR(calc.netTotal)} (शुल्क ${formatINR(calc.aadatFee)})`
+      : `${calc.formattedNote} = ${formatINR(calc.netTotal)} (Fee ${formatINR(calc.aadatFee)})`;
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       navigator.clipboard.writeText(summary).catch(() => {});
     }
@@ -43,7 +47,7 @@ export const MandiAadatHelper: React.FC = () => {
 
   return (
     <section
-      aria-label="Grain and Produce Trade Calculator"
+      aria-label={isHi ? 'तौल व आढ़त कैलकुलेटर' : 'Batch Weight & Commission Calculator'}
       className="rounded-[22px] ios27-ceramic-tile p-3.5 space-y-2"
     >
       <button
@@ -61,10 +65,12 @@ export const MandiAadatHelper: React.FC = () => {
           </span>
           <div className="min-w-0">
             <p className="text-xs font-extrabold text-[var(--ink)] truncate">
-              Batch · Weight · Commission Calculator
+              {isHi ? 'बोरा · वजन · आढ़त कैलकुलेटर' : 'Batch · Weight · Commission Calculator'}
             </p>
             <p className="text-[11px] font-semibold text-[var(--ink-muted)] truncate font-tabular">
-              Sample Lot: {formatINR(calc.netTotal)} ({aadatPct || '0'}% fee)
+              {isHi
+                ? `अनुमान: ${formatINR(calc.netTotal)} (${aadatPct || '0'}% शुल्क)`
+                : `Sample Lot: ${formatINR(calc.netTotal)} (${aadatPct || '0'}% fee)`}
             </p>
           </div>
         </div>
@@ -96,7 +102,7 @@ export const MandiAadatHelper: React.FC = () => {
               <div className="grid grid-cols-2 gap-2">
                 <label className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 py-2 space-y-0.5">
                   <span className="block text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                    Bags Count
+                    {isHi ? 'बोरा संख्या' : 'Bags Count'}
                   </span>
                   <input
                     type="number"
@@ -109,7 +115,7 @@ export const MandiAadatHelper: React.FC = () => {
 
                 <label className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 py-2 space-y-0.5">
                   <span className="block text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                    Weight (kg)
+                    {isHi ? 'वजन (किलो)' : 'Weight (kg)'}
                   </span>
                   <input
                     type="number"
@@ -122,7 +128,7 @@ export const MandiAadatHelper: React.FC = () => {
 
                 <label className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 py-2 space-y-0.5">
                   <span className="block text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                    Rate / 100kg (₹)
+                    {isHi ? 'भाव / क्विंटल (₹)' : 'Rate / 100kg (₹)'}
                   </span>
                   <input
                     type="number"
@@ -135,7 +141,7 @@ export const MandiAadatHelper: React.FC = () => {
 
                 <label className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 py-2 space-y-0.5">
                   <span className="block text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                    Commission (%)
+                    {isHi ? 'आढ़त (%)' : 'Commission (%)'}
                   </span>
                   <input
                     type="number"
@@ -152,10 +158,12 @@ export const MandiAadatHelper: React.FC = () => {
               <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-[10px] font-bold text-[var(--ink-muted)] font-tabular">
-                    Gross {formatINR(calc.grossAmount)} + Fee {formatINR(calc.aadatFee)}
+                    {isHi
+                      ? `कुल ${formatINR(calc.grossAmount)} + शुल्क ${formatINR(calc.aadatFee)}`
+                      : `Gross ${formatINR(calc.grossAmount)} + Fee ${formatINR(calc.aadatFee)}`}
                   </p>
                   <p className="font-display text-base font-extrabold text-[var(--ink)] font-tabular">
-                    Net: {formatINR(calc.netTotal)}
+                    {isHi ? 'शुद्ध' : 'Net'}: {formatINR(calc.netTotal)}
                   </p>
                 </div>
                 <button
@@ -164,7 +172,15 @@ export const MandiAadatHelper: React.FC = () => {
                   className="min-h-[40px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-[11px] font-semibold inline-flex items-center gap-1 shadow-xs active:scale-95 transition shrink-0"
                 >
                   {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copied ? 'Copied' : 'Copy Summary'}</span>
+                  <span>
+                    {copied
+                      ? isHi
+                        ? 'कॉपी हुआ'
+                        : 'Copied'
+                      : isHi
+                        ? 'सारांश कॉपी'
+                        : 'Copy Summary'}
+                  </span>
                 </button>
               </div>
             </div>

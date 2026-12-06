@@ -31,11 +31,13 @@ import {
   type ParsedHinglishEntry,
 } from '@/lib/bolbahi-parser';
 import {
-  AGRI_CATEGORY_META,
   addCropExpenseWithWorkerSync,
   addCropSale,
   ensureGeneralFarmCrop,
   findOrCreateAgriCropByName,
+  getLocalizedCategoryMeta,
+  getLocalizedCropName,
+  getLocalizedSaleUnit,
   recordWorkerAdvance,
   type AgriExpensePaymentMode,
   type AgriSalePaymentMode,
@@ -184,6 +186,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
   onAgriEntrySaved,
 }) => {
   const t = getUIStrings(language);
+  const hi = language === 'hi';
   const activeAdaptation = useMemo(
     () => personaAdaptation || getPersonaAdaptation(['personal'], 'personal'),
     [personaAdaptation]
@@ -200,9 +203,11 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
   const [sessionQueue, setSessionQueue] = useState<SessionQueueSavedItem[]>([]);
   const [listening, setListening] = useState(false);
   const [speechLang, setSpeechLang] = useState<'hi-IN' | 'en-IN'>(() =>
-    isAgriculture ? 'en-IN' : language === 'hi' ? 'hi-IN' : 'hi-IN'
+    hi ? 'hi-IN' : 'en-IN'
   );
-  const [statusText, setStatusText] = useState('Tap Mic to speak or start talking...');
+  const [statusText, setStatusText] = useState(() =>
+    hi ? 'बोलने के लिए माइक दबाएं...' : 'Tap Mic to speak or start talking...'
+  );
   const [transcript, setTranscript] = useState('');
   const [manualText, setManualText] = useState('');
   const [voiceError, setVoiceError] = useState('');
@@ -376,7 +381,11 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
         '/api/ucred/voice-parse'
       );
       if (!apiEndpoint) {
-        throw new Error('Offline/APK mode: AI cloud parser unavailable. Edit fields below to save.');
+        throw new Error(
+          hi
+            ? 'ऑफ़लाइन मोड: नीचे दिए गए खाने से सुधार कर सेव करें।'
+            : 'Offline mode: edit fields below to save.'
+        );
       }
       const res = await fetch(apiEndpoint, {
         method: 'POST',
@@ -390,11 +399,18 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        throw new Error('Offline/APK mode: AI cloud parser unavailable. Edit fields below to save.');
+        throw new Error(
+          hi
+            ? 'ऑफ़लाइन मोड: नीचे दिए गए खाने से सुधार कर सेव करें।'
+            : 'Offline mode: edit fields below to save.'
+        );
       }
       const json = (await res.json()) as Partial<HybridVoiceParseResult> & { error?: string };
       if (!res.ok) {
-        throw new Error(json.error || 'Cloud voice parser could not understand that.');
+        throw new Error(
+          json.error ||
+            (hi ? 'बोली गई बात समझ नहीं आई।' : 'Voice parser could not understand that.')
+        );
       }
 
       setParseSource('ai');
@@ -427,13 +443,17 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
         Array.isArray(json.billItems) &&
         json.billItems.length > 0
       ) {
-        setVoiceBillCustomer(json.customerName || prefillCustomerName || 'Walk-in Customer');
+        setVoiceBillCustomer(
+          json.customerName || prefillCustomerName || (hi ? 'ग्राहक' : 'Walk-in Customer')
+        );
         setVoiceBillStatus(json.paymentStatus === 'paid' ? 'paid' : 'unpaid');
         setVoiceBillItems(json.billItems);
         setRawPhrase(phrase);
         setStage('bill');
         speakIfUnmuted(
-          `${json.customerName || 'Customer'} ke ${json.billItems.length} items ka bill taiyaar hai.`,
+          hi
+            ? `${json.customerName || 'ग्राहक'} के ${json.billItems.length} सामान का बिल तैयार है।`
+            : `Bill ready for ${json.customerName || 'customer'} with ${json.billItems.length} items.`,
           language
         );
         return;
@@ -455,13 +475,18 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
         setRawPhrase(phrase);
         setConfirmError('');
         setStage('batch');
-        speakIfUnmuted(`${aiEntries.length} entries samajh aayi hain.`, language);
+        speakIfUnmuted(
+          hi
+            ? `${aiEntries.length} एंट्री मिली हैं। जांच कर सेव करें।`
+            : `Found ${aiEntries.length} entries. Review and save.`,
+          language
+        );
         return;
       }
 
       const first = aiEntries[0];
       if (first) {
-        const resolvedName = first.name || prefillCustomerName || 'Customer';
+        const resolvedName = first.name || prefillCustomerName || (hi ? 'ग्राहक' : 'Customer');
         const resolvedDir: TxDirection = first.type === 'debit' ? 'received' : 'given';
         setName(resolvedName);
         setAmount(first.amount);
@@ -472,20 +497,28 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
         setStage('confirm');
         const words = first.amount > 0 ? amountToHinglishWords(first.amount) : 'shunya';
         speakIfUnmuted(
-          `${resolvedName}, ${words} rupaye, ${resolvedDir === 'given' ? 'Udhaar' : 'Mila'}. Sahi hai?`,
+          hi
+            ? `${resolvedName}, ${words} रुपये, ${resolvedDir === 'given' ? 'उधार' : 'जमा'}। सही है?`
+            : `${resolvedName}, ${first.amount} rupees, ${resolvedDir === 'given' ? 'Credit' : 'Received'}. Correct?`,
           language
         );
         return;
       }
 
-      setVoiceError('Could not extract an amount from that speech. Tap any field below to edit.');
+      setVoiceError(
+        hi
+          ? 'राशि समझ नहीं आई। नीचे क्लिक कर सुधारें।'
+          : 'Could not extract an amount from that speech. Tap any field below to edit.'
+      );
       setStage('confirm');
       setActiveField('amount');
     } catch (err) {
       setVoiceError(
         err instanceof Error
           ? err.message
-          : 'Offline mode: AI cloud parser unavailable. Edit fields below to save.'
+          : hi
+            ? 'ऑफ़लाइन मोड: नीचे दिए गए खाने से सुधार कर सेव करें।'
+            : 'Offline mode: edit fields below to save.'
       );
       setStage('confirm');
       setActiveField('amount');
@@ -526,7 +559,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
     }
 
     if (cmd.intent === 'interest_loan') {
-      setIntPersonName(cmd.loan.personName || prefillCustomerName || 'Person');
+      setIntPersonName(cmd.loan.personName || prefillCustomerName || (hi ? 'व्यक्ति' : 'Person'));
       setIntPrincipal(cmd.loan.principal);
       setIntRatePct(cmd.loan.ratePct);
       setIntRatePeriod(cmd.loan.ratePeriod);
@@ -552,15 +585,22 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       if (found) {
         const absBal = Math.round(Math.abs(found.balance));
         const words = amountToHinglishWords(absBal);
-        const statusSpoken =
-          found.balance > 0
-            ? 'udhaar baaki hai'
-            : found.balance < 0
-              ? 'advance jama hai'
-              : 'hisaab barabar hai';
-        speakIfUnmuted(`${found.name} ka ${words} rupaye ${statusSpoken}.`, language);
+        if (hi) {
+          const statusSpoken =
+            found.balance > 0 ? 'उधार बाकी है' : found.balance < 0 ? 'अग्रिम जमा है' : 'हिसाब बराबर है';
+          speakIfUnmuted(`${found.name} का ${words} रुपये ${statusSpoken}।`, language);
+        } else {
+          const statusSpoken =
+            found.balance > 0 ? 'is due' : found.balance < 0 ? 'is advance credit' : 'is settled';
+          speakIfUnmuted(`${found.name} balance is ${absBal} rupees, ${statusSpoken}.`, language);
+        }
       } else {
-        speakIfUnmuted(`${targetName || 'Customer'} ka khata nahi mila.`, language);
+        speakIfUnmuted(
+          hi
+            ? `${targetName || 'ग्राहक'} का खाता नहीं मिला।`
+            : `No ledger found for ${targetName || 'customer'}.`,
+          language
+        );
       }
       return;
     }
@@ -576,7 +616,12 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       setRawPhrase(phrase);
       setConfirmError('');
       setStage('batch');
-      speakIfUnmuted(`${cmd.entries.length} entries mili hain. Check karke save karein.`, language);
+      speakIfUnmuted(
+        hi
+          ? `${cmd.entries.length} एंट्री मिली हैं। जांच कर सेव करें।`
+          : `Found ${cmd.entries.length} entries. Review and save.`,
+        language
+      );
       return;
     }
 
@@ -590,7 +635,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       return;
     }
 
-    const resolvedName = parsed.name || prefillCustomerName || 'Customer';
+    const resolvedName = parsed.name || prefillCustomerName || (hi ? 'ग्राहक' : 'Customer');
     const resolvedDir: TxDirection = parsed.type === 'debit' ? 'received' : 'given';
     setName(resolvedName);
     setAmount(parsed.amount);
@@ -601,9 +646,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
     setConfirmError('');
     setStage('confirm');
 
-    const typeWord = resolvedDir === 'given' ? 'Udhaar' : 'Mila';
     const words = parsed.amount > 0 ? amountToHinglishWords(parsed.amount) : 'shunya';
-    speakIfUnmuted(`${resolvedName}, ${words} rupaye, ${typeWord}. Sahi hai?`, language);
+    speakIfUnmuted(
+      hi
+        ? `${resolvedName}, ${words} रुपये, ${resolvedDir === 'given' ? 'उधार' : 'जमा'}। सही है?`
+        : `${resolvedName}, ${parsed.amount} rupees, ${resolvedDir === 'given' ? 'Credit' : 'Received'}. Correct?`,
+      language
+    );
   };
 
   const startMic = async (forcedLang?: 'hi-IN' | 'en-IN') => {
@@ -625,8 +674,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
     if (!perm.granted) {
       setListening(false);
       setMicDenied(true);
-      setStatusText('Microphone permission needed');
-      setVoiceError(perm.error || 'Microphone access denied. Tap "Allow Mic" or enable in settings.');
+      setStatusText(hi ? 'माइक अनुमति चाहिए' : 'Microphone permission needed');
+      setVoiceError(
+        perm.error ||
+          (hi
+            ? 'माइक की अनुमति नहीं है। अनुमति दें या सेटिंग में चालू करें।'
+            : 'Microphone access denied. Tap "Allow Mic" or enable in settings.')
+      );
       return;
     }
 
@@ -638,8 +692,16 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
 
     if (!SR) {
       setListening(false);
-      setStatusText('Voice recognition paused · type or tap a sample');
-      setVoiceError('Live Web Speech recognition unavailable on this browser. Type Hinglish or tap a sample below.');
+      setStatusText(
+        hi
+          ? 'बोलना बंद · नीचे लिखें या उदाहरण चुनें'
+          : 'Voice recognition paused · type or tap a sample'
+      );
+      setVoiceError(
+        hi
+          ? 'इस ब्राउज़र में लाइव आवाज़ उपलब्ध नहीं है। नीचे लिखें या उदाहरण चुनें।'
+          : 'Live speech recognition is unavailable on this browser. Type below or tap a sample.'
+      );
       setTimeout(() => manualInputRef.current?.focus(), 60);
       return;
     }
@@ -663,9 +725,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       rec.onstart = () => {
         setListening(true);
         setStatusText(
-          isAgriculture
-            ? 'Listening... speak farm expense, labour or sale'
-            : 'Listening... speak your entry clearly'
+          hi
+            ? isAgriculture
+              ? 'सुन रहा है... खर्च, मजदूरी या बिक्री बोलें'
+              : 'सुन रहा है... अपनी एंट्री साफ बोलें'
+            : isAgriculture
+              ? 'Listening... speak farm expense, labour or sale'
+              : 'Listening... speak your entry clearly'
         );
       };
 
@@ -684,7 +750,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
         if (combined) {
           finalTranscriptRef.current = combined;
           setTranscript(combined);
-          setStatusText(`Hearing: "${combined}"`);
+          setStatusText(hi ? `सुना गया: "${combined}"` : `Hearing: "${combined}"`);
 
           if (autoConfirmTimerRef.current) clearTimeout(autoConfirmTimerRef.current);
           autoConfirmTimerRef.current = setTimeout(() => {
@@ -710,17 +776,25 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
         if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
           setListening(false);
           setMicDenied(true);
-          setStatusText('Microphone permission blocked');
-          setVoiceError('Microphone permission is blocked in browser settings. Please allow access.');
+          setStatusText(hi ? 'माइक अनुमति बंद है' : 'Microphone permission blocked');
+          setVoiceError(
+            hi
+              ? 'ब्राउज़र सेटिंग में माइक अनुमति बंद है। कृपया अनुमति दें।'
+              : 'Microphone permission is blocked in browser settings. Please allow access.'
+          );
           setTimeout(() => manualInputRef.current?.focus(), 60);
         } else if (ev?.error === 'network' && activeLang === 'hi-IN') {
           setSpeechLang('en-IN');
-          setStatusText('Switching to Hinglish speech model...');
+          setStatusText(hi ? 'अंग्रेज़ी आवाज़ मॉडल पर बदल रहा है...' : 'Switching to English speech model...');
           setTimeout(() => {
             if (!appliedThisListenRef.current) void startMic('en-IN');
           }, 300);
         } else if (ev?.error && ev.error !== 'no-speech' && ev.error !== 'aborted') {
-          setVoiceError(`Speech note: ${ev.error}. You can speak again or type below.`);
+          setVoiceError(
+            hi
+              ? `सूचना: ${ev.error}। फिर बोलें या नीचे लिखें।`
+              : `Speech note: ${ev.error}. You can speak again or type below.`
+          );
         }
       };
 
@@ -731,7 +805,9 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
           appliedThisListenRef.current = true;
           applyTranscriptToConfirm(text);
         } else if (!text) {
-          setStatusText('Paused · tap Mic button to speak or type below');
+          setStatusText(
+            hi ? 'रुका हुआ · बोलने के लिए माइक दबाएं' : 'Paused · tap Mic button to speak or type below'
+          );
         }
       };
 
@@ -739,14 +815,24 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       rec.start();
       setListening(true);
       setStatusText(
-        isAgriculture
-          ? 'Listening... speak farm expense, labour or sale'
-          : 'Listening... speak your entry clearly'
+        hi
+          ? isAgriculture
+            ? 'सुन रहा है... खर्च, मजदूरी या बिक्री बोलें'
+            : 'सुन रहा है... अपनी एंट्री साफ बोलें'
+          : isAgriculture
+            ? 'Listening... speak farm expense, labour or sale'
+            : 'Listening... speak your entry clearly'
       );
     } catch (err: unknown) {
       setListening(false);
-      setStatusText('Tap Mic button to start');
-      setVoiceError(err instanceof Error ? err.message : 'Could not start mic. Use manual input below.');
+      setStatusText(hi ? 'शुरू करने के लिए माइक दबाएं' : 'Tap Mic button to start');
+      setVoiceError(
+        err instanceof Error
+          ? err.message
+          : hi
+            ? 'माइक शुरू नहीं हो सका। नीचे टाइप करें।'
+            : 'Could not start mic. Use manual input below.'
+      );
       setTimeout(() => manualInputRef.current?.focus(), 60);
     }
   };
@@ -774,10 +860,8 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       setMicDenied(false);
       setVoiceError('');
       setConfirmError('');
-      const targetLang = isAgriculture ? 'en-IN' : speechLang;
-      if (isAgriculture && speechLang !== 'en-IN') {
-        setSpeechLang('en-IN');
-      }
+      const targetLang: 'hi-IN' | 'en-IN' = hi ? 'hi-IN' : 'en-IN';
+      setSpeechLang(targetLang);
       startMic(targetLang);
     }, 0);
     const onKey = (e: KeyboardEvent) => {
@@ -796,12 +880,12 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
   const handleSave = async (keepGoing: boolean) => {
     setConfirmError('');
     if (!name.trim()) {
-      setConfirmError('Customer name is required.');
+      setConfirmError(hi ? 'पार्टी का नाम लिखें।' : 'Customer name is required.');
       setActiveField('name');
       return;
     }
     if (!amount || amount <= 0) {
-      setConfirmError('Amount must be greater than zero.');
+      setConfirmError(hi ? 'राशि शून्य से अधिक होनी चाहिए।' : 'Amount must be greater than zero.');
       setActiveField('amount');
       return;
     }
@@ -811,7 +895,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       lastSavedSigRef.current.sig === sig &&
       Date.now() - lastSavedSigRef.current.at < 3000
     ) {
-      setConfirmError('Duplicate entry ignored — already saved just now.');
+      setConfirmError(hi ? 'यह एंट्री अभी सेव हो चुकी है।' : 'Duplicate entry ignored — already saved just now.');
       return;
     }
 
@@ -855,7 +939,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
         setTranscript('');
         setActiveField(null);
         setStage('listen');
-        speakHinglish('Save ho gaya. Agla boliye.', language);
+        speakIfUnmuted(hi ? 'सेव हो गया। अगला बोलें।' : 'Saved. Speak the next entry.', language);
         setTimeout(() => startMic(), 350);
         return;
       }
@@ -866,14 +950,16 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       }, 1150);
     } catch (err) {
       setSaving(false);
-      setConfirmError(err instanceof Error ? err.message : 'Failed to save entry.');
+      setConfirmError(
+        err instanceof Error ? err.message : hi ? 'एंट्री सेव नहीं हो सकी।' : 'Failed to save entry.'
+      );
     }
   };
 
   const handleSaveBatch = async () => {
     const valid = batchItems.filter((it) => it.selected && it.name.trim() && it.amount > 0);
     if (valid.length === 0) {
-      setConfirmError('Select at least one valid entry.');
+      setConfirmError(hi ? 'कम से कम एक सही एंट्री चुनें।' : 'Select at least one valid entry.');
       return;
     }
     const batchTotal = valid.reduce((s, it) => s + it.amount, 0);
@@ -882,7 +968,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       0
     );
     setSavedSnapshot({
-      partyName: `${valid.length} Parties`,
+      partyName: hi ? `${valid.length} पार्टियाँ` : `${valid.length} Parties`,
       previousBalance: 0,
       newBalance: batchNetDelta,
       amount: batchTotal,
@@ -917,7 +1003,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
         setManualText('');
         setTranscript('');
         setStage('listen');
-        speakHinglish('Sab save ho gaya. Agla boliye.', language);
+        speakIfUnmuted(hi ? 'सब सेव हो गया। अगला बोलें।' : 'All saved. Speak the next entry.', language);
         setTimeout(() => startMic(), 350);
         return;
       }
@@ -927,7 +1013,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
       }, 1150);
     } catch (err) {
       setSaving(false);
-      setConfirmError(err instanceof Error ? err.message : 'Failed to save batch entries.');
+      setConfirmError(
+        err instanceof Error
+          ? err.message
+          : hi
+            ? 'सभी एंट्री सेव नहीं हो सकीं।'
+            : 'Failed to save batch entries.'
+      );
     }
   };
 
@@ -944,8 +1036,16 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
     manualInputRef.current?.focus();
   };
 
-  const readbackType = direction === 'given' ? 'Udhaar' : 'Mila';
-  const readbackText = `${name || 'Customer'}, ${Math.round(amount)} rupaye, ${readbackType}. Sahi hai?`;
+  const readbackType = hi
+    ? direction === 'given'
+      ? 'उधार'
+      : 'जमा'
+    : direction === 'given'
+      ? 'Credit'
+      : 'Received';
+  const readbackText = hi
+    ? `${name || 'ग्राहक'}, ${Math.round(amount)} रुपये, ${readbackType}। सही है?`
+    : `${name || 'Customer'}, ₹${Math.round(amount)}, ${readbackType}. Correct?`;
 
   return (
     <AnimatePresence>
@@ -1034,21 +1134,39 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     <div className="min-w-0">
                       <h2 className="font-display text-lg font-extrabold text-[var(--ink)] truncate">
                         {continuousMode
-                          ? 'Hands-Free Counter Mode'
+                          ? hi
+                            ? 'लगातार एंट्री मोड'
+                            : 'Hands-Free Counter Mode'
                           : activeTabContext === 'interest'
-                            ? 'Byaj Khata Voice'
+                            ? hi
+                              ? 'ब्याज खाता आवाज़'
+                              : 'Interest Book Voice'
                             : activeTabContext === 'labour'
-                              ? 'Labour & Wages Voice'
+                              ? hi
+                                ? 'मजदूरी व हाज़िरी आवाज़'
+                                : 'Labour & Wages Voice'
                               : activeTabContext === 'dealers'
-                                ? 'Dealers & Buyers Voice'
+                                ? hi
+                                  ? 'डीलर व खरीदार आवाज़'
+                                  : 'Dealers & Buyers Voice'
                                 : activeTabContext === 'agri'
-                                  ? 'Farm Crop Voice'
+                                  ? hi
+                                    ? 'खेती व फसल आवाज़'
+                                    : 'Farm Crop Voice'
                                   : activeTabContext === 'bills'
-                                    ? 'Quick Bill Voice'
-                                    : 'Speak to Save'}
+                                    ? hi
+                                      ? 'त्वरित बिल आवाज़'
+                                      : 'Quick Bill Voice'
+                                    : hi
+                                      ? 'बोलकर सेव करें'
+                                      : 'Speak to Save'}
                       </h2>
                       <p className="text-[11px] font-semibold text-[var(--ink-muted)] truncate">
-                        {aiParsing ? 'Analyzing spoken entry...' : statusText}
+                        {aiParsing
+                          ? hi
+                            ? 'बोली गई एंट्री समझी जा रही है...'
+                            : 'Analyzing spoken entry...'
+                          : statusText}
                       </p>
                     </div>
                   </div>
@@ -1067,7 +1185,15 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           // ignore
                         }
                       }}
-                      aria-label={ttsMuted ? 'Unmute voice readback' : 'Mute voice readback'}
+                      aria-label={
+                        ttsMuted
+                          ? hi
+                            ? 'आवाज़ चालू करें'
+                            : 'Unmute voice readback'
+                          : hi
+                            ? 'आवाज़ बंद करें'
+                            : 'Mute voice readback'
+                      }
                       className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-[0.965] transition"
                     >
                       {ttsMuted ? <VolumeX className="w-4 h-4" strokeWidth={1.6} /> : <Volume2 className="w-4 h-4" strokeWidth={1.6} />}
@@ -1079,7 +1205,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         haptic.clickFallbackTap(e.detail);
                         onClose();
                       }}
-                      aria-label="Close voice entry"
+                      aria-label={hi ? 'बंद करें' : 'Close voice entry'}
                       className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-[0.965] transition"
                     >
                       <X className="w-5 h-5" strokeWidth={1.6} />
@@ -1103,16 +1229,20 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         continuousMode ? 'text-[var(--brand-accent)]' : 'text-[var(--ink-muted)]'
                       }`}
                     />
-                    <span>Hands-Free Counter Queue: {continuousMode ? 'ON' : 'OFF'}</span>
+                    <span>
+                      {hi
+                        ? `लगातार एंट्री कतार: ${continuousMode ? 'चालू' : 'बंद'}`
+                        : `Hands-Free Counter Queue: ${continuousMode ? 'ON' : 'OFF'}`}
+                    </span>
                   </button>
                   {sessionQueue.length > 0 && (
                     <span className="text-xs font-extrabold font-tabular text-[var(--brand-accent)]">
-                      {sessionQueue.length} saved · {formatINR(queueTotal)}
+                      {sessionQueue.length} {hi ? 'सेव' : 'saved'} · {formatINR(queueTotal)}
                     </span>
                   )}
                 </div>
 
-                {/* Top-Stacking Live Streaming Cards (Superlist Capture Feel) */}
+                {/* Top-Stacking Live Streaming Cards */}
                 <div className="space-y-2 max-h-56 overflow-y-auto no-scrollbar">
                   {aiParsing && (
                     <div className="rounded-[22px] ios27-ceramic-tile p-4 space-y-2.5">
@@ -1137,32 +1267,48 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           <Mic className="w-3 h-3" />
                           <span>
                             {liveAgriPreview.kind === 'expense'
-                              ? 'Crop Expense Draft'
+                              ? hi
+                                ? 'फसल खर्च मसौदा'
+                                : 'Crop Expense Draft'
                               : liveAgriPreview.kind === 'labour'
-                                ? 'Labour Work Draft'
+                                ? hi
+                                  ? 'मजदूरी मसौदा'
+                                  : 'Labour Work Draft'
                                 : liveAgriPreview.kind === 'worker_advance'
-                                  ? 'Worker Advance Draft'
-                                  : 'Harvest Sale Draft'}
+                                  ? hi
+                                    ? 'मजदूर अग्रिम मसौदा'
+                                    : 'Worker Advance Draft'
+                                  : hi
+                                    ? 'फसल बिक्री मसौदा'
+                                    : 'Harvest Sale Draft'}
                           </span>
                         </span>
                         <p className="text-sm font-extrabold text-[var(--ink)] truncate">
                           {liveAgriPreview.kind === 'expense'
-                            ? `${liveAgriPreview.cropName} · ${AGRI_CATEGORY_META[liveAgriPreview.category].shortLabel}`
+                            ? `${getLocalizedCropName(liveAgriPreview.cropName, hi)} · ${getLocalizedCategoryMeta(hi)[liveAgriPreview.category].shortLabel}`
                             : liveAgriPreview.kind === 'labour'
                               ? `${
                                   liveAgriPreview.workerName ||
-                                  `Daily Cash Crew (${liveAgriPreview.workerCount || 1})`
-                                } · ${liveAgriPreview.daysWorked}d on ${liveAgriPreview.cropName}`
+                                  (hi
+                                    ? `नकद मजदूर टोली (${liveAgriPreview.workerCount || 1})`
+                                    : `Daily Cash Crew (${liveAgriPreview.workerCount || 1})`)
+                                } · ${liveAgriPreview.daysWorked}${hi ? ' दिन' : 'd'} · ${getLocalizedCropName(liveAgriPreview.cropName, hi)}`
                               : liveAgriPreview.kind === 'worker_advance'
-                                ? `${liveAgriPreview.workerName} · Advance`
-                                : `${liveAgriPreview.cropName} · ${liveAgriPreview.qty} ${liveAgriPreview.unit}`}
+                                ? `${liveAgriPreview.workerName} · ${hi ? 'अग्रिम' : 'Advance'}`
+                                : `${getLocalizedCropName(liveAgriPreview.cropName, hi)} · ${liveAgriPreview.qty} ${getLocalizedSaleUnit(liveAgriPreview.unit, hi)}`}
                         </p>
                         <p className="text-[11px] text-[var(--ink-muted)] truncate">
                           {liveAgriPreview.kind === 'expense' && liveAgriPreview.dealerName
-                            ? `Credit from ${liveAgriPreview.dealerName}`
+                            ? hi
+                              ? `${liveAgriPreview.dealerName} से उधार`
+                              : `Credit from ${liveAgriPreview.dealerName}`
                             : liveAgriPreview.kind === 'sale' && liveAgriPreview.buyerName
-                              ? `Pending from ${liveAgriPreview.buyerName}`
-                              : 'Tap Next or check mark to confirm'}
+                              ? hi
+                                ? `${liveAgriPreview.buyerName} से बाकी`
+                                : `Pending from ${liveAgriPreview.buyerName}`
+                              : hi
+                                ? 'पुष्टि के लिए आगे या ✓ दबाएं'
+                                : 'Tap Next or check mark to confirm'}
                         </p>
                       </div>
                       <div className="text-right shrink-0">
@@ -1185,13 +1331,18 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       <div className="min-w-0">
                         <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">
                           <Mic className="w-3 h-3" />
-                          <span>Interest Book Draft</span>
+                          <span>{hi ? 'ब्याज खाता मसौदा' : 'Interest Book Draft'}</span>
                         </span>
                         <p className="text-sm font-extrabold text-[var(--ink)] truncate">
-                          {liveInterestPreview.personName || prefillCustomerName || 'Person'}
+                          {liveInterestPreview.personName || prefillCustomerName || (hi ? 'व्यक्ति' : 'Person')}
                         </p>
                         <p className="text-[11px] text-[var(--ink-muted)] truncate">
-                          {liveInterestPreview.ratePct}% per {liveInterestPreview.ratePeriod}
+                          {liveInterestPreview.ratePct}%{' '}
+                          {hi
+                            ? liveInterestPreview.ratePeriod === 'year'
+                              ? 'वार्षिक'
+                              : 'मासिक'
+                            : `per ${liveInterestPreview.ratePeriod}`}
                         </p>
                       </div>
                       <div className="text-right shrink-0">
@@ -1205,7 +1356,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           {formatINR(liveInterestPreview.principal)}
                         </p>
                         <p className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                          {liveInterestPreview.direction === 'given' ? 'Lent' : 'Borrowed'}
+                          {liveInterestPreview.direction === 'given'
+                            ? hi
+                              ? 'दिया'
+                              : 'Lent'
+                            : hi
+                              ? 'लिया'
+                              : 'Borrowed'}
                         </p>
                       </div>
                     </motion.div>
@@ -1224,10 +1381,20 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           <div className="min-w-0">
                             <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-[var(--brand-accent)]">
                               <Mic className="w-3 h-3" />
-                              <span>{isPersonal ? 'Home Khata Draft' : 'Live Draft'}</span>
+                              <span>
+                                {isPersonal
+                                  ? hi
+                                    ? 'निजी खाता मसौदा'
+                                    : 'Personal Ledger Draft'
+                                  : hi
+                                    ? 'लाइव मसौदा'
+                                    : 'Live Draft'}
+                              </span>
                             </span>
                             <p className="text-sm font-extrabold text-[var(--ink)] truncate">
-                              {entry.name || prefillCustomerName || (isPersonal ? 'Person' : 'Customer')}
+                              {entry.name ||
+                                prefillCustomerName ||
+                                (isPersonal ? (hi ? 'व्यक्ति' : 'Person') : hi ? 'ग्राहक' : 'Customer')}
                             </p>
                             {entry.note && (
                               <p className="text-[11px] text-[var(--ink-muted)] truncate">
@@ -1248,11 +1415,19 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             <p className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
                               {isPersonal
                                 ? entry.type === 'debit'
-                                  ? 'You Got'
-                                  : 'You Gave'
+                                  ? hi
+                                    ? 'मिले'
+                                    : 'You Got'
+                                  : hi
+                                    ? 'दिए'
+                                    : 'You Gave'
                                 : entry.type === 'debit'
-                                  ? 'Received'
-                                  : 'Credit (Given)'}
+                                  ? hi
+                                    ? 'जमा'
+                                    : 'Received'
+                                  : hi
+                                    ? 'उधार'
+                                    : 'Credit (Given)'}
                             </p>
                           </div>
                         </div>
@@ -1263,12 +1438,20 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       <p className="text-sm font-bold text-[var(--ink)] leading-relaxed">
                         {transcript ||
                           (listening
-                            ? isAgriculture
-                              ? 'Listening for crop expense, labour, or harvest sale...'
-                              : isPersonal
-                                ? 'Listening for entry or interest record...'
-                                : 'Listening for entry or bill...'
-                            : 'Tap Mic below or type your entry')}
+                            ? hi
+                              ? isAgriculture
+                                ? 'फसल खर्च, मजदूरी या बिक्री बोलें...'
+                                : isPersonal
+                                  ? 'एंट्री या ब्याज विवरण बोलें...'
+                                  : 'एंट्री या बिल बोलें...'
+                              : isAgriculture
+                                ? 'Listening for crop expense, labour, or harvest sale...'
+                                : isPersonal
+                                  ? 'Listening for entry or interest record...'
+                                  : 'Listening for entry or bill...'
+                            : hi
+                              ? 'नीचे माइक दबाएं या अपनी एंट्री लिखें'
+                              : 'Tap Mic below or type your entry')}
                       </p>
                     </div>
                   )}
@@ -1283,7 +1466,14 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       className="flex items-center justify-between gap-2 text-xs ios27-ceramic-tile rounded-[20px] px-3.5 py-2.5"
                     >
                       <span className="font-extrabold text-[var(--ink)] truncate">
-                        {item.customerName} · {item.direction === 'given' ? 'Credit' : 'Received'}
+                        {item.customerName} ·{' '}
+                        {item.direction === 'given'
+                          ? hi
+                            ? 'उधार'
+                            : 'Credit'
+                          : hi
+                            ? 'जमा'
+                            : 'Received'}
                       </span>
                       <div className="flex items-center gap-2 shrink-0">
                         <span
@@ -1309,11 +1499,11 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                                 setUndoingId(null);
                               }
                             }}
-                            aria-label={`Undo ${item.customerName}`}
+                            aria-label={`${hi ? 'हटाएं' : 'Undo'} ${item.customerName}`}
                             className="text-[11px] font-bold text-[var(--alert-amber)] hover:underline inline-flex items-center gap-0.5 active:scale-95 transition"
                           >
                             <Undo2 className="w-3 h-3" />
-                            <span>{undoingId === item.id ? '...' : 'Undo'}</span>
+                            <span>{undoingId === item.id ? '...' : hi ? 'वापस' : 'Undo'}</span>
                           </button>
                         )}
                       </div>
@@ -1334,14 +1524,10 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     }}
                     className="min-h-[28px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-bold text-[var(--ink)] inline-flex items-center gap-1.5 hover:bg-[var(--brand-tint)] active:scale-95 transition"
                   >
-                    <span>
-                      {speechLang === 'hi-IN'
-                        ? '🇮🇳 हिन्दी'
-                        : isAgriculture
-                          ? '🌐 English'
-                          : '🌐 Hinglish'}
+                    <span>{speechLang === 'hi-IN' ? '🇮🇳 हिन्दी' : '🌐 English'}</span>
+                    <span className="text-[10px] text-[var(--ink-muted)]">
+                      · {hi ? 'बदलें' : 'Switch'}
                     </span>
-                    <span className="text-[10px] text-[var(--ink-muted)]">· Switch</span>
                   </button>
                   <span className="text-[11px] font-medium text-[var(--ink-muted)] truncate max-w-[220px]">
                     {statusText}
@@ -1354,7 +1540,9 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     {micDenied && (
                       <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] font-medium pt-1">
                         <span>
-                          Microphone permission is blocked. Allow access to enable voice entry.
+                          {hi
+                            ? 'माइक की अनुमति बंद है। बोलकर एंट्री करने के लिए अनुमति दें।'
+                            : 'Microphone permission is blocked. Allow access to enable voice entry.'}
                         </span>
                         <button
                           type="button"
@@ -1362,7 +1550,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           className="min-h-[34px] px-3.5 py-1 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-xs inline-flex items-center gap-1 active:scale-95 transition"
                         >
                           <Mic className="w-3.5 h-3.5" />
-                          <span>Allow Microphone</span>
+                          <span>{hi ? 'माइक की अनुमति दें' : 'Allow Microphone'}</span>
                         </button>
                       </div>
                     )}
@@ -1372,30 +1560,24 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                 {/* Contextual Example Quick Chips */}
                 <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                   {(activeTabContext === 'interest'
-                    ? [
-                        'Ramesh 50000 2% monthly byaj diya',
-                        'Suresh se 20000 1.5% byaj liya',
-                      ]
+                    ? hi
+                      ? ['रमेश 50000 2% मासिक ब्याज दिया', 'सुरेश से 20000 1.5% ब्याज लिया']
+                      : ['Ramesh 50000 2% monthly interest lent', 'Suresh 20000 1.5% monthly interest borrowed']
                     : activeTabContext === 'labour'
-                      ? [
-                          'Rahul mazdoor 1 din 400 gehun',
-                          'Kalu 500 advance diya',
-                        ]
+                      ? hi
+                        ? ['राहुल 1 दिन मजदूरी गेहूँ 400', 'कालू को 500 अग्रिम दिया']
+                        : ['Rahul 1 day work on Wheat 400', 'Gave 500 advance to Kalu']
                       : activeTabContext === 'agri'
-                        ? [
-                            'Gehun 1500 urea Sharma',
-                            'Soybean 20 quintal mandi 4800',
-                          ]
+                        ? hi
+                          ? ['गेहूँ 1500 खाद शर्मा से', 'सोयाबीन 20 क्विंटल मंडी 4800 भाव']
+                          : ['1500 fertilizer for Wheat', 'Sold 20 quintal Soybean at 4800']
                         : activeTabContext === 'dealers'
-                          ? [
-                              'Sharma Krishi 5000 udhaar',
-                              'Patel Mandi 12000 mila',
-                            ]
-                          : [
-                              'Ramesh 500 diya',
-                              'Suresh 1200 mila',
-                              'Aman 25000 2% byaj diya',
-                            ]
+                          ? hi
+                            ? ['शर्मा कृषि 5000 उधार', 'पटेल मंडी 12000 मिला']
+                            : ['Sharma Agri 5000 credit', 'Patel Grain 12000 received']
+                          : hi
+                            ? ['रमेश 500 दिया', 'सुरेश 1200 मिला', 'अमन 25000 2% ब्याज दिया']
+                            : ['Ramesh 500 credit', 'Suresh 1200 received', 'Aman 25000 2% interest lent']
                   ).map((sample) => (
                     <button
                       key={sample}
@@ -1428,14 +1610,22 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       }}
                       placeholder={
                         prefillCustomerName
-                          ? `${prefillCustomerName} · Enter amount & note`
+                          ? `${prefillCustomerName} · ${hi ? 'राशि और विवरण लिखें' : 'Enter amount & note'}`
                           : activeTabContext === 'interest'
-                            ? 'e.g. Ramesh 50000 2% monthly byaj diya'
+                            ? hi
+                              ? 'जैसे: रमेश 50000 2% मासिक ब्याज दिया'
+                              : 'e.g. Ramesh 50000 2% monthly interest lent'
                             : activeTabContext === 'labour'
-                              ? 'e.g. Rahul 1 din 400 gehun OR Kalu 500 advance'
+                              ? hi
+                                ? 'जैसे: राहुल 1 दिन 400 गेहूँ या कालू 500 अग्रिम'
+                                : 'e.g. Rahul 1 day work on Wheat 400'
                               : isAgriculture
-                                ? 'e.g. Gehun 1500 urea OR Mandi 20q 4800'
-                                : 'Type or speak entry (e.g. Ramesh 500 diya)...'
+                                ? hi
+                                  ? 'जैसे: गेहूँ 1500 खाद या सोयाबीन 20 क्विंटल 4800'
+                                  : 'e.g. 1500 fertilizer for Wheat'
+                                : hi
+                                  ? 'लिखें या बोलें (जैसे: रमेश 500 दिया)...'
+                                  : 'Type or speak entry (e.g. Ramesh 500 credit)...'
                       }
                       className="flex-1 min-w-0 min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-sm font-medium text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
                     />
@@ -1448,12 +1638,12 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       }}
                       className="min-h-[46px] px-4 rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] disabled:opacity-50 text-[var(--brand-fg)] font-extrabold text-sm whitespace-nowrap shadow-sm active:scale-95 transition"
                     >
-                      Next
+                      {hi ? 'आगे' : 'Next'}
                     </button>
                   </div>
                 </div>
 
-                {/* Clean 3-Button Liquid Glass Capsule Bottom Bar: Pause/Resume (||) | Waveform | Save (✓) */}
+                {/* Clean 3-Button Liquid Glass Capsule Bottom Bar */}
                 <div className="mt-1 rounded-full liquid-glass p-2 flex items-center justify-between gap-2">
                   <motion.button
                     whileTap={{ scale: 0.9 }}
@@ -1465,7 +1655,15 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       if (listening) stopMic();
                       else startMic();
                     }}
-                    aria-label={listening ? 'Pause voice capture' : 'Resume voice capture'}
+                    aria-label={
+                      listening
+                        ? hi
+                          ? 'आवाज़ रोकें'
+                          : 'Pause voice capture'
+                        : hi
+                          ? 'आवाज़ शुरू करें'
+                          : 'Resume voice capture'
+                    }
                     className={`w-12 h-12 rounded-full flex items-center justify-center shrink-0 transition ${
                       listening
                         ? 'bg-[var(--brand-tint)] text-[var(--brand-accent)]'
@@ -1486,7 +1684,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       haptic.tap();
                       handleBottomSaveAction();
                     }}
-                    aria-label="Parse and save voice entry"
+                    aria-label={hi ? 'समझें और सेव करें' : 'Parse and save voice entry'}
                     style={{ background: 'var(--munim-gradient)' }}
                     className="tactile-key-primary w-12 h-12 rounded-full text-white flex items-center justify-center shrink-0 disabled:opacity-60"
                   >
@@ -1495,7 +1693,9 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                 </div>
 
                 <p className="text-[10px] font-medium text-center text-[var(--ink-muted)]">
-                  Mic listens only while this drawer is open — zero background audio stored.
+                  {hi
+                    ? 'माइक केवल इस स्क्रीन के खुले रहने पर सुनता है — कोई ऑडियो सेव नहीं होता।'
+                    : 'Mic listens only while this drawer is open — zero background audio stored.'}
                 </p>
               </div>
             )}
@@ -1505,11 +1705,17 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h2 className="font-display text-xl font-extrabold text-[var(--ink)]">
-                      Confirm Voice Entry
+                      {hi ? 'एंट्री पक्की करें' : 'Confirm Voice Entry'}
                     </h2>
                     <p className="text-[11px] font-medium text-[var(--ink-muted)]">
-                      {parseSource === 'ai' ? 'Cloud Speech Parser' : 'Instant Offline Parser'} · Tap any
-                      row to edit
+                      {parseSource === 'ai'
+                        ? hi
+                          ? 'क्लाउड पार्सर'
+                          : 'Cloud Speech Parser'
+                        : hi
+                          ? 'ऑफ़लाइन पार्सर'
+                          : 'Instant Offline Parser'}{' '}
+                      · {hi ? 'बदलने के लिए क्लिक करें' : 'Tap any row to edit'}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -1521,13 +1727,21 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         className="inline-flex items-center gap-1 min-h-[44px] px-3 rounded-xl bg-[var(--brand-tint)] text-[var(--brand-accent)] text-xs font-extrabold active:scale-95 transition"
                       >
                         <Mic className="w-3.5 h-3.5" />
-                        <span>{aiParsing ? 'Parsing...' : 'Cloud Parse'}</span>
+                        <span>
+                          {aiParsing
+                            ? hi
+                              ? 'समझ रहा है...'
+                              : 'Parsing...'
+                            : hi
+                              ? 'क्लाउड से समझें'
+                              : 'Cloud Parse'}
+                        </span>
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={onClose}
-                      aria-label="Close voice confirm"
+                      aria-label={hi ? 'बंद करें' : 'Close voice confirm'}
                       className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
                     >
                       <X className="w-5 h-5" />
@@ -1550,14 +1764,16 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     type="button"
                     onClick={() =>
                       speakHinglish(
-                        `${name}, ${amountToHinglishWords(amount)} rupaye, ${readbackType}. Sahi hai?`,
+                        hi
+                          ? `${name || 'ग्राहक'}, ${amountToHinglishWords(amount)} रुपये, ${readbackType}। सही है?`
+                          : `${name || 'Customer'}, ${Math.round(amount)} rupees, ${readbackType}. Correct?`,
                         language
                       )
                     }
                     className="shrink-0 inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-xl liquid-glass text-xs font-extrabold text-[var(--brand-accent)] active:scale-95 transition"
                   >
                     <Volume2 className="w-4 h-4" />
-                    <span>Listen</span>
+                    <span>{hi ? 'सुनें' : 'Listen'}</span>
                   </button>
                 </div>
 
@@ -1566,7 +1782,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     type="button"
                     onClick={() => {
                       haptic.tap();
-                      setIntPersonName(name || 'Person');
+                      setIntPersonName(name || (hi ? 'व्यक्ति' : 'Person'));
                       setIntPrincipal(amount || 0);
                       setIntRatePct(2);
                       setIntRatePeriod('month');
@@ -1576,7 +1792,11 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     }}
                     className="w-full min-h-[38px] rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition"
                   >
-                    <span>Move to Interest Book (Byaj Loan @ 2%/mo) →</span>
+                    <span>
+                      {hi
+                        ? 'ब्याज खाते में भेजें (2% मासिक) →'
+                        : 'Move to Interest Book (2%/mo) →'}
+                    </span>
                   </button>
                 )}
 
@@ -1584,10 +1804,15 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   <div className="rounded-2xl bg-[var(--alert-tint)] p-3.5 flex items-start gap-2.5 text-[var(--alert-amber)]">
                     <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
                     <div className="text-xs font-semibold">
-                      <p className="font-extrabold">Credit Limit Alert for {matchedAccount?.name}</p>
+                      <p className="font-extrabold">
+                        {hi
+                          ? `${matchedAccount?.name} के लिए उधार सीमा चेतावनी`
+                          : `Credit Limit Alert for ${matchedAccount?.name}`}
+                      </p>
                       <p className="font-tabular mt-0.5">
-                        New balance {formatINR(willExceedLimit.projected)} exceeds limit{' '}
-                        {formatINR(willExceedLimit.limit)} by {formatINR(willExceedLimit.excess)}.
+                        {hi
+                          ? `नया बकाया ${formatINR(willExceedLimit.projected)} आपकी सीमा ${formatINR(willExceedLimit.limit)} से ${formatINR(willExceedLimit.excess)} अधिक है।`
+                          : `New balance ${formatINR(willExceedLimit.projected)} exceeds limit ${formatINR(willExceedLimit.limit)} by ${formatINR(willExceedLimit.excess)}.`}
                       </p>
                     </div>
                   </div>
@@ -1600,7 +1825,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     className="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition"
                   >
                     <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)] shrink-0">
-                      Name
+                      {hi ? 'नाम' : 'Name'}
                     </span>
                     {activeField === 'name' ? (
                       <input
@@ -1616,7 +1841,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       />
                     ) : (
                       <span className="inline-flex items-center gap-1.5 text-base font-extrabold text-[var(--ink)] text-right">
-                        <span>{name || 'Tap to enter name'}</span>
+                        <span>{name || (hi ? 'नाम लिखने के लिए दबाएं' : 'Tap to enter name')}</span>
                         <Edit3 className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
                       </span>
                     )}
@@ -1627,7 +1852,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     className="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition"
                   >
                     <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)] shrink-0">
-                      Amount
+                      {hi ? 'राशि' : 'Amount'}
                     </span>
                     {activeField === 'amount' ? (
                       <input
@@ -1658,7 +1883,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
 
                   <div className="px-4 py-3 flex items-center justify-between gap-3">
                     <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)] shrink-0">
-                      Type
+                      {hi ? 'प्रकार' : 'Type'}
                     </span>
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
@@ -1670,7 +1895,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                         }`}
                       >
-                        {isPersonal ? 'You Gave ₹' : 'Given (Credit)'}
+                        {isPersonal
+                          ? hi
+                            ? 'दिए ₹'
+                            : 'You Gave ₹'
+                          : hi
+                            ? 'उधार (दिया)'
+                            : 'Given (Credit)'}
                       </button>
                       <button
                         type="button"
@@ -1681,7 +1912,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                         }`}
                       >
-                        {isPersonal ? 'You Got ₹' : 'Received'}
+                        {isPersonal
+                          ? hi
+                            ? 'मिले ₹'
+                            : 'You Got ₹'
+                          : hi
+                            ? 'जमा (मिला)'
+                            : 'Received'}
                       </button>
                     </div>
                   </div>
@@ -1691,14 +1928,14 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     className="px-4 py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition"
                   >
                     <span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)] shrink-0">
-                      Note
+                      {hi ? 'विवरण' : 'Note'}
                     </span>
                     {activeField === 'note' ? (
                       <input
                         type="text"
                         autoFocus
                         value={note}
-                        placeholder="e.g. Chini 2kg"
+                        placeholder={hi ? 'जैसे: चीनी 2 किलो' : 'e.g. Sugar 2kg'}
                         onChange={(e) => setNote(e.target.value)}
                         onBlur={() => setActiveField(null)}
                         onKeyDown={(e) => {
@@ -1709,7 +1946,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     ) : (
                       <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[var(--ink)] text-right">
                         <span className={note ? '' : 'text-[var(--ink-muted)] font-medium'}>
-                          {note || 'Tap to add note'}
+                          {note || (hi ? 'विवरण जोड़ने के लिए दबाएं' : 'Tap to add note')}
                         </span>
                         <Edit3 className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
                       </span>
@@ -1731,7 +1968,15 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     className="min-h-[50px] rounded-2xl bg-[var(--debit-green)] disabled:opacity-60 text-white font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-md"
                   >
                     <Check className="w-4 h-4" />
-                    <span>{saving ? 'Saving...' : 'Save & Close'}</span>
+                    <span>
+                      {saving
+                        ? hi
+                          ? 'सेव हो रहा...'
+                          : 'Saving...'
+                        : hi
+                          ? 'सेव कर बंद करें'
+                          : 'Save & Close'}
+                    </span>
                   </motion.button>
                   <motion.button
                     whileTap={{ scale: 0.95 }}
@@ -1742,7 +1987,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     className="min-h-[50px] rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] disabled:opacity-60 text-[var(--brand-fg)] font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-md"
                   >
                     <Repeat className="w-4 h-4" />
-                    <span>Save &amp; Next</span>
+                    <span>{hi ? 'सेव कर अगला' : 'Save & Next'}</span>
                   </motion.button>
                 </div>
                 <button
@@ -1751,7 +1996,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   onClick={() => setStage('listen')}
                   className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] text-[var(--ink)] font-bold text-sm active:scale-95 transition"
                 >
-                  Re-Record Voice
+                  {hi ? 'फिर से बोलें' : 'Re-Record Voice'}
                 </button>
               </>
             )}
@@ -1761,16 +2006,18 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                 <div className="flex items-center justify-between">
                   <div>
                     <h2 className="font-display text-xl font-extrabold text-[var(--ink)]">
-                      Batch Entries ({batchItems.filter((i) => i.selected).length})
+                      {hi ? 'एक साथ कई एंट्री' : 'Batch Entries'} ({batchItems.filter((i) => i.selected).length})
                     </h2>
                     <p className="text-xs text-[var(--ink-muted)]">
-                      Multiple entries detected from one voice phrase
+                      {hi
+                        ? 'एक ही वाक्य से मिली कई एंट्री'
+                        : 'Multiple entries detected from one voice phrase'}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={onClose}
-                    aria-label="Close batch voice"
+                    aria-label={hi ? 'बंद करें' : 'Close batch voice'}
                     className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] active:scale-95 transition"
                   >
                     <X className="w-5 h-5" />
@@ -1796,10 +2043,16 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         />
                         <div className="min-w-0">
                           <p className="font-extrabold text-sm text-[var(--ink)] truncate">
-                            {item.name || 'Customer'}
+                            {item.name || (hi ? 'ग्राहक' : 'Customer')}
                           </p>
                           <p className="text-xs text-[var(--ink-muted)] truncate">
-                            {item.direction === 'given' ? 'Credit (Given)' : 'Received'}
+                            {item.direction === 'given'
+                              ? hi
+                                ? 'उधार (दिया)'
+                                : 'Credit (Given)'
+                              : hi
+                                ? 'जमा (मिला)'
+                                : 'Received'}
                             {item.note ? ` · ${item.note}` : ''}
                           </p>
                         </div>
@@ -1830,7 +2083,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     onClick={handleSaveBatch}
                     className="min-h-[48px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm shadow-md"
                   >
-                    {saving ? 'Saving...' : `Save All (${batchItems.filter((i) => i.selected).length})`}
+                    {saving
+                      ? hi
+                        ? 'सेव हो रहा...'
+                        : 'Saving...'
+                      : hi
+                        ? `सभी सेव करें (${batchItems.filter((i) => i.selected).length})`
+                        : `Save All (${batchItems.filter((i) => i.selected).length})`}
                   </motion.button>
                   <button
                     type="button"
@@ -1838,7 +2097,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     onClick={() => setStage('listen')}
                     className="min-h-[48px] rounded-2xl bg-[var(--app-bg)] font-bold text-sm text-[var(--ink)] active:scale-95 transition"
                   >
-                    Re-Record
+                    {hi ? 'फिर बोलें' : 'Re-Record'}
                   </button>
                 </div>
               </>
@@ -1850,17 +2109,23 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   <div>
                     <h2 className="font-display text-xl font-extrabold text-[var(--ink)] flex items-center gap-2">
                       <FileText className="w-5 h-5 text-[var(--brand-accent)]" />
-                      <span>Spoken Multi-Item Bill</span>
+                      <span>{hi ? 'आवाज़ से बना बिल' : 'Spoken Multi-Item Bill'}</span>
                     </h2>
                     <p className="text-xs text-[var(--ink-muted)]">
-                      Party: <strong>{voiceBillCustomer}</strong> ·{' '}
-                      {voiceBillStatus === 'paid' ? 'Paid Cash/UPI' : 'Post as Credit'}
+                      {hi ? 'पार्टी:' : 'Party:'} <strong>{voiceBillCustomer}</strong> ·{' '}
+                      {voiceBillStatus === 'paid'
+                        ? hi
+                          ? 'नकद / यूपीआई भुगतान'
+                          : 'Paid Cash/UPI'
+                        : hi
+                          ? 'उधार में लिखें'
+                          : 'Post as Credit'}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={onClose}
-                    aria-label="Close voice bill"
+                    aria-label={hi ? 'बिल बंद करें' : 'Close voice bill'}
                     className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] active:scale-95 transition"
                   >
                     <X className="w-5 h-5" />
@@ -1874,7 +2139,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         <p className="font-bold text-[var(--ink)]">{it.name}</p>
                         <p className="text-[var(--ink-muted)] font-tabular">
                           {it.qty} × {formatINR(it.rate)}
-                          {it.gstRate > 0 ? ` (+${it.gstRate}% GST)` : ''}
+                          {it.gstRate > 0 ? ` (+${it.gstRate}% ${hi ? 'जीएसटी' : 'GST'})` : ''}
                         </p>
                       </div>
                       <span className="font-extrabold font-tabular text-sm text-[var(--ink)]">
@@ -1900,14 +2165,14 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     className="min-h-[48px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition"
                   >
                     <FileText className="w-4 h-4" />
-                    <span>Open Bill Builder</span>
+                    <span>{hi ? 'बिल पेज खोलें' : 'Open Bill Builder'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setStage('listen')}
                     className="min-h-[48px] rounded-2xl bg-[var(--app-bg)] font-bold text-xs text-[var(--ink)] active:scale-95 transition"
                   >
-                    Re-Record
+                    {hi ? 'फिर बोलें' : 'Re-Record'}
                   </button>
                 </div>
               </>
@@ -1917,12 +2182,12 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
               <>
                 <div className="flex items-center justify-between">
                   <h2 className="font-display text-xl font-extrabold text-[var(--ink)]">
-                    Spoken Balance Check
+                    {hi ? 'खाता शेष जांच' : 'Spoken Balance Check'}
                   </h2>
                   <button
                     type="button"
                     onClick={onClose}
-                    aria-label="Close balance check"
+                    aria-label={hi ? 'बंद करें' : 'Close balance check'}
                     className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] active:scale-95 transition"
                   >
                     <X className="w-5 h-5" />
@@ -1935,8 +2200,12 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       <div>
                         <p className="text-lg font-extrabold text-[var(--ink)]">{matchedAccount.name}</p>
                         <p className="text-xs text-[var(--ink-muted)]">
-                          {matchedAccount.phone ? `+91 ${matchedAccount.phone}` : 'No mobile saved'}
-                          {matchedAccount.dueDate ? ` · Due ${matchedAccount.dueDate}` : ''}
+                          {matchedAccount.phone
+                            ? `+91 ${matchedAccount.phone}`
+                            : hi
+                              ? 'नंबर सेव नहीं'
+                              : 'No mobile saved'}
+                          {matchedAccount.dueDate ? ` · ${hi ? 'देय' : 'Due'} ${matchedAccount.dueDate}` : ''}
                         </p>
                       </div>
                       <div className="text-right font-tabular">
@@ -1963,8 +2232,12 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
 
                     {matchedAccount.creditLimit && matchedAccount.creditLimit > 0 && (
                       <p className="text-xs font-semibold font-tabular text-[var(--ink-muted)]">
-                        Credit Limit: {formatINR(matchedAccount.creditLimit)}
-                        {matchedAccount.balance > matchedAccount.creditLimit ? ' · Limit Exceeded' : ''}
+                        {hi ? 'उधार सीमा:' : 'Credit Limit:'} {formatINR(matchedAccount.creditLimit)}
+                        {matchedAccount.balance > matchedAccount.creditLimit
+                          ? hi
+                            ? ' · सीमा पार'
+                            : ' · Limit Exceeded'
+                          : ''}
                       </p>
                     )}
 
@@ -1977,7 +2250,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         }}
                         className="flex-1 min-h-[44px] px-4 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 active:scale-95 transition"
                       >
-                        <span>Open Ledger</span>
+                        <span>{hi ? 'खाता खोलें' : 'Open Ledger'}</span>
                         <ArrowRight className="w-4 h-4" />
                       </button>
                       {matchedAccount.balance > 0 && (
@@ -2001,7 +2274,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           className="flex-1 min-h-[44px] px-4 rounded-2xl bg-[var(--debit-green)] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 active:scale-95 transition"
                         >
                           <MessageCircle className="w-4 h-4" />
-                          <span>WhatsApp</span>
+                          <span>{hi ? 'व्हाट्सऐप' : 'WhatsApp'}</span>
                         </button>
                       )}
                     </div>
@@ -2009,10 +2282,14 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                 ) : (
                   <div className="rounded-[22px] bg-[var(--app-bg)] p-6 text-center space-y-2">
                     <p className="text-base font-extrabold text-[var(--ink)]">
-                      No party found matching &quot;{queriedName || 'Customer'}&quot;
+                      {hi
+                        ? `"${queriedName || 'ग्राहक'}" नाम की कोई पार्टी नहीं मिली`
+                        : `No party found matching "${queriedName || 'Customer'}"`}
                     </p>
                     <p className="text-xs text-[var(--ink-muted)]">
-                      Try speaking their saved name or record a new Credit entry.
+                      {hi
+                        ? 'सही सेव नाम बोलें या नई उधार एंट्री जोड़ें।'
+                        : 'Try speaking their saved name or record a new Credit entry.'}
                     </p>
                   </div>
                 )}
@@ -2025,7 +2302,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   }}
                   className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] font-bold text-sm text-[var(--ink)] active:scale-95 transition"
                 >
-                  Ask Another Question
+                  {hi ? 'दूसरा सवाल पूछें' : 'Ask Another Question'}
                 </button>
               </>
             )}
@@ -2035,16 +2312,16 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[10px] font-bold uppercase tracking-wider mb-1">
-                      Routing to Interest Book
+                      {hi ? 'ब्याज खाते में एंट्री' : 'Routing to Interest Book'}
                     </span>
                     <h2 className="font-display text-xl font-extrabold text-[var(--ink)]">
-                      Confirm Interest Loan
+                      {hi ? 'ब्याज कर्ज पक्का करें' : 'Confirm Interest Loan'}
                     </h2>
                   </div>
                   <button
                     type="button"
                     onClick={onClose}
-                    aria-label="Close interest confirm"
+                    aria-label={hi ? 'बंद करें' : 'Close interest confirm'}
                     className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
                   >
                     <X className="w-5 h-5" />
@@ -2062,7 +2339,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                       }`}
                     >
-                      I Gave Money (Lent)
+                      {hi ? 'मैंने दिए (उधार)' : 'I Gave Money (Lent)'}
                     </button>
                     <button
                       type="button"
@@ -2073,13 +2350,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                       }`}
                     >
-                      I Took Money (Borrowed)
+                      {hi ? 'मैंने लिए (कर्ज)' : 'I Took Money (Borrowed)'}
                     </button>
                   </div>
 
                   <div>
                     <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                      Person Name
+                      {hi ? 'व्यक्ति का नाम' : 'Person Name'}
                     </label>
                     <input
                       type="text"
@@ -2092,7 +2369,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   <div className="grid grid-cols-3 gap-2">
                     <div className="col-span-1">
                       <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                        Principal (₹)
+                        {hi ? 'मूलधन (₹)' : 'Principal (₹)'}
                       </label>
                       <input
                         type="number"
@@ -2104,7 +2381,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                        Rate (%)
+                        {hi ? 'दर (%)' : 'Rate (%)'}
                       </label>
                       <input
                         type="number"
@@ -2117,15 +2394,15 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                        Period
+                        {hi ? 'अवधि' : 'Period'}
                       </label>
                       <select
                         value={intRatePeriod}
                         onChange={(e) => setIntRatePeriod(e.target.value as InterestRatePeriod)}
                         className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2 text-xs font-bold text-[var(--ink)] outline-none"
                       >
-                        <option value="month">Monthly</option>
-                        <option value="year">Yearly</option>
+                        <option value="month">{hi ? 'मासिक' : 'Monthly'}</option>
+                        <option value="year">{hi ? 'वार्षिक' : 'Yearly'}</option>
                       </select>
                     </div>
                   </div>
@@ -2140,7 +2417,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                       }`}
                     >
-                      Simple
+                      {hi ? 'साधारण' : 'Simple'}
                     </button>
                     <button
                       type="button"
@@ -2151,7 +2428,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                       }`}
                     >
-                      Compound
+                      {hi ? 'चक्रवृद्धि' : 'Compound'}
                     </button>
                   </div>
 
@@ -2170,7 +2447,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                               : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                           }`}
                         >
-                          {getCompoundFrequencyLabel(freq, false)}
+                          {getCompoundFrequencyLabel(freq, hi)}
                         </button>
                       ))}
                     </div>
@@ -2187,18 +2464,18 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     onClick={() => setStage('listen')}
                     className="min-h-[48px] rounded-2xl bg-[var(--app-bg)] text-[var(--ink)] font-bold text-sm active:scale-95 transition"
                   >
-                    Edit / Re-Record
+                    {hi ? 'बदलें / फिर बोलें' : 'Edit / Re-Record'}
                   </button>
                   <button
                     type="button"
                     disabled={saving}
                     onClick={() => {
                       if (!intPersonName.trim()) {
-                        setConfirmError('Please enter a person name');
+                        setConfirmError(hi ? 'कृपया व्यक्ति का नाम लिखें' : 'Please enter a person name');
                         return;
                       }
                       if (!intPrincipal || intPrincipal <= 0) {
-                        setConfirmError('Please enter a valid principal amount');
+                        setConfirmError(hi ? 'कृपया सही मूलधन राशि लिखें' : 'Please enter a valid principal amount');
                         return;
                       }
                       haptic.success();
@@ -2229,7 +2506,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     className="min-h-[48px] rounded-2xl bg-emerald-500 text-black font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20 active:scale-95 transition"
                   >
                     <Check className="w-4 h-4" />
-                    <span>Confirm &amp; Save</span>
+                    <span>{hi ? 'पक्का कर सेव करें' : 'Confirm & Save'}</span>
                   </button>
                 </div>
               </div>
@@ -2241,21 +2518,29 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
                       {agriDraft.kind === 'expense'
-                        ? 'Crop Expense'
+                        ? hi
+                          ? 'फसल खर्च'
+                          : 'Crop Expense'
                         : agriDraft.kind === 'labour'
-                          ? 'Worker & Crop Labour'
+                          ? hi
+                            ? 'मजदूरी'
+                            : 'Worker & Crop Labour'
                           : agriDraft.kind === 'worker_advance'
-                            ? 'Worker Advance Note'
-                            : 'Harvest Sale'}
+                            ? hi
+                              ? 'मजदूर अग्रिम'
+                              : 'Worker Advance Note'
+                            : hi
+                              ? 'फसल बिक्री'
+                              : 'Harvest Sale'}
                     </p>
                     <h2 className="font-display text-xl font-extrabold text-[var(--ink)]">
-                      Confirm Farm Entry
+                      {hi ? 'खेती एंट्री पक्की करें' : 'Confirm Farm Entry'}
                     </h2>
                   </div>
                   <button
                     type="button"
                     onClick={onClose}
-                    aria-label="Close farm entry confirm"
+                    aria-label={hi ? 'बंद करें' : 'Close farm entry confirm'}
                     className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
                   >
                     <X className="w-5 h-5" />
@@ -2268,7 +2553,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Crop
+                            {hi ? 'फसल' : 'Crop'}
                           </label>
                           <input
                             type="text"
@@ -2281,7 +2566,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Category
+                            {hi ? 'श्रेणी' : 'Category'}
                           </label>
                           <select
                             value={agriDraft.category}
@@ -2293,11 +2578,11 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             }
                             className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2 text-xs font-bold text-[var(--ink)] outline-none"
                           >
-                            <option value="fertilizer">Fertilizer / Urea</option>
-                            <option value="pesticide">Pesticide / Spray</option>
-                            <option value="seeds">Seeds</option>
-                            <option value="tractor">Tractor / Diesel</option>
-                            <option value="other">Tools &amp; Repairs</option>
+                            <option value="fertilizer">{hi ? 'खाद / यूरिया' : 'Fertilizer / Urea'}</option>
+                            <option value="pesticide">{hi ? 'दवाई / छिड़काव' : 'Pesticide / Spray'}</option>
+                            <option value="seeds">{hi ? 'बीज' : 'Seeds'}</option>
+                            <option value="tractor">{hi ? 'ट्रैक्टर / डीजल' : 'Tractor / Diesel'}</option>
+                            <option value="other">{hi ? 'औज़ार व मरम्मत' : 'Tools & Repairs'}</option>
                           </select>
                         </div>
                       </div>
@@ -2305,7 +2590,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Amount (₹)
+                            {hi ? 'राशि (₹)' : 'Amount (₹)'}
                           </label>
                           <input
                             type="number"
@@ -2322,7 +2607,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Quantity / Note
+                            {hi ? 'मात्रा / नोट' : 'Quantity / Note'}
                           </label>
                           <input
                             type="text"
@@ -2338,9 +2623,9 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       <div className="grid grid-cols-3 gap-1.5">
                         {(
                           [
-                            { id: 'cash', label: 'Paid Cash' },
-                            { id: 'upi_bank', label: 'Bank / UPI' },
-                            { id: 'dealer_credit', label: 'Udhaar' },
+                            { id: 'cash', label: hi ? 'नकद' : 'Paid Cash' },
+                            { id: 'upi_bank', label: hi ? 'बैंक / यूपीआई' : 'Bank / UPI' },
+                            { id: 'dealer_credit', label: hi ? 'उधार' : 'Credit' },
                           ] as Array<{ id: AgriExpensePaymentMode; label: string }>
                         ).map((pm) => (
                           <button
@@ -2365,7 +2650,9 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       {agriDraft.paymentMode === 'dealer_credit' && (
                         <div className="space-y-1.5">
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)]">
-                            Dealer Name (Syncs to Dealers · Dena Hai)
+                            {hi
+                              ? 'डीलर का नाम (देने हैं खाते में जुड़ेगा)'
+                              : 'Dealer Name (Syncs to Dealers · Payable)'}
                           </label>
                           <input
                             type="text"
@@ -2373,7 +2660,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             onChange={(e) =>
                               setAgriDraft({ ...agriDraft, dealerName: e.target.value })
                             }
-                            placeholder="e.g. Sharma Krishi Kendra"
+                            placeholder={hi ? 'जैसे: शर्मा कृषि केंद्र' : 'e.g. Sharma Agri Store'}
                             className={`w-full min-h-[42px] rounded-xl bg-[var(--surface)] border px-3 text-sm font-bold text-[var(--ink)] outline-none ${
                               !(agriDraft.dealerName || '').trim()
                                 ? 'border-[var(--credit-red)]'
@@ -2414,7 +2701,9 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Worker (Optional · Blank = Daily Crew)
+                            {hi
+                              ? 'मजदूर (खाली = दैनिक टोली)'
+                              : 'Worker (Optional · Blank = Daily Crew)'}
                           </label>
                           <input
                             type="text"
@@ -2422,13 +2711,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             onChange={(e) =>
                               setAgriDraft({ ...agriDraft, workerName: e.target.value })
                             }
-                            placeholder="Daily Cash / Misc Labour"
+                            placeholder={hi ? 'दैनिक नकद मजदूरी' : 'Daily Cash / Misc Labour'}
                             className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-sm font-bold text-[var(--ink)] outline-none"
                           />
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Crop
+                            {hi ? 'फसल' : 'Crop'}
                           </label>
                           <input
                             type="text"
@@ -2443,7 +2732,10 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Days Worked {agriDraft.workerCount && agriDraft.workerCount > 1 ? `(${agriDraft.workerCount} Workers)` : ''}
+                            {hi ? 'काम के दिन' : 'Days Worked'}{' '}
+                            {agriDraft.workerCount && agriDraft.workerCount > 1
+                              ? `(${agriDraft.workerCount} ${hi ? 'मजदूर' : 'Workers'})`
+                              : ''}
                           </label>
                           <input
                             type="number"
@@ -2461,7 +2753,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Total Wage (₹)
+                            {hi ? 'कुल मजदूरी (₹)' : 'Total Wage (₹)'}
                           </label>
                           <input
                             type="number"
@@ -2490,7 +2782,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                                 : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                             }`}
                           >
-                            Paid Now (Diya)
+                            {hi ? 'अभी दिया' : 'Paid Now'}
                           </button>
                           <button
                             type="button"
@@ -2503,7 +2795,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                                 : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                             }`}
                           >
-                            Unpaid / Baaki
+                            {hi ? 'बाकी' : 'Unpaid'}
                           </button>
                         </div>
                       )}
@@ -2514,7 +2806,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
                         <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                          Worker Name
+                          {hi ? 'मजदूर का नाम' : 'Worker Name'}
                         </label>
                         <input
                           type="text"
@@ -2527,7 +2819,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                          Advance Amount (₹)
+                          {hi ? 'अग्रिम राशि (₹)' : 'Advance Amount (₹)'}
                         </label>
                         <input
                           type="number"
@@ -2550,7 +2842,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Crop
+                            {hi ? 'फसल' : 'Crop'}
                           </label>
                           <input
                             type="text"
@@ -2563,7 +2855,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Unit
+                            {hi ? 'इकाई' : 'Unit'}
                           </label>
                           <select
                             value={agriDraft.unit}
@@ -2575,16 +2867,16 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             }
                             className="w-full min-h-[42px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2 text-xs font-bold text-[var(--ink)] outline-none"
                           >
-                            <option value="Quintal">Quintal</option>
-                            <option value="Kg">Kg</option>
-                            <option value="Bags">Bags</option>
+                            <option value="Quintal">{getLocalizedSaleUnit('Quintal', hi)}</option>
+                            <option value="Kg">{getLocalizedSaleUnit('Kg', hi)}</option>
+                            <option value="Bags">{getLocalizedSaleUnit('Bags', hi)}</option>
                           </select>
                         </div>
                       </div>
                       <div className="grid grid-cols-3 gap-2">
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Qty
+                            {hi ? 'मात्रा' : 'Qty'}
                           </label>
                           <input
                             type="number"
@@ -2604,7 +2896,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Rate (₹)
+                            {hi ? 'भाव (₹)' : 'Rate (₹)'}
                           </label>
                           <input
                             type="number"
@@ -2623,7 +2915,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            Total (₹)
+                            {hi ? 'कुल (₹)' : 'Total (₹)'}
                           </label>
                           <div className="min-h-[42px] rounded-xl bg-[var(--debit-tint)] px-2.5 flex items-center text-sm font-extrabold font-tabular text-[var(--debit-green)]">
                             {formatINR(agriDraft.netAmount)}
@@ -2634,9 +2926,9 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       <div className="grid grid-cols-3 gap-1.5">
                         {(
                           [
-                            { id: 'cash', label: 'Cash (Liya)' },
-                            { id: 'upi_bank', label: 'Bank / UPI' },
-                            { id: 'vyapari_credit', label: 'Udhaar' },
+                            { id: 'cash', label: hi ? 'नकद' : 'Cash' },
+                            { id: 'upi_bank', label: hi ? 'बैंक / यूपीआई' : 'Bank / UPI' },
+                            { id: 'vyapari_credit', label: hi ? 'उधार' : 'Credit' },
                           ] as Array<{ id: AgriSalePaymentMode; label: string }>
                         ).map((pm) => (
                           <button
@@ -2661,7 +2953,9 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       {agriDraft.paymentMode === 'vyapari_credit' && (
                         <div className="space-y-1.5">
                           <label className="block text-[11px] font-semibold text-[var(--ink-muted)]">
-                            Buyer / Arthiya Name (Syncs to Dealers · Lena Hai)
+                            {hi
+                              ? 'खरीदार / व्यापारी नाम (लेने हैं खाते में जुड़ेगा)'
+                              : 'Buyer / Trader Name (Syncs to Buyers · Receivable)'}
                           </label>
                           <input
                             type="text"
@@ -2669,7 +2963,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             onChange={(e) =>
                               setAgriDraft({ ...agriDraft, buyerName: e.target.value })
                             }
-                            placeholder="e.g. Patel Grain Traders"
+                            placeholder={hi ? 'जैसे: पटेल गल्ला मंडी' : 'e.g. Patel Grain Traders'}
                             className={`w-full min-h-[42px] rounded-xl bg-[var(--surface)] border px-3 text-sm font-bold text-[var(--ink)] outline-none ${
                               !(agriDraft.buyerName || '').trim()
                                 ? 'border-[var(--credit-red)]'
@@ -2717,7 +3011,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                     onClick={() => setStage('listen')}
                     className="min-h-[48px] rounded-2xl bg-[var(--app-bg)] text-[var(--ink)] font-bold text-sm active:scale-95 transition"
                   >
-                    Edit / Re-Record
+                    {hi ? 'बदलें / फिर बोलें' : 'Edit / Re-Record'}
                   </button>
                   <button
                     type="button"
@@ -2728,7 +3022,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       try {
                         if (agriDraft.kind === 'expense') {
                           if (!agriDraft.cropName.trim() || agriDraft.amount <= 0) {
-                            setConfirmError('Enter crop name and amount.');
+                            setConfirmError(hi ? 'फसल का नाम और राशि डालें।' : 'Enter crop name and amount.');
                             setSaving(false);
                             return;
                           }
@@ -2736,7 +3030,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             agriDraft.paymentMode === 'dealer_credit' &&
                             !(agriDraft.dealerName || '').trim()
                           ) {
-                            setConfirmError('Enter dealer name for Udhaar.');
+                            setConfirmError(hi ? 'उधार के लिए डीलर का नाम डालें।' : 'Enter dealer name for credit.');
                             setSaving(false);
                             return;
                           }
@@ -2752,8 +3046,8 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                               customerName: agriDraft.dealerName.trim(),
                               direction: 'received',
                               amount: agriDraft.amount,
-                              note: `${crop.name}: ${
-                                AGRI_CATEGORY_META[agriDraft.category].shortLabel
+                              note: `${getLocalizedCropName(crop.name, hi)}: ${
+                                getLocalizedCategoryMeta(hi)[agriDraft.category].shortLabel
                               }${agriDraft.quantityNote ? ` (${agriDraft.quantityNote})` : ''}`,
                               voiceRaw: rawPhrase,
                               kind: 'supplier',
@@ -2775,7 +3069,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             linkedAccountId,
                           });
                           setSavedSnapshot({
-                            partyName: crop.name,
+                            partyName: getLocalizedCropName(crop.name, hi),
                             previousBalance: 0,
                             newBalance: -agriDraft.amount,
                             amount: agriDraft.amount,
@@ -2784,7 +3078,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           onAgriEntrySaved?.('home');
                         } else if (agriDraft.kind === 'labour') {
                           if (!agriDraft.cropName.trim() || agriDraft.amount <= 0) {
-                            setConfirmError('Enter crop and wage amount.');
+                            setConfirmError(hi ? 'फसल और मजदूरी राशि डालें।' : 'Enter crop and wage amount.');
                             setSaving(false);
                             return;
                           }
@@ -2804,13 +3098,13 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             paymentStatus: hasWorker ? agriDraft.paymentStatus || 'unpaid' : 'paid',
                             paymentMode: 'cash',
                             note: agriDraft.workerCount && agriDraft.workerCount > 1
-                              ? `${crop.name} (${agriDraft.workerCount} workers)`
-                              : `${crop.name} (${agriDraft.daysWorked || 1}d)`,
+                              ? `${getLocalizedCropName(crop.name, hi)} (${agriDraft.workerCount} ${hi ? 'मजदूर' : 'workers'})`
+                              : `${getLocalizedCropName(crop.name, hi)} (${agriDraft.daysWorked || 1}${hi ? ' दिन' : 'd'})`,
                           });
                           setSavedSnapshot({
                             partyName: hasWorker
-                              ? `${agriDraft.workerName.trim()} (${crop.name})`
-                              : `Daily Crew (${crop.name})`,
+                              ? `${agriDraft.workerName.trim()} (${getLocalizedCropName(crop.name, hi)})`
+                              : `${hi ? 'दैनिक टोली' : 'Daily Crew'} (${getLocalizedCropName(crop.name, hi)})`,
                             previousBalance: 0,
                             newBalance: agriDraft.amount,
                             amount: agriDraft.amount,
@@ -2819,7 +3113,9 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                           onAgriEntrySaved?.('labour');
                         } else if (agriDraft.kind === 'worker_advance') {
                           if (!agriDraft.workerName.trim() || agriDraft.amount <= 0) {
-                            setConfirmError('Enter worker name and advance amount.');
+                            setConfirmError(
+                              hi ? 'मजदूर का नाम और अग्रिम राशि डालें।' : 'Enter worker name and advance amount.'
+                            );
                             setSaving(false);
                             return;
                           }
@@ -2827,10 +3123,10 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             businessId: business.id,
                             workerName: agriDraft.workerName.trim(),
                             amount: agriDraft.amount,
-                            note: agriDraft.note || 'Cash advance',
+                            note: agriDraft.note || (hi ? 'नकद अग्रिम' : 'Cash advance'),
                           });
                           setSavedSnapshot({
-                            partyName: `${agriDraft.workerName.trim()} Advance`,
+                            partyName: `${agriDraft.workerName.trim()} · ${hi ? 'अग्रिम' : 'Advance'}`,
                             previousBalance: 0,
                             newBalance: agriDraft.amount,
                             amount: agriDraft.amount,
@@ -2843,7 +3139,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             agriDraft.qty <= 0 ||
                             agriDraft.ratePerUnit <= 0
                           ) {
-                            setConfirmError('Enter crop, quantity, and rate.');
+                            setConfirmError(hi ? 'फसल, मात्रा और भाव डालें।' : 'Enter crop, quantity, and rate.');
                             setSaving(false);
                             return;
                           }
@@ -2851,7 +3147,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             agriDraft.paymentMode === 'vyapari_credit' &&
                             !(agriDraft.buyerName || '').trim()
                           ) {
-                            setConfirmError('Enter buyer name for Udhaar.');
+                            setConfirmError(hi ? 'उधार बिक्री के लिए खरीदार का नाम डालें।' : 'Enter buyer name for credit.');
                             setSaving(false);
                             return;
                           }
@@ -2866,7 +3162,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                               customerName: agriDraft.buyerName.trim(),
                               direction: 'given',
                               amount: agriDraft.netAmount,
-                              note: `Sold ${agriDraft.qty} ${agriDraft.unit} ${crop.name}`,
+                              note: `${hi ? 'बिक्री' : 'Sold'} ${agriDraft.qty} ${getLocalizedSaleUnit(agriDraft.unit, hi)} ${getLocalizedCropName(crop.name, hi)}`,
                               voiceRaw: rawPhrase,
                               kind: 'customer',
                             });
@@ -2887,7 +3183,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                             linkedAccountId,
                           });
                           setSavedSnapshot({
-                            partyName: `${crop.name} Sale`,
+                            partyName: `${getLocalizedCropName(crop.name, hi)} · ${hi ? 'बिक्री' : 'Sale'}`,
                             previousBalance: 0,
                             newBalance: agriDraft.netAmount,
                             amount: agriDraft.netAmount,
@@ -2905,14 +3201,18 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                       } catch (err) {
                         setSaving(false);
                         setConfirmError(
-                          err instanceof Error ? err.message : 'Failed to save farm entry.'
+                          err instanceof Error
+                            ? err.message
+                            : hi
+                              ? 'खेती एंट्री सेव नहीं हो सकी।'
+                              : 'Failed to save farm entry.'
                         );
                       }
                     }}
                     className="min-h-[48px] rounded-2xl bg-emerald-500 text-black font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/20 active:scale-95 transition"
                   >
                     <Check className="w-4 h-4" />
-                    <span>{saving ? 'Saving...' : 'Confirm & Save'}</span>
+                    <span>{saving ? (hi ? 'सेव हो रहा...' : 'Saving...') : (hi ? 'पक्का कर सेव करें' : 'Confirm & Save')}</span>
                   </button>
                 </div>
               </div>
@@ -2923,7 +3223,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                 partyName={
                   savedSnapshot?.partyName ||
                   (batchItems.length > 1
-                    ? `${batchItems.filter((i) => i.selected).length} Parties`
+                    ? `${batchItems.filter((i) => i.selected).length} ${hi ? 'पार्टियाँ' : 'Parties'}`
                     : name)
                 }
                 previousBalance={savedSnapshot?.previousBalance ?? 0}
@@ -2933,6 +3233,7 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
                 }
                 amount={savedSnapshot?.amount ?? amount}
                 direction={savedSnapshot?.direction ?? direction}
+                language={language}
               />
             )}
           </motion.div>

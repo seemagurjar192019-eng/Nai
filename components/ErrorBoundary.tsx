@@ -3,16 +3,18 @@
 import React from 'react';
 import { AlertTriangle, Download, RotateCcw } from 'lucide-react';
 
+import type { LanguageCode } from '@/lib/types';
+
 interface State {
   hasError: boolean;
   message: string;
 }
 
 export class ErrorBoundary extends React.Component<
-  { children: React.ReactNode },
+  { children: React.ReactNode; language?: LanguageCode },
   State
 > {
-  constructor(props: { children: React.ReactNode }) {
+  constructor(props: { children: React.ReactNode; language?: LanguageCode }) {
     super(props);
     this.state = { hasError: false, message: '' };
   }
@@ -44,11 +46,17 @@ export class ErrorBoundary extends React.Component<
 
   render() {
     if (this.state.hasError) {
+      const isHindi =
+        this.props.language === 'hi' ||
+        (typeof window !== 'undefined' && window.localStorage.getItem('ucred_language') === 'hi');
+
       let friendly = this.state.message;
       try {
         const parsed = JSON.parse(this.state.message);
         if (parsed?.error) {
-          friendly = `Sync error (${parsed.operationType || 'read'}): ${parsed.error}`;
+          friendly = isHindi
+            ? `सिंक समस्या (${parsed.operationType || 'read'}): ${parsed.error}`
+            : `Sync error (${parsed.operationType || 'read'}): ${parsed.error}`;
         }
       } catch {
         // Keep message as-is
@@ -68,7 +76,7 @@ export class ErrorBoundary extends React.Component<
               <AlertTriangle className="w-6 h-6" strokeWidth={1.6} />
             </div>
             <h2 className="font-display text-xl font-extrabold text-[var(--ink)]">
-              Something went wrong
+              {isHindi ? 'कुछ गलत हो गया' : 'Something went wrong'}
             </h2>
             <p className="text-sm text-[var(--ink-muted)] break-words leading-relaxed">
               {friendly}
@@ -80,7 +88,7 @@ export class ErrorBoundary extends React.Component<
                 className="inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm hover:bg-[var(--brand-hover)] active:scale-[0.965] transition"
               >
                 <RotateCcw className="w-4 h-4" strokeWidth={1.6} />
-                Reload Ucred
+                {isHindi ? 'Ucred रीलोड करें' : 'Reload Ucred'}
               </button>
               {hasLocalData && (
                 <button
@@ -89,7 +97,7 @@ export class ErrorBoundary extends React.Component<
                   className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-2xl ios-liquid-glass-regular text-[var(--ink)] font-bold text-xs active:scale-[0.965] transition"
                 >
                   <Download className="w-3.5 h-3.5" strokeWidth={1.6} />
-                  Save Emergency Local Backup
+                  {isHindi ? 'आपातकालीन बैकअप डाउनलोड करें' : 'Save Emergency Local Backup'}
                 </button>
               )}
             </div>

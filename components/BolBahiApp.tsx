@@ -222,6 +222,7 @@ import { DynamicIslandHeader, type DynamicIslandToast } from './layout/DynamicIs
 import { PartyStatementView } from './ledger/PartyStatementView';
 import { CloudSyncModal } from './modals/CloudSyncModal';
 import { SecondaryModals } from './modals/SecondaryModals';
+import { FySelectorSheet } from './modals/FySelectorSheet';
 import { LegalConsentGate } from './LegalConsentGate';
 import { TermsAndPrivacyModal } from './TermsAndPrivacyModal';
 import { ParchiScannerModal } from './ParchiScannerModal';
@@ -665,32 +666,40 @@ function BolBahiAppInner() {
     ? selectedFyId
     : currentFyId;
   const fyLabel = formatFinancialYearLabel(activeFyId, language === 'hi', currentFyId);
+  const [fyModalOpen, setFyModalOpen] = useState(false);
+
+  const handleSelectFy = useCallback(
+    (nextFy: FinancialYearId) => {
+      setSelectedFyId(nextFy);
+      try {
+        window.sessionStorage.setItem('ucred_selected_fy_v1', nextFy);
+      } catch {
+        // Ignore storage error
+      }
+      haptics.select();
+      const nextLabel = formatFinancialYearLabel(nextFy, language === 'hi', currentFyId);
+      dispatchIslandToast({
+        kind: 'info',
+        title: language === 'hi' ? `सत्र: ${nextLabel}` : `Session: ${nextLabel}`,
+        subtitle:
+          nextFy === 'all'
+            ? language === 'hi'
+              ? 'शुरू से अब तक का पूरा रिकॉर्ड'
+              : 'Showing complete history · zero records hidden'
+            : language === 'hi'
+              ? 'पिछला शेष B/F साथ में · कोई एंट्री डिलीट नहीं'
+              : 'Prior B/F carried forward · zero entries deleted',
+      });
+    },
+    [currentFyId, language]
+  );
 
   const handleCycleFy = useCallback(() => {
     if (availableFys.length <= 1) return;
     const idx = availableFys.indexOf(activeFyId);
     const nextFy = availableFys[(idx + 1) % availableFys.length];
-    setSelectedFyId(nextFy);
-    try {
-      window.sessionStorage.setItem('ucred_selected_fy_v1', nextFy);
-    } catch {
-      // Ignore storage error
-    }
-    haptics.select();
-    const nextLabel = formatFinancialYearLabel(nextFy, language === 'hi', currentFyId);
-    dispatchIslandToast({
-      kind: 'info',
-      title: language === 'hi' ? `सत्र: ${nextLabel}` : `Session: ${nextLabel}`,
-      subtitle:
-        nextFy === 'all'
-          ? language === 'hi'
-            ? 'शुरू से अब तक का पूरा रिकॉर्ड'
-            : 'Showing complete history · zero records hidden'
-          : language === 'hi'
-            ? 'पिछला शेष B/F साथ में · कोई एंट्री डिलीट नहीं'
-            : 'Prior B/F carried forward · zero entries deleted',
-    });
-  }, [availableFys, activeFyId, currentFyId, language]);
+    handleSelectFy(nextFy);
+  }, [availableFys, activeFyId, handleSelectFy]);
 
   const fyLedger = useMemo(
     () => projectAccountsForFinancialYear(scopedAccounts, scopedTransactions, activeFyId),
@@ -1840,6 +1849,7 @@ function BolBahiAppInner() {
 
   const handleExportInterestPdf = useCallback(async () => {
     const todayIso = getLocalDateKey();
+    const safeBiz = (currentBusiness.name || 'Ucred').replace(/[^a-zA-Z0-9_-]+/g, '_');
     const base64 = buildInterestStatementPdfBase64({
       businessName: resolveWorkspaceDisplayName(currentBusiness.name, 'personal', language),
       upiId: currentBusiness.upiId || '',
@@ -1847,17 +1857,17 @@ function BolBahiAppInner() {
       fyLabel,
       refDateIso: todayIso,
     });
-    const safeBiz = (currentBusiness.name || 'Ucred').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const isHindi = language === 'hi';
     const res = await saveAndShareDocument({
-      fileName: `${safeBiz}_Byaj_Khata_${activeFyId}_${todayIso}.pdf`,
+      fileName: `${safeBiz}_Interest_Book_${activeFyId}_${todayIso}.pdf`,
       content: base64,
       isBase64: true,
       mimeType: 'application/pdf',
-      title: `Byaj Khata · ${fyLabel}`,
-      text: `Interest Book A4 Statement (${fyLabel})`,
+      title: isHindi ? `ब्याज खाता · ${fyLabel}` : `Interest Book · ${fyLabel}`,
+      text: isHindi ? `ब्याज खाता A4 विवरण (${fyLabel})` : `Interest Book A4 Statement (${fyLabel})`,
     });
     if (!res.success) {
-      throw new Error(res.error || 'Could not export Byaj PDF.');
+      throw new Error(res.error || (isHindi ? 'ब्याज PDF निर्यात नहीं हो सका।' : 'Could not export Interest PDF.'));
     }
   }, [currentBusiness.name, currentBusiness.upiId, language, fyInterestLoans, fyLabel, activeFyId]);
 
@@ -2361,6 +2371,7 @@ function BolBahiAppInner() {
   }, [scopedAccounts, scopedTransactions, activeStockItems, capabilities.showStock]);
 
   const notifications: AppNotificationItem[] = useMemo(() => {
+    const isHindi = language === 'hi';
     const items: AppNotificationItem[] = [];
     const overdueAccs = scopedAccounts.filter(
       (a) =>
@@ -2373,68 +2384,89 @@ function BolBahiAppInner() {
       const totalOverdue = overdueAccs.reduce((s, a) => s + a.balance, 0);
       items.push({
         id: 'live-overdue',
-        title: `${overdueAccs.length} Payment(s) Due / Overdue`,
-        bullets: [
-          `Total ${formatINR(totalOverdue)} pending across ${overdueAccs
-            .slice(0, 2)
-            .map((a) => a.name)
-            .join(', ')}${overdueAccs.length > 2 ? '...' : ''}.`,
-          'Send a 1-Click WhatsApp reminder now.',
-        ],
-        actionLabel: capabilities.focus === 'personal' ? 'Open Notes' : 'Open Collection',
+        title: isHindi
+          ? `${overdueAccs.length} भुगतान बकाया`
+          : `${overdueAccs.length} Payment(s) Due / Overdue`,
+        bullets: isHindi
+          ? [
+              `कुल ${formatINR(totalOverdue)} बकाया: ${overdueAccs
+                .slice(0, 2)
+                .map((a) => a.name)
+                .join(', ')}${overdueAccs.length > 2 ? '...' : ''}।`,
+              '1-क्लिक में WhatsApp तकादा भेजें।',
+            ]
+          : [
+              `Total ${formatINR(totalOverdue)} pending across ${overdueAccs
+                .slice(0, 2)
+                .map((a) => a.name)
+                .join(', ')}${overdueAccs.length > 2 ? '...' : ''}.`,
+              'Send a 1-Click WhatsApp reminder now.',
+            ],
+        actionLabel: isHindi
+          ? capabilities.focus === 'personal'
+            ? 'नोट्स देखें'
+            : 'तकादा सूची'
+          : capabilities.focus === 'personal'
+            ? 'Open Notes'
+            : 'Open Collection',
         targetAction: 'collection',
         read: Boolean(notifPrefs['live-overdue']?.read),
         fav: Boolean(notifPrefs['live-overdue']?.fav),
-        timeLabel: 'Action needed',
+        timeLabel: isHindi ? 'कार्रवाई आवश्यक' : 'Action needed',
       });
     }
 
     if (!currentBusiness.upiId) {
       items.push({
         id: 'live-upi-setup',
-        title: 'Add Shop UPI ID for Instant QR',
-        bullets: [
-          'Embed live UPI payment QR codes in WhatsApp reminders and payment slips.',
-        ],
-        actionLabel: 'Set UPI ID',
+        title: isHindi ? 'QR कोड के लिए UPI ID जोड़ें' : 'Add Shop UPI ID for Instant QR',
+        bullets: isHindi
+          ? ['तकादा और रसीद में सीधे UPI भुगतान QR कोड जोड़ें।']
+          : ['Embed live UPI payment QR codes in WhatsApp reminders and payment slips.'],
+        actionLabel: isHindi ? 'UPI ID जोड़ें' : 'Set UPI ID',
         targetAction: 'upi',
         read: Boolean(notifPrefs['live-upi-setup']?.read),
         fav: Boolean(notifPrefs['live-upi-setup']?.fav),
-        timeLabel: 'Setup tip',
+        timeLabel: isHindi ? 'सुझाव' : 'Setup tip',
       });
     }
 
     if (capabilities.focus !== 'personal') {
       items.push({
         id: 'tip-parchi-scanner',
-        title: 'Scan Handwritten Receipt',
-        bullets: [
-          'Snap any handwritten slip or supplier bill to auto-extract party, items & ₹ total.',
-        ],
-        actionLabel: 'Open Scanner',
+        title: isHindi ? 'हस्तलिखित पर्ची स्कैन करें' : 'Scan Handwritten Receipt',
+        bullets: isHindi
+          ? ['कागज़ की पर्ची की फ़ोटो खींचें और सीधे खाते में जोड़ें।']
+          : ['Snap any handwritten slip or supplier bill to auto-extract party, items & ₹ total.'],
+        actionLabel: isHindi ? 'स्कैनर खोलें' : 'Open Scanner',
         targetAction: 'parchi',
         read: Boolean(notifPrefs['tip-parchi-scanner']?.read),
         fav: Boolean(notifPrefs['tip-parchi-scanner']?.fav),
-        timeLabel: 'Receipt Scanner',
+        timeLabel: isHindi ? 'रसीद स्कैनर' : 'Receipt Scanner',
       });
     }
 
     items.push({
       id: 'tip-voice-entry',
-      title:
-        capabilities.focus === 'personal'
+      title: isHindi
+        ? capabilities.focus === 'personal'
+          ? 'बोलकर एंट्री दर्ज करें'
+          : 'वॉयस बिल और काउंटर मोड'
+        : capabilities.focus === 'personal'
           ? 'Speak to Save · Hands-Free Voice'
           : 'Hands-Free Counter Mode & Voice Bills',
-      bullets: [
-        capabilities.focus === 'personal'
-          ? 'Tap the mic and speak naturally in Hindi, Hinglish, or English to record entries.'
-          : 'Speak ledger entries or bills naturally in Hindi, Hinglish, or English.',
-      ],
-      actionLabel: 'Try Voice Entry',
+      bullets: isHindi
+        ? ['माइक दबाकर सीधे बोलकर लेन-देन या बिल दर्ज करें।']
+        : [
+            capabilities.focus === 'personal'
+              ? 'Tap the mic and speak naturally to record entries.'
+              : 'Speak ledger entries or bills naturally.',
+          ],
+      actionLabel: isHindi ? 'बोलकर देखें' : 'Try Voice Entry',
       targetAction: 'voice',
       read: Boolean(notifPrefs['tip-voice-entry']?.read),
       fav: Boolean(notifPrefs['tip-voice-entry']?.fav),
-      timeLabel: 'Speak to Save',
+      timeLabel: isHindi ? 'बोलकर दर्ज करें' : 'Speak to Save',
     });
 
     return items;
@@ -2444,6 +2476,7 @@ function BolBahiAppInner() {
     dailyStats.todayKey,
     notifPrefs,
     capabilities.focus,
+    language,
   ]);
 
   const updateNotifPref = (id: string, patch: { read?: boolean; fav?: boolean }) => {
@@ -2971,12 +3004,16 @@ function BolBahiAppInner() {
         kind: actionToast.kind,
         title:
           actionToast.kind === 'added'
-            ? `Saved ${formatINR(actionToast.tx.amount)}`
-            : `Removed ${formatINR(actionToast.tx.amount)}`,
+            ? language === 'hi'
+              ? `${formatINR(actionToast.tx.amount)} सहेजे गए`
+              : `Saved ${formatINR(actionToast.tx.amount)}`
+            : language === 'hi'
+              ? `${formatINR(actionToast.tx.amount)} हटाए गए`
+              : `Removed ${formatINR(actionToast.tx.amount)}`,
         subtitle:
           actionToast.kind === 'added'
-            ? `${actionToast.account.name} · Bal ${formatINR(Math.abs(actionToast.newBalance))}`
-            : `${actionToast.account.name} · Entry removed`,
+            ? `${actionToast.account.name} · ${language === 'hi' ? 'शेष' : 'Bal'} ${formatINR(Math.abs(actionToast.newBalance))}`
+            : `${actionToast.account.name} · ${language === 'hi' ? 'प्रविष्टि हटाई गई' : 'Entry removed'}`,
         whatsappUrl:
           actionToast.kind === 'added'
             ? buildWhatsAppUrl(
@@ -3051,8 +3088,8 @@ function BolBahiAppInner() {
       className="w-full lg:max-w-[1200px] mx-auto h-[100dvh] min-h-0 overflow-hidden relative lg:shadow-2xl flex flex-col select-none spatial-shell-bg native-app-shell text-[var(--ink)]"
     >
       <AmbientGlassBackdrop />
-      <LegalConsentGate />
-      <OfflineIndicator />
+      <LegalConsentGate language={language} />
+      <OfflineIndicator language={language} />
 
       {storageWarning && (
         <div
@@ -3069,12 +3106,12 @@ function BolBahiAppInner() {
               onClick={handleExportJson}
               className="px-2.5 py-1 rounded-lg bg-[var(--credit-red)] text-white text-[11px] font-extrabold"
             >
-              Backup
+              {language === 'hi' ? 'बैकअप' : 'Backup'}
             </button>
             <button
               type="button"
               onClick={() => setStorageWarning(null)}
-              aria-label="Dismiss storage alert"
+              aria-label={language === 'hi' ? 'अलर्ट बंद करें' : 'Dismiss storage alert'}
               className="p-1 rounded-full hover:bg-black/10"
             >
               <X className="w-3.5 h-3.5" />
@@ -3142,6 +3179,7 @@ function BolBahiAppInner() {
           headerContextLabel={unifiedPulse.headerContextLabel}
           activeFyLabel={fyLabel}
           onCycleFy={handleCycleFy}
+          onOpenFySelector={() => setFyModalOpen(true)}
           gallaBalance={gallaPulse.cashDrawerBalance}
           capabilities={capabilities}
           personaPrefs={personaPrefs}
@@ -3278,6 +3316,10 @@ function BolBahiAppInner() {
               onSyncLedgerParty={handleInlineQuickAdd}
               onUnsyncLedgerTx={handleUnsyncLedgerTx}
               onUpdateSyncedLedgerTx={handleUpdateSyncedLedgerTx}
+              activeFyId={activeFyId}
+              fyLabel={fyLabel}
+              onCycleFy={handleCycleFy}
+              onOpenFySelector={() => setFyModalOpen(true)}
             />
           )}
 
@@ -3291,6 +3333,7 @@ function BolBahiAppInner() {
             language={language}
             fyLabel={fyLabel}
             onCycleFy={handleCycleFy}
+            onOpenFySelector={() => setFyModalOpen(true)}
             openingBalanceByAccountId={fyLedger.openingBalanceByAccountId}
             openingBalanceSummary={{
               receivable: fyLedger.totalOpeningReceivable,

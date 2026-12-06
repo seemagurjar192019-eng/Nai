@@ -584,11 +584,11 @@ describe('Agriculture & Farming Store', () => {
     assert.equal(oSum.retainedQty, 2);
     assert.equal(oSum.retainedEstimatedValue, 2000);
 
-    // Loss scenario in Bataidar slip clearly labels Nuksaan / Loss and shows Owner vs Partner shares
+    // Loss scenario in crop share slip clearly labels Loss and shows Owner vs Partner shares
     assert.ok(oSum.netProfit < 0);
     const slip = buildBataidarHisaabSlip(onion, oSum, 'Kisan Farm');
     assert.ok(slip.includes('Owner Expense'));
-    assert.ok(slip.includes('Nuksaan / Loss'));
+    assert.ok(slip.includes('(Loss)'));
 
     const farm = computeFarmSummary(state.crops, state.expenses, state.sales, '2026-11-25', state.workerEntries);
     assert.equal(farm.totalRetainedQty, 2);

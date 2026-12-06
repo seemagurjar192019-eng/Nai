@@ -1,5 +1,7 @@
 'use client';
 
+import { formatExactINR } from './i18n';
+
 export type InterestRatePeriod = 'month' | 'year';
 export type InterestType = 'simple' | 'compound';
 export type CompoundFrequency = 'monthly' | 'quarterly' | 'half-yearly' | 'yearly';
@@ -177,6 +179,14 @@ export interface InterestHeroSummary {
   interestAmount: number;
   dailyRateAmount: number;
   dailyRateDirection: 'earn' | 'owe' | 'net';
+  givenDailyRate: number;
+  takenDailyRate: number;
+  givenPrincipal: number;
+  givenInterest: number;
+  takenPrincipal: number;
+  takenInterest: number;
+  givenCount: number;
+  takenCount: number;
   count: number;
 }
 
@@ -189,13 +199,46 @@ export interface PersonLoanGroup {
   totalLiveInterest: number;
   totalDue: number;
   totalDailyRate: number;
+  givenPrincipal: number;
+  givenInterest: number;
+  givenDailyRate: number;
   givenDue: number;
+  takenPrincipal: number;
+  takenInterest: number;
+  takenDailyRate: number;
   takenDue: number;
   activeCount: number;
   overdueCount: number;
   isAllPaused: boolean;
   isAllSettled: boolean;
   highestRateLoanId: string;
+}
+
+export type PassbookEventType =
+  | 'loan_start'
+  | 'topup'
+  | 'capitalized'
+  | 'payment'
+  | 'rate_change'
+  | 'pause'
+  | 'resume'
+  | 'waiver';
+
+export interface PartyPassbookEntry {
+  id: string;
+  loanId: string;
+  loanNumber: number;
+  direction: LoanDirection;
+  date: string;
+  type: PassbookEventType;
+  amount: number;
+  interestPart?: number;
+  principalPart?: number;
+  ratePct?: number;
+  ratePeriod?: InterestRatePeriod;
+  interestType?: InterestType;
+  note?: string;
+  runningNetPrincipal: number;
 }
 
 export const INTEREST_LOANS_STORAGE_KEY = 'ucred_interest_loans_v1';
@@ -295,6 +338,27 @@ export function formatSaikdaRate(
     : `${cleanPct}%/yr · ₹${cleanSaikda}/100 mo`;
 }
 
+/**
+ * Clean strictly separated rate display (pure Hindi or pure English, zero mixed Hinglish).
+ */
+export function formatCleanRateLabel(
+  ratePct: number,
+  ratePeriod: InterestRatePeriod,
+  hi = false
+): string {
+  const monthlyEq = round2(getMonthlyEquivalentRate(ratePct, ratePeriod));
+  const cleanPct = Number.isInteger(ratePct) ? String(ratePct) : String(round2(ratePct));
+  const cleanMonthly = Number.isInteger(monthlyEq) ? String(monthlyEq) : String(monthlyEq);
+  if (hi) {
+    return ratePeriod === 'month'
+      ? `${cleanPct}%/माह · ₹${cleanMonthly} सैकड़ा`
+      : `${cleanPct}%/साल · ₹${cleanMonthly}/माह`;
+  }
+  return ratePeriod === 'month'
+    ? `${cleanPct}%/mo`
+    : `${cleanPct}%/yr (${cleanMonthly}%/mo)`;
+}
+
 export function getCompoundFrequencyDays(freq?: CompoundFrequency): number {
   switch (freq) {
     case 'quarterly':
@@ -312,14 +376,14 @@ export function getCompoundFrequencyDays(freq?: CompoundFrequency): number {
 export function getCompoundFrequencyLabel(freq: CompoundFrequency, hi = false): string {
   switch (freq) {
     case 'quarterly':
-      return hi ? 'तिमाही (3 माह पलटी)' : 'Quarterly (3 mo)';
+      return hi ? 'तिमाही (3 माह)' : 'Quarterly (3 mo)';
     case 'half-yearly':
-      return hi ? 'छमाही (6 माह पलटी)' : 'Half-Yearly (6 mo)';
+      return hi ? 'छमाही (6 माह)' : 'Half-Yearly (6 mo)';
     case 'yearly':
-      return hi ? 'सालाना (12 माह पलटी)' : 'Yearly (12 mo)';
+      return hi ? 'सालाना (12 माह)' : 'Yearly (12 mo)';
     case 'monthly':
     default:
-      return hi ? 'मासिक (हर माह पलटी)' : 'Monthly (1 mo)';
+      return hi ? 'मासिक (हर माह)' : 'Monthly (1 mo)';
   }
 }
 
@@ -777,7 +841,13 @@ export function groupLoansByPerson(
     let totalLiveInterest = 0;
     let totalDue = 0;
     let totalDailyRate = 0;
+    let givenPrincipal = 0;
+    let givenInterest = 0;
+    let givenDailyRate = 0;
     let givenDue = 0;
+    let takenPrincipal = 0;
+    let takenInterest = 0;
+    let takenDailyRate = 0;
     let takenDue = 0;
     let activeCount = 0;
     let overdueCount = 0;
@@ -791,8 +861,17 @@ export function groupLoansByPerson(
       totalDailyRate += item.metrics.dailyRate;
       if (!item.metrics.isSettled) activeCount++;
       if (item.metrics.isOverdue) overdueCount++;
-      if (item.loan.direction === 'given') givenDue += item.metrics.totalDue;
-      else takenDue += item.metrics.totalDue;
+      if (item.loan.direction === 'given') {
+        givenPrincipal += item.metrics.currentPrincipal;
+        givenInterest += item.metrics.netInterestDue;
+        givenDailyRate += item.metrics.dailyRate;
+        givenDue += item.metrics.totalDue;
+      } else {
+        takenPrincipal += item.metrics.currentPrincipal;
+        takenInterest += item.metrics.netInterestDue;
+        takenDailyRate += item.metrics.dailyRate;
+        takenDue += item.metrics.totalDue;
+      }
     }
 
     const activeItems = enriched.filter((e) => !e.metrics.isSettled);
@@ -807,7 +886,13 @@ export function groupLoansByPerson(
       totalLiveInterest: round2(totalLiveInterest),
       totalDue: round2(totalDue),
       totalDailyRate: round2(totalDailyRate),
+      givenPrincipal: round2(givenPrincipal),
+      givenInterest: round2(givenInterest),
+      givenDailyRate: round2(givenDailyRate),
       givenDue: round2(givenDue),
+      takenPrincipal: round2(takenPrincipal),
+      takenInterest: round2(takenInterest),
+      takenDailyRate: round2(takenDailyRate),
       takenDue: round2(takenDue),
       activeCount,
       overdueCount,
@@ -818,6 +903,175 @@ export function groupLoansByPerson(
   }
 
   return groups;
+}
+
+/**
+ * Builds a unified chronological passbook statement across all loans of a party up to refDateIso.
+ */
+export function buildPartyPassbookEntries(
+  loans: InterestLoan[],
+  refDateIso = getTodayIso()
+): PartyPassbookEntry[] {
+  interface RawEvent extends Omit<PartyPassbookEntry, 'runningNetPrincipal'> {
+    sortOrder: number;
+    principalDelta: number;
+  }
+
+  const events: RawEvent[] = [];
+
+  loans.forEach((loan, idx) => {
+    const loanNumber = idx + 1;
+    const sign = loan.direction === 'given' ? 1 : -1;
+
+    if (loan.startDate <= refDateIso) {
+      events.push({
+        id: `start_${loan.id}`,
+        loanId: loan.id,
+        loanNumber,
+        direction: loan.direction,
+        date: loan.startDate,
+        type: 'loan_start',
+        amount: loan.principal,
+        ratePct: loan.ratePct,
+        ratePeriod: loan.ratePeriod,
+        interestType: loan.interestType,
+        note: loan.note,
+        sortOrder: 0,
+        principalDelta: sign * loan.principal,
+      });
+    }
+
+    for (const a of loan.principalAdditions || []) {
+      if (a.date > refDateIso) continue;
+      events.push({
+        id: a.id,
+        loanId: loan.id,
+        loanNumber,
+        direction: loan.direction,
+        date: a.date,
+        type: a.isBahiBadli ? 'capitalized' : 'topup',
+        amount: a.amount,
+        note: a.note,
+        sortOrder: 1,
+        principalDelta: sign * a.amount,
+      });
+    }
+
+    for (const r of loan.rateRevisions || []) {
+      if (r.effectiveDate > refDateIso) continue;
+      events.push({
+        id: r.id,
+        loanId: loan.id,
+        loanNumber,
+        direction: loan.direction,
+        date: r.effectiveDate,
+        type: 'rate_change',
+        amount: 0,
+        ratePct: r.ratePct,
+        ratePeriod: r.ratePeriod,
+        interestType: r.interestType,
+        note: r.note,
+        sortOrder: 2,
+        principalDelta: 0,
+      });
+    }
+
+    for (const pp of loan.pausePeriods || []) {
+      if (pp.pausedFrom <= refDateIso) {
+        events.push({
+          id: `${pp.id}_pause`,
+          loanId: loan.id,
+          loanNumber,
+          direction: loan.direction,
+          date: pp.pausedFrom,
+          type: 'pause',
+          amount: 0,
+          note: pp.note,
+          sortOrder: 3,
+          principalDelta: 0,
+        });
+      }
+      if (pp.resumedOn && pp.resumedOn <= refDateIso) {
+        events.push({
+          id: `${pp.id}_resume`,
+          loanId: loan.id,
+          loanNumber,
+          direction: loan.direction,
+          date: pp.resumedOn,
+          type: 'resume',
+          amount: 0,
+          note: pp.note,
+          sortOrder: 4,
+          principalDelta: 0,
+        });
+      }
+    }
+
+    for (const p of loan.payments || []) {
+      if (p.paymentDate > refDateIso) continue;
+      events.push({
+        id: p.id,
+        loanId: loan.id,
+        loanNumber,
+        direction: loan.direction,
+        date: p.paymentDate,
+        type: 'payment',
+        amount: p.amount,
+        interestPart: p.interestDeducted,
+        principalPart: p.principalDeducted,
+        note: p.note,
+        sortOrder: 5,
+        principalDelta: -sign * (p.principalDeducted || 0),
+      });
+    }
+
+    for (const w of loan.waivers || []) {
+      if (w.date > refDateIso) continue;
+      events.push({
+        id: w.id,
+        loanId: loan.id,
+        loanNumber,
+        direction: loan.direction,
+        date: w.date,
+        type: 'waiver',
+        amount: w.totalWaived,
+        interestPart: w.waivedInterest,
+        principalPart: w.waivedPrincipal,
+        note: w.note,
+        sortOrder: 6,
+        principalDelta: -sign * (w.waivedPrincipal || 0),
+      });
+    }
+  });
+
+  // Sort chronologically to compute exact running principal balance
+  events.sort((a, b) => {
+    if (a.date !== b.date) return a.date.localeCompare(b.date);
+    return a.sortOrder - b.sortOrder;
+  });
+
+  let runningNetPrincipal = 0;
+  const ledger: PartyPassbookEntry[] = events.map((ev) => {
+    runningNetPrincipal = round2(runningNetPrincipal + ev.principalDelta);
+    return {
+      id: ev.id,
+      loanId: ev.loanId,
+      loanNumber: ev.loanNumber,
+      direction: ev.direction,
+      date: ev.date,
+      type: ev.type,
+      amount: ev.amount,
+      interestPart: ev.interestPart,
+      principalPart: ev.principalPart,
+      ratePct: ev.ratePct,
+      ratePeriod: ev.ratePeriod,
+      interestType: ev.interestType,
+      note: ev.note,
+      runningNetPrincipal,
+    };
+  });
+
+  return ledger.reverse();
 }
 
 /**
@@ -927,6 +1181,14 @@ export function computeFilteredInterestHero(
       interestAmount: full.givenInterest,
       dailyRateAmount: full.givenDailyRate,
       dailyRateDirection: 'earn',
+      givenDailyRate: full.givenDailyRate,
+      takenDailyRate: 0,
+      givenPrincipal: full.givenPrincipal,
+      givenInterest: full.givenInterest,
+      takenPrincipal: 0,
+      takenInterest: 0,
+      givenCount: givenActive.length,
+      takenCount: 0,
       count: givenActive.length,
     };
   }
@@ -948,6 +1210,14 @@ export function computeFilteredInterestHero(
       interestAmount: full.takenInterest,
       dailyRateAmount: full.takenDailyRate,
       dailyRateDirection: 'owe',
+      givenDailyRate: 0,
+      takenDailyRate: full.takenDailyRate,
+      givenPrincipal: 0,
+      givenInterest: 0,
+      takenPrincipal: full.takenPrincipal,
+      takenInterest: full.takenInterest,
+      givenCount: 0,
+      takenCount: takenActive.length,
       count: takenActive.length,
     };
   }
@@ -958,7 +1228,7 @@ export function computeFilteredInterestHero(
     return {
       headlineAmount: overSum.totalDue,
       headlineTone: overSum.totalDue > 0 ? 'negative' : 'neutral',
-      statusLabel: hi ? 'समय से ऊपर (Overdue)' : 'Overdue Interest Loans',
+      statusLabel: hi ? 'तारीख पार खाते' : 'Overdue Interest Loans',
       subtitle: hi
         ? `${overdueLoans.length} खाते तारीख पार`
         : `${overdueLoans.length} ${overdueLoans.length === 1 ? 'loan' : 'loans'} past due date`,
@@ -968,6 +1238,14 @@ export function computeFilteredInterestHero(
       interestAmount: overSum.totalLiveInterest,
       dailyRateAmount: overSum.totalDailyRate,
       dailyRateDirection: 'owe',
+      givenDailyRate: overSum.givenDailyRate,
+      takenDailyRate: overSum.takenDailyRate,
+      givenPrincipal: overSum.givenPrincipal,
+      givenInterest: overSum.givenInterest,
+      takenPrincipal: overSum.takenPrincipal,
+      takenInterest: overSum.takenInterest,
+      givenCount: overSum.givenCount,
+      takenCount: overSum.takenCount,
       count: overdueLoans.length,
     };
   }
@@ -981,7 +1259,7 @@ export function computeFilteredInterestHero(
     return {
       headlineAmount: round2(paidSum),
       headlineTone: 'neutral',
-      statusLabel: hi ? 'चुकता खाते (Settled)' : 'Settled & Closed Total Repaid',
+      statusLabel: hi ? 'चुकता खाते' : 'Settled & Closed Loans',
       subtitle: hi
         ? `${settledLoans.length} बंद खाते`
         : `${settledLoans.length} closed ${settledLoans.length === 1 ? 'loan' : 'loans'}`,
@@ -991,11 +1269,19 @@ export function computeFilteredInterestHero(
       interestAmount: round2(paidSum),
       dailyRateAmount: 0,
       dailyRateDirection: 'net',
+      givenDailyRate: 0,
+      takenDailyRate: 0,
+      givenPrincipal: 0,
+      givenInterest: 0,
+      takenPrincipal: 0,
+      takenInterest: 0,
+      givenCount: 0,
+      takenCount: 0,
       count: settledLoans.length,
     };
   }
 
-  // Default 'all': strictly Net Position = givenDue - takenDue
+  // Default 'all': Net headline, while keeping Lent & Borrowed daily accruals strictly separate!
   const netAbs = Math.abs(full.netDue);
   return {
     headlineAmount: netAbs,
@@ -1003,17 +1289,17 @@ export function computeFilteredInterestHero(
     statusLabel:
       full.netDue > 0
         ? hi
-          ? 'शुद्ध ब्याज स्थिति (लेना है)'
+          ? 'कुल ब्याज स्थिति · लेना है'
           : 'Net Position · You Get'
         : full.netDue < 0
           ? hi
-            ? 'शुद्ध ब्याज स्थिति (देना है)'
+            ? 'कुल ब्याज स्थिति · देना है'
             : 'Net Position · You Owe'
           : hi
-            ? 'शुद्ध ब्याज स्थिति (बराबर)'
+            ? 'कुल ब्याज स्थिति · बराबर'
             : 'Net Position · Balanced',
     subtitle: hi
-      ? `दिया: ₹${full.givenDue.toLocaleString('en-IN')} · लिया: ₹${full.takenDue.toLocaleString('en-IN')}`
+      ? `दिया: ${formatExactINR(full.givenDue)} · लिया: ${formatExactINR(full.takenDue)}`
       : `Lent ${full.givenCount} · Borrowed ${full.takenCount}`,
     principalLabel: hi ? 'दिया (लेना है)' : 'Lent (You Get)',
     principalAmount: full.givenDue,
@@ -1021,6 +1307,14 @@ export function computeFilteredInterestHero(
     interestAmount: full.takenDue,
     dailyRateAmount: Math.abs(full.netDailyRate),
     dailyRateDirection: full.netDailyRate >= 0 ? 'earn' : 'owe',
+    givenDailyRate: full.givenDailyRate,
+    takenDailyRate: full.takenDailyRate,
+    givenPrincipal: full.givenPrincipal,
+    givenInterest: full.givenInterest,
+    takenPrincipal: full.takenPrincipal,
+    takenInterest: full.takenInterest,
+    givenCount: full.givenCount,
+    takenCount: full.takenCount,
     count: full.activeCount,
   };
 }
@@ -1050,13 +1344,35 @@ export function filterLoansByFinancialYear(
 }
 
 /**
- * Builds a clear, professional WhatsApp statement string in plain English.
+ * Builds a clear WhatsApp statement string strictly in Hindi or English.
  */
 export function generateInterestWhatsAppText(
   loan: InterestLoan,
-  refDateIso = getTodayIso()
+  refDateIso = getTodayIso(),
+  hi = false
 ): string {
   const m = calculateLoanMetrics(loan, refDateIso);
+  if (hi) {
+    const directionStr = loan.direction === 'given' ? 'दिया गया (लेना है)' : 'लिया गया (देना है)';
+    const periodLabel = m.activeRatePeriod === 'month' ? 'माह' : 'साल';
+    const typeLabel = m.activeInterestType === 'compound' ? 'चक्रवृद्धि' : 'साधारण';
+    return (
+      `*Ucred ब्याज विवरण*\n\n` +
+      `नाम: ${loan.personName}\n` +
+      `प्रकार: ${directionStr}\n` +
+      `मूलधन बाकी: ${formatExactINR(m.currentPrincipal)}\n` +
+      `ब्याज दर: ${m.activeRatePct}% प्रति ${periodLabel} (${typeLabel})\n` +
+      `शुरू तारीख: ${loan.startDate}\n` +
+      `अवधि: ${m.daysElapsed} दिन\n` +
+      `अब तक का ब्याज: ${formatExactINR(m.netInterestDue)}\n` +
+      (m.totalPaid > 0 ? `कुल जमा: ${formatExactINR(m.totalPaid)}\n` : '') +
+      (m.totalWaived > 0 ? `छूट: ${formatExactINR(m.totalWaived)}\n` : '') +
+      `--------------------------------\n` +
+      `कुल बाकी राशि: ${formatExactINR(m.totalDue)}\n` +
+      `--------------------------------\n` +
+      `Ucred द्वारा तैयार`
+    );
+  }
   const directionStr = loan.direction === 'given' ? 'Lent (Receivable)' : 'Borrowed (Payable)';
   const rateStr = `${m.activeRatePct}% per ${m.activeRatePeriod} (${m.activeInterestType} interest)`;
 
@@ -1064,15 +1380,15 @@ export function generateInterestWhatsAppText(
     `*Ucred Interest Statement*\n\n` +
     `Name: ${loan.personName}\n` +
     `Type: ${directionStr}\n` +
-    `Principal Balance: ₹${m.currentPrincipal.toLocaleString('en-IN')}\n` +
+    `Principal Balance: ${formatExactINR(m.currentPrincipal)}\n` +
     `Interest Rate: ${rateStr}\n` +
     `Start Date: ${loan.startDate}\n` +
     `Duration: ${m.daysElapsed} days\n` +
-    `Live Interest Accrued: ₹${m.netInterestDue.toLocaleString('en-IN')}\n` +
-    (m.totalPaid > 0 ? `Total Paid Back: ₹${m.totalPaid.toLocaleString('en-IN')}\n` : '') +
-    (m.totalWaived > 0 ? `Waived Off: ₹${m.totalWaived.toLocaleString('en-IN')}\n` : '') +
+    `Live Interest Accrued: ${formatExactINR(m.netInterestDue)}\n` +
+    (m.totalPaid > 0 ? `Total Paid Back: ${formatExactINR(m.totalPaid)}\n` : '') +
+    (m.totalWaived > 0 ? `Waived Off: ${formatExactINR(m.totalWaived)}\n` : '') +
     `--------------------------------\n` +
-    `Total Amount Due: ₹${m.totalDue.toLocaleString('en-IN')}\n` +
+    `Total Amount Due: ${formatExactINR(m.totalDue)}\n` +
     `--------------------------------\n` +
     `Generated via Ucred`
   );
@@ -1080,13 +1396,39 @@ export function generateInterestWhatsAppText(
 
 export function generatePersonCombinedWhatsAppText(
   group: PersonLoanGroup,
-  refDateIso = getTodayIso()
+  refDateIso = getTodayIso(),
+  hi = false
 ): string {
+  if (hi) {
+    const lines = group.loans.map((item, idx) => {
+      const m = calculateLoanMetrics(item.loan, refDateIso);
+      const dirLabel = item.loan.direction === 'given' ? 'दिया' : 'लिया';
+      const pLabel = m.activeRatePeriod === 'month' ? 'माह' : 'साल';
+      return (
+        `${idx + 1}. ${dirLabel} (${item.loan.startDate}) @ ${m.activeRatePct}%/${pLabel}\n` +
+        `   मूलधन: ${formatExactINR(m.currentPrincipal)} + ब्याज: ${formatExactINR(m.netInterestDue)} = कुल: ${formatExactINR(m.totalDue)}`
+      );
+    });
+
+    return (
+      `*Ucred ब्याज पासबुक विवरण*\n\n` +
+      `नाम: ${group.personName}\n` +
+      `सक्रिय खाते: ${group.activeCount}\n\n` +
+      `${lines.join('\n\n')}\n\n` +
+      `--------------------------------\n` +
+      `कुल मूलधन: ${formatExactINR(group.totalPrincipal)}\n` +
+      `कुल ब्याज: ${formatExactINR(group.totalLiveInterest)}\n` +
+      `कुल शेष: ${formatExactINR(group.totalDue)}\n` +
+      `--------------------------------\n` +
+      `Ucred द्वारा तैयार`
+    );
+  }
+
   const lines = group.loans.map((item, idx) => {
     const m = calculateLoanMetrics(item.loan, refDateIso);
     return (
       `${idx + 1}. ${item.loan.direction === 'given' ? 'Lent' : 'Borrowed'} on ${item.loan.startDate} @ ${m.activeRatePct}%/${m.activeRatePeriod}\n` +
-      `   Principal: ₹${m.currentPrincipal.toLocaleString('en-IN')} + Interest: ₹${m.netInterestDue.toLocaleString('en-IN')} = Due: ₹${m.totalDue.toLocaleString('en-IN')}`
+      `   Principal: ${formatExactINR(m.currentPrincipal)} + Interest: ${formatExactINR(m.netInterestDue)} = Due: ${formatExactINR(m.totalDue)}`
     );
   });
 
@@ -1096,9 +1438,9 @@ export function generatePersonCombinedWhatsAppText(
     `Active Loans: ${group.activeCount}\n\n` +
     `${lines.join('\n\n')}\n\n` +
     `--------------------------------\n` +
-    `Total Principal: ₹${group.totalPrincipal.toLocaleString('en-IN')}\n` +
-    `Total Live Interest: ₹${group.totalLiveInterest.toLocaleString('en-IN')}\n` +
-    `Grand Total Due: ₹${group.totalDue.toLocaleString('en-IN')}\n` +
+    `Total Principal: ${formatExactINR(group.totalPrincipal)}\n` +
+    `Total Live Interest: ${formatExactINR(group.totalLiveInterest)}\n` +
+    `Grand Total Due: ${formatExactINR(group.totalDue)}\n` +
     `--------------------------------\n` +
     `Generated via Ucred`
   );

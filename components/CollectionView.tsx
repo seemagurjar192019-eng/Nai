@@ -68,6 +68,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
   const prefersReducedMotion = useReducedMotion();
   const t = getUIStrings(language);
   const copy = getAppCopy(language);
+  const hi = copy.isHindi;
   const [rawPartyKind, setRawPartyKind] = useState<AccountKind>('customer');
   const allowSuppliers = capabilities ? capabilities.showSuppliers : true;
   const partyKind: AccountKind = allowSuppliers ? rawPartyKind : 'customer';
@@ -121,7 +122,11 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
     setActionError('');
     const clean = upiInput.trim();
     if (!clean || !isValidUpiId(clean)) {
-      setActionError('Enter a valid UPI ID (e.g. yourshop@okicici or 9876543210@ybl).');
+      setActionError(
+        hi
+          ? 'मान्य UPI ID लिखें (उदा. yourshop@okicici या 9876543210@ybl)।'
+          : 'Enter a valid UPI ID (e.g. yourshop@okicici or 9876543210@ybl).'
+      );
       return;
     }
     setUpiBusy(true);
@@ -130,7 +135,13 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
       haptics.success();
       setShowUpiSetup(false);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to save UPI ID.');
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : hi
+            ? 'UPI ID सहेजी नहीं जा सकी।'
+            : 'Failed to save UPI ID.'
+      );
     } finally {
       setUpiBusy(false);
     }
@@ -145,7 +156,13 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
       haptics.success();
       setDueEditAccount(null);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to update due date.');
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : hi
+            ? 'तारीख अपडेट नहीं हो सकी।'
+            : 'Failed to update due date.'
+      );
     } finally {
       setDueBusy(false);
     }
@@ -156,11 +173,11 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
       <div className="flex items-center justify-between gap-2">
         <div>
           <h2 className="font-display text-2xl font-extrabold tracking-tight text-[var(--ink)]">
-            {copy.isHindi ? copy.overdue : 'Collections'}
+            {hi ? 'तकादा' : 'Collections'}
           </h2>
           <p className="text-xs font-medium text-[var(--ink-muted)] mt-0.5">
-            {copy.isHindi
-              ? 'बाकी रकम, UPI QR व रिमाइंडर'
+            {hi
+              ? 'बाकी रकम, UPI QR व तकादा संदेश'
               : 'Pending dues, UPI QR & payment reminders'}
           </p>
         </div>
@@ -168,7 +185,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
         <button
           type="button"
           onClick={() => setShowSort(true)}
-          aria-label="Sort collection accounts"
+          aria-label={hi ? 'क्रमबद्ध करें' : 'Sort collection accounts'}
           className="min-w-[44px] min-h-[44px] rounded-full ios-liquid-glass-regular flex items-center justify-center shrink-0 active:scale-[0.965] transition"
         >
           <SlidersHorizontal className="w-4 h-4 text-[var(--ink)]" strokeWidth={1.6} />
@@ -180,8 +197,14 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
         <div className="relative grid grid-cols-2 rounded-full ios-liquid-glass-regular p-1">
           {(
             [
-              { id: 'customer', label: `${capabilities?.primarySegmentLabel || 'Customers'} (Collect)` },
-              { id: 'supplier', label: `${capabilities?.secondarySegmentLabel || 'Suppliers'} (Pay)` },
+              {
+                id: 'customer',
+                label: capabilities?.primarySegmentLabel || (hi ? 'ग्राहक' : 'Customers'),
+              },
+              {
+                id: 'supplier',
+                label: capabilities?.secondarySegmentLabel || (hi ? 'डीलर' : 'Suppliers'),
+              },
             ] as const
           ).map((tab) => {
             const active = partyKind === tab.id;
@@ -243,7 +266,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
             <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.6} />
             <span>{actionError}</span>
           </span>
-          <button type="button" onClick={() => setActionError('')} aria-label="Dismiss error">
+          <button type="button" onClick={() => setActionError('')} aria-label={hi ? 'त्रुटि हटाएं' : 'Dismiss error'}>
             <X className="w-4 h-4" strokeWidth={1.6} />
           </button>
         </div>
@@ -253,12 +276,20 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
       {dueAccounts.length === 0 ? (
         <div className="rounded-[22px] ios27-inset-group p-8 text-center space-y-3">
           <p className="font-display text-base font-bold text-[var(--ink)]">
-            No pending {partyKind === 'customer' ? 'customer dues' : 'supplier payables'} in this filter
+            {hi
+              ? partyKind === 'customer'
+                ? 'इस फ़िल्टर में कोई बाकी ग्राहक नहीं है'
+                : 'इस फ़िल्टर में कोई देय राशि नहीं है'
+              : `No pending ${partyKind === 'customer' ? 'customer dues' : 'supplier payables'} in this filter`}
           </p>
           <p className="text-xs text-[var(--ink-muted)] leading-relaxed max-w-xs mx-auto">
-            {partyKind === 'customer'
-              ? 'Customers with pending credit balances appear here with instant UPI QR and 1-tap WhatsApp reminders.'
-              : 'Suppliers you owe money to appear here so you can settle on time.'}
+            {hi
+              ? partyKind === 'customer'
+                ? 'बाकी उधारी वाले ग्राहक यहां दिखाई देंगे, जिनसे सीधे UPI QR और WhatsApp रिमाइंडर भेजा जा सकता है।'
+                : 'जिन आपूर्तिकर्ताओं या डीलरों को भुगतान करना है, वे यहां दिखाई देंगे ताकि समय पर हिसाब हो सके।'
+              : partyKind === 'customer'
+                ? 'Customers with pending credit balances appear here with instant UPI QR and 1-tap WhatsApp reminders.'
+                : 'Suppliers you owe money to appear here so you can settle on time.'}
           </p>
           {filterChip !== 'all' && (
             <div className="pt-1">
@@ -271,7 +302,13 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                 className="min-h-[40px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Show All {partyKind === 'customer' ? 'Parties' : 'Suppliers'}</span>
+                <span>
+                  {hi
+                    ? partyKind === 'customer'
+                      ? 'सभी ग्राहक दिखाएं'
+                      : 'सभी डीलर दिखाएं'
+                    : `Show All ${partyKind === 'customer' ? 'Parties' : 'Suppliers'}`}
+                </span>
               </button>
             </div>
           )}
@@ -293,14 +330,14 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                 language,
               });
               const statusSummary = acc.promiseDate
-                ? `Promise: ${acc.promiseDate}`
+                ? hi ? `वादा: ${acc.promiseDate}` : `Promise: ${acc.promiseDate}`
                 : acc.dueDate
                   ? isOverdue
-                    ? `Overdue since ${acc.dueDate}`
-                    : `Due: ${acc.dueDate}`
+                    ? hi ? `देय तिथि बीत चुकी: ${acc.dueDate}` : `Overdue since ${acc.dueDate}`
+                    : hi ? `अंतिम तिथि: ${acc.dueDate}` : `Due: ${acc.dueDate}`
                   : acc.phone
                     ? `+91 ${acc.phone}`
-                    : 'Tap for UPI QR & details';
+                    : hi ? 'UPI QR व विवरण' : 'Tap for UPI QR & details';
 
               return (
                 <motion.div
@@ -365,7 +402,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                         }}
                         className="min-h-[38px] px-3.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap active:scale-95 transition"
                       >
-                        <span>{copy.isHindi ? 'खाता' : 'Open Ledger'}</span>
+                        <span>{hi ? 'खाता खोलें' : 'Open Ledger'}</span>
                       </button>
                     )}
                   </div>
@@ -384,8 +421,8 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
         >
           <Users className="w-4 h-4" />
           <span>
-            {copy.isHindi
-              ? `तकादा लिस्ट (${dueAccounts.length})`
+            {hi
+              ? `तकादा सूची (${dueAccounts.length})`
               : `Bulk Reminder Queue (${dueAccounts.length})`}
           </span>
         </button>
@@ -395,10 +432,10 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
       <DetentSheetOverlay
         open={Boolean(current && safeSelectedIndex !== null)}
         onClose={() => setSelectedIndex(null)}
-        title={current?.name || 'Reminder'}
+        title={current?.name || (hi ? 'तकादा' : 'Reminder')}
         subtitle={
           current?.dueDate
-            ? `Due: ${current.dueDate}`
+            ? `${hi ? 'अंतिम तिथि:' : 'Due:'} ${current.dueDate}`
             : current?.phone
               ? `+91 ${current.phone}`
               : undefined
@@ -421,10 +458,12 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                 </div>
                 <div className="min-w-0">
                   <p className="font-display text-sm font-extrabold text-[var(--ink)] truncate">
-                    Open {current.name}&apos;s Full Statement
+                    {hi ? `${current.name} का पूरा खाता खोलें` : `Open ${current.name}'s Full Statement`}
                   </p>
                   <p className="text-[11px] text-[var(--ink-muted)] truncate">
-                    {current.promiseDate ? `Promise: ${current.promiseDate}` : 'View timeline & entries'}
+                    {current.promiseDate
+                      ? `${hi ? 'वादा:' : 'Promise:'} ${current.promiseDate}`
+                      : hi ? 'लेन-देन विवरण देखें' : 'View timeline & entries'}
                   </p>
                 </div>
               </div>
@@ -436,7 +475,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                 type="button"
                 disabled={safeSelectedIndex === 0}
                 onClick={() => setSelectedIndex((i) => Math.max(0, (i ?? 0) - 1))}
-                aria-label="Previous party"
+                aria-label={hi ? 'पिछली पार्टी' : 'Previous party'}
                 className="absolute left-2 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full spatial-card flex items-center justify-center disabled:opacity-30 active:scale-95 transition"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -447,14 +486,20 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                 onClick={() =>
                   setSelectedIndex((i) => Math.min(dueAccounts.length - 1, (i ?? 0) + 1))
                 }
-                aria-label="Next party"
+                aria-label={hi ? 'अगली पार्टी' : 'Next party'}
                 className="absolute right-2 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full spatial-card flex items-center justify-center disabled:opacity-30 active:scale-95 transition"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
 
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--ink-muted)]">
-                {partyKind === 'customer' ? 'Payment Due Reminder' : 'Supplier Payable'}
+                {hi
+                  ? partyKind === 'customer'
+                    ? 'बाकी भुगतान तकादा'
+                    : 'डीलर देय राशि'
+                  : partyKind === 'customer'
+                    ? 'Payment Due Reminder'
+                    : 'Supplier Payable'}
               </p>
               <p className="font-display text-3xl font-extrabold font-tabular text-[var(--credit-red)]">
                 {formatINR(Math.abs(current.balance))}
@@ -487,7 +532,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                       >
                         <span className="px-3.5 py-2 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-extrabold inline-flex items-center gap-1.5 shadow">
                           <QrCode className="w-4 h-4" />
-                          <span>Setup UPI</span>
+                          <span>{hi ? 'UPI जोड़ें' : 'Setup UPI'}</span>
                         </span>
                       </button>
                     )}
@@ -512,7 +557,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                 className="min-h-[46px] rounded-2xl bg-[var(--app-bg)] text-sm font-bold text-[var(--ink)] flex items-center justify-center gap-2 hover:bg-[var(--surface-subtle)] active:scale-95 transition"
               >
                 <Calendar className="w-4 h-4 text-[var(--brand-accent)]" />
-                <span className="font-tabular">{current.dueDate || 'Due Date'}</span>
+                <span className="font-tabular">{current.dueDate || (hi ? 'अंतिम तिथि' : 'Due Date')}</span>
               </button>
 
               <button
@@ -575,6 +620,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                         language
                       ),
                       upiId: business.upiId,
+                      hi,
                     });
                     const ok = await copyTextNatively(text);
                     if (ok) {
@@ -585,7 +631,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                   className="min-h-[50px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-extrabold text-sm flex items-center justify-center gap-2 active:scale-95 transition"
                 >
                   {reminderCopied ? <Check className="w-4 h-4 text-[var(--debit-green)]" /> : <Copy className="w-4 h-4" />}
-                  <span>{reminderCopied ? 'Copied ✓' : 'Copy'}</span>
+                  <span>{reminderCopied ? (hi ? 'कॉपी हुआ ✓' : 'Copied ✓') : hi ? 'कॉपी' : 'Copy'}</span>
                 </button>
               </div>
             ) : (
@@ -597,7 +643,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                 }}
                 className="w-full min-h-[50px] rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-extrabold text-sm flex items-center justify-center gap-2 tactile-key-primary active:scale-95 transition"
               >
-                <span>Open Supplier Ledger to Record Payment</span>
+                <span>{hi ? 'भुगतान दर्ज करने हेतु डीलर खाता खोलें' : 'Open Supplier Ledger to Record Payment'}</span>
               </button>
             )}
 
@@ -612,14 +658,16 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
       <DetentSheetOverlay
         open={showUpiSetup}
         onClose={() => setShowUpiSetup(false)}
-        title="Setup Shop UPI ID"
-        subtitle="Generates live QR codes for customers"
+        title={hi ? 'दुकान की UPI ID जोड़ें' : 'Setup Shop UPI ID'}
+        subtitle={hi ? 'ग्राहकों हेतु लाइव QR कोड बनेगा' : 'Generates live QR codes for customers'}
         initialDetent="peek"
         allowDetentToggle={false}
       >
         <div className="space-y-4">
           <p className="text-xs text-[var(--ink-muted)]">
-            Enter your VPA (e.g. sharma@okicici or 9876543210@ybl).
+            {hi
+              ? 'अपनी UPI ID दर्ज करें (उदा. sharma@okicici या 9876543210@ybl)।'
+              : 'Enter your VPA (e.g. sharma@okicici or 9876543210@ybl).'}
           </p>
           <input
             type="text"
@@ -639,14 +687,14 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
               onClick={handleSaveUpi}
               className="min-h-[46px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-bold tactile-key-primary disabled:opacity-60 active:scale-95 transition"
             >
-              {upiBusy ? 'Saving...' : 'Save UPI ID'}
+              {upiBusy ? (hi ? 'सहेज रहे हैं...' : 'Saving...') : hi ? 'UPI ID सहेजें' : 'Save UPI ID'}
             </button>
             <button
               type="button"
               onClick={() => setShowUpiSetup(false)}
               className="min-h-[46px] rounded-2xl bg-[var(--app-bg)] font-bold text-[var(--ink)] active:scale-95 transition"
             >
-              Cancel
+              {hi ? 'रद्द करें' : 'Cancel'}
             </button>
           </div>
         </div>
@@ -656,7 +704,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
       <DetentSheetOverlay
         open={Boolean(dueEditAccount)}
         onClose={() => setDueEditAccount(null)}
-        title={`Due Date — ${dueEditAccount?.name || ''}`}
+        title={hi ? `अंतिम तिथि — ${dueEditAccount?.name || ''}` : `Due Date — ${dueEditAccount?.name || ''}`}
         initialDetent="peek"
         allowDetentToggle={false}
       >
@@ -670,7 +718,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
             />
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2">
               {[
-                { label: 'Today', days: 0 },
+                { label: hi ? 'आज' : 'Today', days: 0 },
                 { label: '+7d', days: 7 },
                 { label: '+15d', days: 15 },
                 { label: '+30d', days: 30 },
@@ -696,7 +744,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                   }}
                   className="min-h-[28px] px-2 rounded-full text-[11px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
                 >
-                  Clear
+                  {hi ? 'हटाएं' : 'Clear'}
                 </button>
               )}
             </div>
@@ -709,14 +757,14 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
               onClick={handleSaveDue}
               className="min-h-[46px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-bold tactile-key-primary disabled:opacity-60 active:scale-95 transition"
             >
-              {dueBusy ? 'Saving...' : 'Save'}
+              {dueBusy ? (hi ? 'सहेज रहे हैं...' : 'Saving...') : hi ? 'सहेजें' : 'Save'}
             </button>
             <button
               type="button"
               onClick={() => setDueEditAccount(null)}
               className="min-h-[46px] rounded-2xl bg-[var(--app-bg)] font-bold text-[var(--ink)] active:scale-95 transition"
             >
-              Cancel
+              {hi ? 'रद्द करें' : 'Cancel'}
             </button>
           </div>
         </div>
@@ -726,17 +774,17 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
       <DetentSheetOverlay
         open={showSort}
         onClose={() => setShowSort(false)}
-        title="Sort Collections"
+        title={hi ? 'क्रमबद्ध करें' : 'Sort Collections'}
         initialDetent="peek"
         allowDetentToggle={false}
       >
         <div className="ios27-inset-group rounded-2xl divide-y divide-[var(--surface-border)] overflow-hidden">
           {(
             [
-              { id: 'due-amount', label: 'Due Amount (Highest First)' },
-              { id: 'recommended', label: 'Recommended' },
-              { id: 'last-payment', label: 'Last Payment' },
-              { id: 'latest-activity', label: 'Latest Activity' },
+              { id: 'due-amount', label: hi ? 'अधिकतम बाकी पहले' : 'Due Amount (Highest First)' },
+              { id: 'recommended', label: hi ? 'अनुशंसित' : 'Recommended' },
+              { id: 'last-payment', label: hi ? 'अंतिम भुगतान' : 'Last Payment' },
+              { id: 'latest-activity', label: hi ? 'नवीनतम गतिविधि' : 'Latest Activity' },
             ] as const
           ).map((opt) => (
             <button
@@ -763,14 +811,15 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
       <DetentSheetOverlay
         open={showBulkModal}
         onClose={() => setShowBulkModal(false)}
-        title="Payment Reminder Queue"
-        subtitle={`${dueAccounts.length} pending parties`}
+        title={hi ? 'तकादा सूची' : 'Payment Reminder Queue'}
+        subtitle={hi ? `${dueAccounts.length} पार्टियां` : `${dueAccounts.length} pending parties`}
         initialDetent="full"
       >
         <div className="space-y-3">
           <p className="text-xs text-[var(--ink-muted)]">
-            Tap Send next to any customer to launch their pre-filled WhatsApp payment reminder with
-            your UPI QR link.
+            {hi
+              ? 'ग्राहक के नाम के सामने भेजें पर टैप करके तुरंत UPI QR लिंक वाला WhatsApp रिमाइंडर भेजें।'
+              : 'Tap Send next to any customer to launch their pre-filled WhatsApp payment reminder with your UPI QR link.'}
           </p>
           <div className="ios27-inset-group rounded-2xl divide-y divide-[var(--surface-border)] overflow-hidden">
             {dueAccounts.map((acc) => {
@@ -793,7 +842,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                   <div className="min-w-0">
                     <p className="font-bold text-sm text-[var(--ink)] truncate">{acc.name}</p>
                     <p className="text-xs font-tabular font-bold text-[var(--credit-red)]">
-                      {formatINR(acc.balance)} Due
+                      {formatINR(acc.balance)} {hi ? 'बाकी' : 'Due'}
                     </p>
                   </div>
                   <button
@@ -805,7 +854,7 @@ export const CollectionView: React.FC<CollectionViewProps> = ({
                     className="min-h-[44px] px-3.5 rounded-xl bg-[var(--debit-green)] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 active:scale-95 transition"
                   >
                     <MessageCircle className="w-4 h-4" />
-                    <span>{copy.isHindi ? 'भेजें' : 'Send'}</span>
+                    <span>{hi ? 'भेजें' : 'Send'}</span>
                   </button>
                 </div>
               );

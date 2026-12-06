@@ -32,12 +32,15 @@ import {
   normalizeIndianPhoneInput,
 } from '@/lib/ux-helpers';
 import {
+  MAX_SAFE_MONEY_AMOUNT,
+  blockNonNumericKeys,
   formatDateTime,
   formatINR,
   getAppCopy,
   getLocalDateKey,
   getUIStrings,
   isValidIndianMobile,
+  sanitizeAmountInput,
 } from '@/lib/i18n';
 import {
   getPersonaAdaptation,
@@ -111,6 +114,7 @@ export interface CashKhataFeedProps {
   pendingSyncCount?: number;
   fyLabel?: string;
   onCycleFy?: () => void;
+  onOpenFySelector?: () => void;
   openingBalanceByAccountId?: Record<string, number>;
   openingBalanceSummary?: { receivable: number; payable: number; count: number } | null;
   onExportBackup?: () => void;
@@ -149,20 +153,20 @@ export interface CashKhataFeedProps {
   onOpenDailySummary: () => void;
 }
 
-const FILTER_OPTIONS: Array<{ id: LedgerFilterChip; label: string }> = [
-  { id: 'customer', label: 'All Parties' },
-  { id: 'supplier', label: 'All Suppliers' },
-  { id: 'due-today', label: 'Due Today' },
-  { id: 'pending-due', label: 'Pending Due' },
-  { id: 'upcoming-due', label: 'Upcoming Due' },
-  { id: 'defaulters', label: 'Overdue Parties' },
+const getFilterOptions = (isHi: boolean): Array<{ id: LedgerFilterChip; label: string }> => [
+  { id: 'customer', label: isHi ? 'सभी पार्टियां' : 'All Parties' },
+  { id: 'supplier', label: isHi ? 'सभी आपूर्तिकर्ता' : 'All Suppliers' },
+  { id: 'due-today', label: isHi ? 'आज बकाया' : 'Due Today' },
+  { id: 'pending-due', label: isHi ? 'बाकी देय' : 'Pending Due' },
+  { id: 'upcoming-due', label: isHi ? 'आने वाले बकाया' : 'Upcoming Due' },
+  { id: 'defaulters', label: isHi ? 'बकाया पार्टियां' : 'Overdue Parties' },
 ];
 
-const SORT_OPTIONS: Array<{ id: SortByOption; label: string }> = [
-  { id: 'recommended', label: 'Recommended' },
-  { id: 'latest-activity', label: 'Latest Activity' },
-  { id: 'due-amount', label: 'Due Amount (Highest First)' },
-  { id: 'last-payment', label: 'Last Payment' },
+const getSortOptions = (isHi: boolean): Array<{ id: SortByOption; label: string }> => [
+  { id: 'recommended', label: isHi ? 'सुझाए गए' : 'Recommended' },
+  { id: 'latest-activity', label: isHi ? 'ताज़ा लेन-देन' : 'Latest Activity' },
+  { id: 'due-amount', label: isHi ? 'सबसे ज़्यादा बाकी' : 'Due Amount (Highest First)' },
+  { id: 'last-payment', label: isHi ? 'पिछला भुगतान' : 'Last Payment' },
 ];
 
 const SPRING_FAST = SNAPPY_SPRING;
@@ -198,6 +202,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
   pendingSyncCount = 0,
   fyLabel,
   onCycleFy,
+  onOpenFySelector,
   openingBalanceByAccountId,
   openingBalanceSummary,
   onExportBackup,
@@ -459,7 +464,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
   const handleAddSubmit = async () => {
     setAddError('');
     if (!newName.trim()) {
-      setAddError('Enter party name first.');
+      setAddError(copy.isHindi ? 'पहले पार्टी का नाम लिखें।' : 'Enter party name first.');
       return;
     }
     const cleanPhone = newPhone.trim().replace(/\D/g, '');
@@ -468,7 +473,11 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
         (a) => a.phone && a.phone.replace(/\D/g, '') === cleanPhone
       );
       if (existing) {
-        setAddError(`Party "${existing.name}" with this phone number already exists! Opening ledger.`);
+        setAddError(
+          copy.isHindi
+            ? `"${existing.name}" इस नंबर से पहले से मौजूद है! खाता खोल रहे हैं।`
+            : `Party "${existing.name}" with this phone number already exists! Opening ledger.`
+        );
         haptics.tap();
         setAddingBusy(false);
         setTimeout(() => {
@@ -479,7 +488,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
       }
     }
     if (newPhone && !isValidIndianMobile(newPhone)) {
-      setAddError('Enter a valid 10-digit Indian mobile number.');
+      setAddError(copy.isHindi ? 'सही 10 अंकों का मोबाइल नंबर लिखें।' : 'Enter a valid 10-digit Indian mobile number.');
       return;
     }
     setAddingBusy(true);
@@ -496,7 +505,13 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
       setShowAddModal(false);
     } catch (err) {
       setAddingBusy(false);
-      setAddError(err instanceof Error ? err.message : 'Failed to create account.');
+      setAddError(
+        err instanceof Error
+          ? err.message
+          : copy.isHindi
+            ? 'खाता बनाने में समस्या आई।'
+            : 'Failed to create account.'
+      );
     }
   };
 
@@ -515,8 +530,12 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
     if (!quickEntryAccount) return;
     setQuickError('');
     const amt = Math.round((Number(quickAmount) || 0) * 100) / 100;
-    if (amt <= 0) {
-      setQuickError('Tap keypad digits above to enter an amount greater than ₹0.');
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setQuickError(copy.isHindi ? '₹0 से अधिक राशि दर्ज करें।' : 'Tap keypad digits above to enter an amount greater than ₹0.');
+      return;
+    }
+    if (amt > MAX_SAFE_MONEY_AMOUNT) {
+      setQuickError(copy.isHindi ? 'राशि सीमा से अधिक है।' : 'Amount exceeds supported ledger limit.');
       return;
     }
 
@@ -610,13 +629,16 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
     return () => window.removeEventListener('keydown', handleKey);
   }, [quickEntryAccount, quickSaving, quickCelebration]);
 
+  const filterOptions = useMemo(() => getFilterOptions(copy.isHindi), [copy.isHindi]);
+  const sortOptions = useMemo(() => getSortOptions(copy.isHindi), [copy.isHindi]);
+
   const availableFilterOptions = useMemo(
     () =>
-      FILTER_OPTIONS.filter((opt) => {
+      filterOptions.filter((opt) => {
         if (opt.id === 'supplier' && !capabilities.showSuppliers) return false;
         return true;
       }),
-    [capabilities.showSuppliers]
+    [filterOptions, capabilities.showSuppliers]
   );
 
   const segmentTabs = useMemo(() => {
@@ -633,15 +655,17 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
   }, [capabilities]);
 
   const activeFilterLabel =
-    FILTER_OPTIONS.find((f) => f.id === filterChip)?.label || capabilities.primarySegmentLabel;
+    filterOptions.find((f) => f.id === filterChip)?.label || capabilities.primarySegmentLabel;
   const hasSecondaryFilter = filterChip !== 'customer' && filterChip !== 'supplier';
 
   const addBtnLabel =
     capabilities.showSuppliers && segment === 'supplier'
-      ? 'Add Supplier'
+      ? t.addSupplier
       : capabilities.focus === 'personal'
-        ? 'Add Contact'
-        : 'Add Party';
+        ? copy.isHindi
+          ? 'नाम जोड़ें'
+          : 'Add Contact'
+        : t.addCustomer;
   const searching = Boolean(isSearchActive || searchQuery.trim());
 
   return (
@@ -655,6 +679,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               adaptiveHero={adaptiveHero}
               fyLabel={fyLabel}
               onCycleFy={onCycleFy}
+              onOpenFySelector={onOpenFySelector}
               openingBalanceSummary={openingBalanceSummary}
               partyCount={accounts.length}
               cashDrawerBalance={gallaPulse.cashDrawerBalance + gallaPulse.upiBankBalance}
@@ -749,14 +774,24 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
             {/* Desktop Counter Pulse Snapshot (Balances 2-column weight cleanly) */}
             <div className="hidden lg:block ios27-inset-group rounded-[22px] p-4 space-y-2.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-[var(--ink)]">Today&apos;s Counter</span>
+                <span className="font-semibold text-[var(--ink)]">
+                  {copy.isHindi ? 'आज का लेन-देन' : "Today's Counter"}
+                </span>
                 <span className="text-[11px] text-[var(--ink-muted)] font-tabular">
-                  {overdueCount > 0 ? `${overdueCount} Overdue` : 'All Clear'}
+                  {overdueCount > 0
+                    ? copy.isHindi
+                      ? `${overdueCount} बकाया`
+                      : `${overdueCount} Overdue`
+                    : copy.isHindi
+                      ? 'सब ठीक'
+                      : 'All Clear'}
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-3 pt-1 border-t border-[var(--glass-border)] font-tabular">
                 <div>
-                  <p className="text-[11px] text-[var(--ink-muted)]">Cash Inflow</p>
+                  <p className="text-[11px] text-[var(--ink-muted)]">
+                    {copy.isHindi ? 'नकद आया' : 'Cash Inflow'}
+                  </p>
                   <p className="font-display text-sm font-semibold text-[var(--debit-green)] mt-0.5">
                     <OdometerNumber
                       value={gallaPulse.todayInflow}
@@ -767,7 +802,9 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] text-[var(--ink-muted)]">Cash Outflow</p>
+                  <p className="text-[11px] text-[var(--ink-muted)]">
+                    {copy.isHindi ? 'नकद गया' : 'Cash Outflow'}
+                  </p>
                   <p className="font-display text-sm font-semibold text-[var(--credit-red)] mt-0.5">
                     <OdometerNumber
                       value={gallaPulse.todayOutflow}
@@ -780,7 +817,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               </div>
             </div>
 
-            {capabilities.showMandiCalculator && <MandiAadatHelper />}
+            {capabilities.showMandiCalculator && <MandiAadatHelper language={language} />}
           </div>
         )}
 
@@ -788,7 +825,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
         <div className={`space-y-3 ${searching ? 'lg:col-span-12' : 'lg:col-span-7'}`}>
           {!searching && segmentTabs.length > 1 && (
             <SegmentedGlassStrip
-              ariaLabel="Ledger sections"
+              ariaLabel={copy.isHindi ? 'खाता विभाग' : 'Ledger sections'}
               items={segmentTabs}
               activeId={
                 hasSecondaryFilter && segment !== 'galla'
@@ -818,7 +855,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
           ) : capabilities.focus === 'personal' ? (
             <div className="flex items-center justify-between gap-2 pt-1 pb-1">
               <SegmentedGlassStrip
-                ariaLabel="Filter personal ledger"
+                ariaLabel={copy.isHindi ? 'खाता फ़िल्टर' : 'Filter personal ledger'}
                 items={[
                   { id: 'all', label: copy.all },
                   { id: 'get', label: copy.isHindi ? copy.receivable : 'You Will Get' },
@@ -873,7 +910,13 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   whileTap={prefersReducedMotion ? undefined : { scale: 0.965 }}
                   transition={SPRING_FAST}
                   type="button"
-                  aria-label={hasSecondaryFilter ? `Filter: ${activeFilterLabel}` : 'Filter parties'}
+                  aria-label={
+                    hasSecondaryFilter
+                      ? `${copy.isHindi ? 'फ़िल्टर' : 'Filter'}: ${activeFilterLabel}`
+                      : copy.isHindi
+                        ? 'पार्टियां फ़िल्टर करें'
+                        : 'Filter parties'
+                  }
                   onPointerDown={(e) => haptics.pointerTap(e)}
                   onClick={(e) => {
                     haptics.clickFallbackTap(e.detail);
@@ -925,6 +968,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               todayInflow={gallaPulse.todayInflow}
               todayOutflow={gallaPulse.todayOutflow}
               isPersonalMode={false}
+              language={language}
               dismissedKey={dismissedNoticeKey}
               backupNeeded={backupNeeded}
               isOffline={isOffline}
@@ -951,15 +995,17 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     </span>
                     <div className="min-w-0">
                       <p className="text-[11px] font-medium text-[var(--ink-muted)]">
-                        Cash Drawer Today
+                        {copy.isHindi ? 'आज गल्ले में नकद' : 'Cash Drawer Today'}
                       </p>
                       <p className="font-display text-lg font-semibold text-[var(--ink)] font-tabular">
                         <OdometerNumber value={gallaPulse.cashDrawerBalance} hidden={hideBalance} />
                       </p>
                       <p className="text-[11px] font-normal text-[var(--ink-muted)] font-tabular">
-                        In <span className="text-[var(--debit-green)] font-medium">{formatINR(gallaPulse.todayInflow)}</span>
+                        {copy.isHindi ? 'आया' : 'In'}{' '}
+                        <span className="text-[var(--debit-green)] font-medium">{formatINR(gallaPulse.todayInflow)}</span>
                         {' · '}
-                        Out <span className="text-[var(--credit-red)] font-medium">{formatINR(gallaPulse.todayOutflow)}</span>
+                        {copy.isHindi ? 'गया' : 'Out'}{' '}
+                        <span className="text-[var(--credit-red)] font-medium">{formatINR(gallaPulse.todayOutflow)}</span>
                       </p>
                     </div>
                   </div>
@@ -974,7 +1020,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     }}
                     className="min-h-[40px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 shrink-0"
                   >
-                    <span>Open Cashbook</span>
+                    <span>{copy.isHindi ? 'गल्ला खोलें' : 'Open Cashbook'}</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </motion.button>
                 </div>
@@ -982,10 +1028,12 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                 {sortedCashbookEntries.length === 0 ? (
                   <div className="ios27-inset-group rounded-[22px] p-6 text-center space-y-1.5">
                     <p className="font-display text-sm font-semibold text-[var(--ink)]">
-                      No cashbook entries today
+                      {copy.isHindi ? 'आज गल्ले में कोई एंट्री नहीं' : 'No cashbook entries today'}
                     </p>
                     <p className="text-xs text-[var(--ink-muted)]">
-                      Tap Open Cashbook above to log cash inflows, expenses, or UPI payments.
+                      {copy.isHindi
+                        ? 'नकद, खर्च या UPI एंट्री जोड़ने के लिए ऊपर गल्ला खोलें पर टैप करें।'
+                        : 'Tap Open Cashbook above to log cash inflows, expenses, or UPI payments.'}
                     </p>
                   </div>
                 ) : (
@@ -1117,13 +1165,21 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               <div className="ios27-inset-group rounded-[22px] p-7 text-center space-y-3">
                 <p className="font-display text-sm font-semibold text-[var(--ink)]">
                   {searchQuery.trim()
-                    ? `No match for "${searchQuery.trim()}"`
-                    : `No ${filterChip === 'supplier' ? 'suppliers' : 'parties'} matched this view.`}
+                    ? copy.isHindi
+                      ? `"${searchQuery.trim()}" के लिए कोई परिणाम नहीं`
+                      : `No match for "${searchQuery.trim()}"`
+                    : copy.isHindi
+                      ? 'इस फ़िल्टर में कोई खाता नहीं मिला।'
+                      : `No ${filterChip === 'supplier' ? 'suppliers' : 'parties'} matched this view.`}
                 </p>
                 <p className="text-xs text-[var(--ink-muted)]">
                   {searchQuery.trim()
-                    ? 'Add them cleanly as a new party or record via voice.'
-                    : 'Try clearing your filter or add a new entry.'}
+                    ? copy.isHindi
+                      ? 'इसे नई पार्टी के रूप में जोड़ें या बोलकर एंट्री करें।'
+                      : 'Add them cleanly as a new party or record via voice.'
+                    : copy.isHindi
+                      ? 'फ़िल्टर हटाएं या नई पार्टी जोड़ें।'
+                      : 'Try clearing your filter or add a new entry.'}
                 </p>
                 <div className="flex items-center justify-center gap-2 pt-1 flex-wrap">
                   {(hasSecondaryFilter || personalFilter !== 'all' || sortBy !== 'latest-activity' || searchQuery.trim()) && (
@@ -1140,7 +1196,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                       className="min-h-[44px] px-3.5 rounded-full ios-liquid-glass-regular text-[var(--ink)] text-xs font-semibold inline-flex items-center gap-1.5"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Reset Filters</span>
+                      <span>{copy.isHindi ? 'फ़िल्टर हटाएं' : 'Reset Filters'}</span>
                     </motion.button>
                   )}
                   <motion.button
@@ -1158,11 +1214,15 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     <UserPlus className="w-3.5 h-3.5" />
                     <span>
                       {searchQuery.trim()
-                        ? `Add "${searchQuery.trim()}"`
+                        ? copy.isHindi
+                          ? `"${searchQuery.trim()}" जोड़ें`
+                          : `Add "${searchQuery.trim()}"`
                         : capabilities.showSuppliers && segment === 'supplier'
                           ? t.addSupplier
                           : capabilities.focus === 'personal'
-                            ? 'Add Contact'
+                            ? copy.isHindi
+                              ? 'नाम जोड़ें'
+                              : 'Add Contact'
                             : t.addCustomer}
                     </span>
                   </motion.button>
@@ -1185,7 +1245,9 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               <div className="space-y-2">
                 {isFuzzySuggestion && searchQuery.trim() && (
                   <p className="px-2 text-[11px] font-semibold text-[var(--ink-muted)]">
-                    Showing closest matches for &quot;{searchQuery.trim()}&quot;
+                    {copy.isHindi
+                      ? `"${searchQuery.trim()}" से मिलते-जुलते नाम`
+                      : `Showing closest matches for "${searchQuery.trim()}"`}
                   </p>
                 )}
                 <div className="ios27-inset-group rounded-[22px] divide-y divide-[var(--glass-border)] overflow-hidden">
@@ -1207,14 +1269,23 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                           if (acc.phone && acc.phone.length >= 4) {
                             disambiguator = `•••${acc.phone.slice(-4)}`;
                           } else if (capabilities.showSuppliers) {
-                            disambiguator = acc.kind === 'supplier' ? 'Supplier' : 'Customer';
+                            disambiguator =
+                              acc.kind === 'supplier'
+                                ? copy.isHindi
+                                  ? 'डीलर'
+                                  : 'Supplier'
+                                : copy.isHindi
+                                  ? 'ग्राहक'
+                                  : 'Customer';
                           } else {
                             disambiguator = `#${nextOrd}`;
                           }
                         }
                         const openingBf = openingBalanceByAccountId?.[acc.id] || 0;
                         if (openingBf !== 0) {
-                          const bfHint = `B/F ${formatINR(Math.abs(openingBf))}`;
+                          const bfHint = copy.isHindi
+                            ? `शेष ${formatINR(Math.abs(openingBf))}`
+                            : `B/F ${formatINR(Math.abs(openingBf))}`;
                           disambiguator = disambiguator ? `${disambiguator} · ${bfHint}` : bfHint;
                         }
                         return (
@@ -1233,6 +1304,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                             dueLabel={t.due}
                             advanceLabel={t.advance}
                             settledLabel={t.settled}
+                            language={language}
                             onSelect={onSelectAccount}
                             onQuickAdd={openQuickEntrySheet}
                             onSwipeRemind={onSwipeRemind}
@@ -1253,7 +1325,9 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     }}
                     className="w-full min-h-[44px] rounded-full liquid-glass text-xs font-semibold text-[var(--ink)] active:scale-[0.99] transition"
                   >
-                    Show More ({filteredAccounts.length - visibleCount} remaining)
+                    {copy.isHindi
+                      ? `और दिखाएं (${filteredAccounts.length - visibleCount} बाकी)`
+                      : `Show More (${filteredAccounts.length - visibleCount} remaining)`}
                   </button>
                 )}
               </div>
@@ -1266,8 +1340,10 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
       <DetentSheetOverlay
         open={showQuickMenuSheet}
         onClose={() => setShowQuickMenuSheet(false)}
-        title={`Quick Actions · ${activeAdaptation.focusBadge}`}
-        subtitle="Drag handle or tap expand for full view"
+        title={`${copy.isHindi ? 'त्वरित कार्य' : 'Quick Actions'} · ${activeAdaptation.focusBadge}`}
+        subtitle={
+          copy.isHindi ? 'पूरा देखने के लिए ऊपर खींचें' : 'Drag handle or tap expand for full view'
+        }
         initialDetent="peek"
       >
         <div className="grid grid-cols-1 gap-2.5">
@@ -1282,7 +1358,11 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
             className="w-full min-h-[52px] px-4 rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] flex items-center gap-3 text-left font-extrabold text-sm active:scale-[0.98] transition"
           >
             <UserPlus className="w-4 h-4 shrink-0" />
-            <span>Add New Party / {capabilities.primarySegmentLabel}</span>
+            <span>
+              {copy.isHindi
+                ? `नई पार्टी जोड़ें (${capabilities.primarySegmentLabel})`
+                : `Add New Party / ${capabilities.primarySegmentLabel}`}
+            </span>
           </button>
 
           {capabilities.focus !== 'personal' && (
@@ -1296,7 +1376,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               className="w-full min-h-[50px] px-4 rounded-2xl bg-[var(--app-bg)] text-[var(--ink)] flex items-center gap-3 text-left font-bold text-sm active:scale-[0.98] transition"
             >
               <Camera className="w-4 h-4 text-[var(--brand-accent)] shrink-0" />
-              <span>Scan Receipt</span>
+              <span>{copy.isHindi ? 'पर्ची / बिल स्कैन करें' : 'Scan Receipt'}</span>
             </button>
           )}
 
@@ -1311,7 +1391,11 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               className="w-full min-h-[50px] px-4 rounded-2xl bg-[var(--app-bg)] text-[var(--ink)] flex items-center gap-3 text-left font-bold text-sm active:scale-[0.98] transition"
             >
               <Wallet className="w-4 h-4 text-[var(--debit-green)] shrink-0" />
-              <span>Open {capabilities.gallaSegmentLabel || 'Galla Cashbook'}</span>
+              <span>
+                {copy.isHindi
+                  ? `${capabilities.gallaSegmentLabel || 'गल्ला'} खोलें`
+                  : `Open ${capabilities.gallaSegmentLabel || 'Cashbook'}`}
+              </span>
             </button>
           )}
 
@@ -1325,7 +1409,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
             className="w-full min-h-[50px] px-4 rounded-2xl bg-[var(--app-bg)] text-[var(--ink)] flex items-center gap-3 text-left font-bold text-sm active:scale-[0.98] transition"
           >
             <Repeat className="w-4 h-4 text-[var(--brand-accent)] shrink-0" />
-            <span>Hands-Free Counter Mode</span>
+            <span>{copy.isHindi ? 'लगातार बोलकर एंट्री मोड' : 'Hands-Free Counter Mode'}</span>
           </button>
         </div>
       </DetentSheetOverlay>
@@ -1336,10 +1420,10 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
         onClose={() => {
           if (!quickSaving && !quickCelebration) setQuickEntryAccount(null);
         }}
-        title={quickEntryAccount?.name || 'Quick Entry'}
+        title={quickEntryAccount?.name || (copy.isHindi ? 'त्वरित एंट्री' : 'Quick Entry')}
         subtitle={
           quickEntryAccount
-            ? `Current: ${
+            ? `${copy.isHindi ? 'मौजूदा' : 'Current'}: ${
                 hideBalance ? '₹••••' : formatINR(Math.abs(quickEntryAccount.balance))
               } ${
                 quickEntryAccount.balance > 0
@@ -1352,6 +1436,41 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
         }
         initialDetent="full"
         allowDetentToggle={false}
+        footer={
+          quickEntryAccount && !quickCelebration ? (
+            <motion.button
+              whileTap={{ scale: 0.965, y: 1 }}
+              transition={SPRING_FAST}
+              type="button"
+              disabled={quickSaving}
+              onClick={() => void handleSaveQuickEntry(false)}
+              className={`w-full min-h-[50px] rounded-2xl text-white font-extrabold text-base flex items-center justify-center gap-2 shadow-lg disabled:opacity-60 ${
+                quickDirection === 'received'
+                  ? 'bg-[var(--debit-green)]'
+                  : 'bg-[var(--credit-red)]'
+              }`}
+            >
+              <Check className="w-5 h-5" strokeWidth={1.6} />
+              <span>
+                {quickSaving
+                  ? copy.isHindi
+                    ? 'सेव हो रहा है...'
+                    : 'Saving...'
+                  : quickDirection === 'received'
+                    ? copy.isHindi
+                      ? 'जमा सेव करें'
+                      : capabilities.focus === 'personal'
+                        ? 'Save You Got'
+                        : 'Save Received'
+                    : copy.isHindi
+                      ? 'उधार सेव करें'
+                      : capabilities.focus === 'personal'
+                        ? 'Save You Gave'
+                        : 'Save Credit'}
+              </span>
+            </motion.button>
+          ) : undefined
+        }
       >
         {quickEntryAccount &&
           (quickCelebration ? (
@@ -1361,6 +1480,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               newBalance={quickCelebration.newBalance}
               amount={quickCelebration.amount}
               direction={quickCelebration.direction}
+              language={language}
             />
           ) : (
             <div className="space-y-3.5">
@@ -1381,7 +1501,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                           : 'text-[var(--ink-muted)]'
                     }`}
                   >
-                    Current:{' '}
+                    {copy.isHindi ? 'मौजूदा:' : 'Current:'}{' '}
                     {hideBalance ? '₹••••' : formatINR(Math.abs(quickEntryAccount.balance))}{' '}
                     {quickEntryAccount.balance > 0
                       ? t.due
@@ -1475,7 +1595,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     }}
                     className="min-h-[44px] px-3.5 rounded-xl liquid-glass text-xs font-bold text-[var(--ink-muted)] active:scale-95 transition shrink-0"
                   >
-                    Clear (AC)
+                    {copy.isHindi ? 'साफ़ करें' : 'Clear'}
                   </button>
                 )}
               </div>
@@ -1488,10 +1608,12 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   quickDirection,
                   numericAmt
                 );
-                const projLabel = formatProjectedBalanceLabel(proj);
+                const projLabel = formatProjectedBalanceLabel(proj, copy.isHindi);
                 return (
                   <div className="flex items-center justify-between text-xs font-semibold rounded-2xl bg-[var(--surface-subtle)] px-3.5 py-2">
-                    <span className="text-[var(--ink-muted)]">New Balance Preview</span>
+                    <span className="text-[var(--ink-muted)]">
+                      {copy.isHindi ? 'नया कुल हिसाब' : 'New Balance Preview'}
+                    </span>
                     <span
                       className={`font-bold font-tabular ${
                         projLabel.status === 'settled'
@@ -1539,7 +1661,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     }}
                     className="min-h-[40px] px-3 rounded-xl ios-liquid-glass-tinted-jama text-xs font-extrabold font-tabular text-[var(--debit-green)] whitespace-nowrap"
                   >
-                    Full ({formatINR(quickEntryAccount.balance)})
+                    {copy.isHindi ? 'पूरा' : 'Full'} ({formatINR(quickEntryAccount.balance)})
                   </motion.button>
                 )}
               </div>
@@ -1555,7 +1677,13 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                       disabled={quickSaving}
                       whileTap={{ scale: 0.965, y: 1 }}
                       transition={SPRING_FAST}
-                      aria-label={isBackspace ? 'Backspace' : `Keypad ${key}`}
+                      aria-label={
+                        isBackspace
+                          ? copy.isHindi
+                            ? 'मिटाएं'
+                            : 'Backspace'
+                          : `${copy.isHindi ? 'अंक' : 'Keypad'} ${key}`
+                      }
                       onPointerDown={(e) => {
                         if (!quickSaving && !(e.pointerType === 'mouse' && e.button !== 0)) {
                           haptics.keypad();
@@ -1626,13 +1754,13 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                 {capabilities.showGalla && (
                   <div className="flex items-center justify-between gap-2 rounded-2xl bg-[var(--app-bg)] px-3.5 py-1.5">
                     <span className="text-[11px] font-bold text-[var(--ink-muted)]">
-                      Sync to Galla
+                      {copy.isHindi ? 'गल्ले में जोड़ें' : 'Sync to Cashbook'}
                     </span>
                     <div className="flex items-center gap-1.5">
                       {(
                         [
-                          { id: null, label: 'Off' },
-                          { id: 'cash', label: 'Cash' },
+                          { id: null, label: copy.isHindi ? 'बंद' : 'Off' },
+                          { id: 'cash', label: copy.isHindi ? 'नकद' : 'Cash' },
                           { id: 'upi', label: 'UPI' },
                         ] as const
                       ).map((opt) => (
@@ -1669,11 +1797,17 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   className="rounded-2xl bg-[var(--alert-tint)] px-3.5 py-2.5 flex items-center justify-between gap-2"
                 >
                   <p className="text-xs font-semibold text-[var(--alert-amber)] leading-snug">
-                    Similar {formatINR(duplicateWarning.amount)} entry recorded{' '}
-                    {duplicateWarning.minutesAgo === 0
-                      ? 'just now'
-                      : `${duplicateWarning.minutesAgo}m ago`}
-                    . Save again?
+                    {copy.isHindi
+                      ? `${formatINR(duplicateWarning.amount)} की मिलती-जुलती एंट्री ${
+                          duplicateWarning.minutesAgo === 0
+                            ? 'अभी'
+                            : `${duplicateWarning.minutesAgo} मिनट पहले`
+                        } हुई है। फिर भी सेव करें?`
+                      : `Similar ${formatINR(duplicateWarning.amount)} entry recorded ${
+                          duplicateWarning.minutesAgo === 0
+                            ? 'just now'
+                            : `${duplicateWarning.minutesAgo}m ago`
+                        }. Save again?`}
                   </p>
                   <button
                     type="button"
@@ -1681,32 +1815,11 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     onClick={() => void handleSaveQuickEntry(true)}
                     className="min-h-[36px] px-3 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold shrink-0 active:scale-95 transition"
                   >
-                    Save Anyway
+                    {copy.isHindi ? 'फिर भी सेव' : 'Save Anyway'}
                   </button>
                 </div>
               )}
 
-              <motion.button
-                whileTap={{ scale: 0.965, y: 1 }}
-                transition={SPRING_FAST}
-                type="button"
-                disabled={quickSaving}
-                onClick={() => void handleSaveQuickEntry(false)}
-                className={`w-full min-h-[52px] rounded-2xl text-white font-extrabold text-base flex items-center justify-center gap-2 shadow-lg disabled:opacity-60 ${
-                  quickDirection === 'received'
-                    ? 'bg-[var(--debit-green)]'
-                    : 'bg-[var(--credit-red)]'
-                }`}
-              >
-                <Check className="w-5 h-5" strokeWidth={1.6} />
-                <span>
-                  {quickSaving
-                    ? 'Saving...'
-                    : quickDirection === 'received'
-                      ? (capabilities.focus === 'personal' ? 'Save You Got' : 'Save Received')
-                      : (capabilities.focus === 'personal' ? 'Save You Gave' : 'Save Credit')}
-                </span>
-              </motion.button>
             </div>
           ))}
       </DetentSheetOverlay>
@@ -1715,8 +1828,8 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
       <DetentSheetOverlay
         open={showFilterSortSheet}
         onClose={() => setShowFilterSortSheet(false)}
-        title="Filter & Sort Ledger"
-        subtitle="Drag handle to expand or dismiss"
+        title={copy.isHindi ? 'खाता फ़िल्टर व क्रम' : 'Filter & Sort Ledger'}
+        subtitle={copy.isHindi ? 'पूरा देखने के लिए खींचें' : 'Drag handle to expand or dismiss'}
         initialDetent="peek"
       >
         <div className="space-y-5">
@@ -1732,9 +1845,13 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               className="w-full rounded-2xl bg-[var(--app-bg)] px-4 py-3 flex items-center justify-between gap-3 text-left"
             >
               <div className="min-w-0">
-                <p className="text-xs font-extrabold text-[var(--ink)]">Show All Modes</p>
+                <p className="text-xs font-extrabold text-[var(--ink)]">
+                  {copy.isHindi ? 'सभी मोड एक साथ देखें' : 'Show All Modes'}
+                </p>
                 <p className="text-[11px] font-semibold text-[var(--ink-muted)]">
-                  Combine {activeAdaptation.focusBadge} with records from other modes
+                  {copy.isHindi
+                    ? `${activeAdaptation.focusBadge} के साथ अन्य खाते भी दिखाएं`
+                    : `Combine ${activeAdaptation.focusBadge} with records from other modes`}
                 </p>
               </div>
               <span
@@ -1751,7 +1868,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
 
           <div className="space-y-2">
             <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-              Filter Parties
+              {copy.isHindi ? 'पार्टियां चुनें' : 'Filter Parties'}
             </p>
             <div className="grid grid-cols-2 gap-2">
               {availableFilterOptions.map((f) => (
@@ -1780,10 +1897,10 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
 
           <div className="space-y-2">
             <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-              Sort Order
+              {copy.isHindi ? 'दिखाने का क्रम' : 'Sort Order'}
             </p>
             <div className="space-y-1.5">
-              {SORT_OPTIONS.map((opt) => (
+              {sortOptions.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
@@ -1808,29 +1925,37 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
           {agingBuckets.totalReceivable > 0 && (
             <div className="space-y-2 pt-2 border-t border-[var(--glass-border)]">
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-                Receivable Aging
+                {copy.isHindi ? 'बकाया अवधि' : 'Receivable Aging'}
               </p>
               <div className="grid grid-cols-4 gap-2 text-center font-tabular rounded-2xl bg-[var(--app-bg)] p-2.5">
                 <div>
-                  <p className="text-[10px] font-semibold text-[var(--ink-muted)]">0-30d</p>
+                  <p className="text-[10px] font-semibold text-[var(--ink-muted)]">
+                    {copy.isHindi ? '0-30 दिन' : '0-30d'}
+                  </p>
                   <p className="text-xs font-bold text-[var(--ink)]">
                     {formatINR(agingBuckets.bucket0to30)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[10px] font-semibold text-[var(--ink-muted)]">31-60d</p>
+                  <p className="text-[10px] font-semibold text-[var(--ink-muted)]">
+                    {copy.isHindi ? '31-60 दिन' : '31-60d'}
+                  </p>
                   <p className="text-xs font-bold text-[var(--ink)]">
                     {formatINR(agingBuckets.bucket31to60)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[10px] font-semibold text-[var(--ink-muted)]">61-90d</p>
+                  <p className="text-[10px] font-semibold text-[var(--ink-muted)]">
+                    {copy.isHindi ? '61-90 दिन' : '61-90d'}
+                  </p>
                   <p className="text-xs font-bold text-[var(--alert-amber)]">
                     {formatINR(agingBuckets.bucket61to90)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[10px] font-semibold text-[var(--ink-muted)]">90d+</p>
+                  <p className="text-[10px] font-semibold text-[var(--ink-muted)]">
+                    {copy.isHindi ? '90+ दिन' : '90d+'}
+                  </p>
                   <p className="text-xs font-bold text-[var(--credit-red)]">
                     {formatINR(agingBuckets.bucket90Plus)}
                   </p>
@@ -1847,17 +1972,33 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
         onClose={() => {
           if (!addingBusy) setShowAddModal(false);
         }}
-        title={`Add ${
+        title={
           capabilities.showSuppliers && newKind === 'supplier'
-            ? capabilities.secondarySegmentLabel || 'Supplier'
+            ? t.addSupplier
             : capabilities.focus === 'personal'
-              ? 'Contact'
-              : capabilities.primarySegmentLabel === 'Kisan'
-                ? 'Kisan'
-                : 'Customer'
-        }`}
-        subtitle="Creates instant ledger profile"
+              ? copy.isHindi
+                ? 'नाम जोड़ें'
+                : 'Add Contact'
+              : t.addCustomer
+        }
+        subtitle={copy.isHindi ? 'तुरंत नया खाता बनाता है' : 'Creates instant ledger profile'}
         initialDetent="peek"
+        footer={
+          <motion.button
+            whileTap={{ scale: 0.965, y: 1 }}
+            transition={SPRING_FAST}
+            type="button"
+            disabled={addingBusy}
+            onClick={() => void handleAddSubmit()}
+            className="tactile-key-primary w-full min-h-[50px] rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] disabled:opacity-60 text-[var(--brand-fg)] font-extrabold text-base"
+          >
+            {addingBusy
+              ? copy.isHindi
+                ? 'जोड़ रहे हैं...'
+                : 'Adding...'
+              : copy.confirm}
+          </motion.button>
+        }
       >
         <div className="space-y-4">
           {capabilities.showSuppliers && (
@@ -1888,7 +2029,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     : 'bg-[var(--app-bg)] text-[var(--ink)]'
                 }`}
               >
-                {capabilities.secondarySegmentLabel || 'Supplier'}
+                {capabilities.secondarySegmentLabel || (copy.isHindi ? 'डीलर' : 'Supplier')}
               </button>
             </div>
           )}
@@ -1896,7 +2037,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
           <div className="space-y-3">
             <div>
               <label htmlFor="add-party-name" className="block text-xs font-bold text-[var(--brand-accent)] mb-1">
-                Name
+                {copy.isHindi ? 'नाम' : 'Name'}
               </label>
               <input
                 id="add-party-name"
@@ -1915,14 +2056,18 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
               {duplicateNameMatches.length > 0 && (
                 <p className="mt-1.5 text-[11px] font-medium text-[var(--alert-amber)]">
                   {duplicateNameMatches.length === 1
-                    ? `"${duplicateNameMatches[0].name}" already exists — add a mobile number or surname to tell them apart.`
-                    : `${duplicateNameMatches.length} parties named "${duplicateNameMatches[0].name}" already exist — add a mobile number or surname.`}
+                    ? copy.isHindi
+                      ? `"${duplicateNameMatches[0].name}" पहले से मौजूद है — पहचान के लिए मोबाइल नंबर या उपनाम जोड़ें।`
+                      : `"${duplicateNameMatches[0].name}" already exists — add a mobile number or surname to tell them apart.`
+                    : copy.isHindi
+                      ? `"${duplicateNameMatches[0].name}" नाम के ${duplicateNameMatches.length} खाते पहले से मौजूद हैं — मोबाइल नंबर जोड़ें।`
+                      : `${duplicateNameMatches.length} parties named "${duplicateNameMatches[0].name}" already exist — add a mobile number or surname.`}
                 </p>
               )}
             </div>
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Mobile Number (Optional)
+                {copy.isHindi ? 'मोबाइल नंबर (वैकल्पिक)' : 'Mobile Number (Optional)'}
               </label>
               <input
                 type="tel"
@@ -1942,7 +2087,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Due Date (Optional)
+                  {copy.isHindi ? 'वादा तारीख (वैकल्पिक)' : 'Due Date (Optional)'}
                 </label>
                 <input
                   type="date"
@@ -1952,10 +2097,10 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                 />
                 <div className="flex items-center gap-1 mt-1.5 overflow-x-auto no-scrollbar">
                   {[
-                    { label: 'Today', days: 0 },
-                    { label: '+7d', days: 7 },
-                    { label: '+15d', days: 15 },
-                    { label: '+30d', days: 30 },
+                    { label: copy.today, days: 0 },
+                    { label: copy.isHindi ? '+7 दिन' : '+7d', days: 7 },
+                    { label: copy.isHindi ? '+15 दिन' : '+15d', days: 15 },
+                    { label: copy.isHindi ? '+30 दिन' : '+30d', days: 30 },
                   ].map((preset) => (
                     <button
                       key={preset.label}
@@ -1978,26 +2123,29 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                       }}
                       className="min-h-[26px] px-1.5 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
                     >
-                      Clear
+                      {copy.isHindi ? 'साफ़' : 'Clear'}
                     </button>
                   )}
                 </div>
               </div>
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Credit Limit ₹
+                  {copy.isHindi ? 'उधार सीमा ₹' : 'Credit Limit ₹'}
                 </label>
                 <input
                   type="number"
                   min="0"
-                  value={newCreditLimit}
-                  onChange={(e) => setNewCreditLimit(e.target.value)}
+                  inputMode="decimal"
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
                       void handleAddSubmit();
+                    } else {
+                      blockNonNumericKeys(e);
                     }
                   }}
+                  value={newCreditLimit}
+                  onChange={(e) => setNewCreditLimit(sanitizeAmountInput(e.target.value, 10, 0))}
                   placeholder="5000"
                   className="w-full min-h-[48px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-tabular font-bold text-[var(--ink)] outline-none"
                 />
@@ -2006,17 +2154,6 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
           </div>
 
           {addError && <p className="text-sm font-bold text-[var(--credit-red)]">{addError}</p>}
-
-          <motion.button
-            whileTap={{ scale: 0.965, y: 1 }}
-            transition={SPRING_FAST}
-            type="button"
-            disabled={addingBusy}
-            onClick={() => void handleAddSubmit()}
-            className="tactile-key-primary w-full min-h-[50px] rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] disabled:opacity-60 text-[var(--brand-fg)] font-extrabold text-base"
-          >
-            {addingBusy ? 'Adding...' : 'Confirm'}
-          </motion.button>
         </div>
       </DetentSheetOverlay>
     </div>

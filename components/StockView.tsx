@@ -4,13 +4,14 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { AlertTriangle, Edit3, Minus, Package, Plus, Search, Trash2, X } from 'lucide-react';
 import { formatINR } from '@/lib/i18n';
-import type { StockItem } from '@/lib/types';
+import type { LanguageCode, StockItem } from '@/lib/types';
 import { haptics } from '@/utils/haptics';
 import { DetentSheetOverlay } from './motion/DetentSheetOverlay';
 import { SNAPPY_SPRING, calculateStaggerDelay } from './motion/SpatialMotionEngine';
 
 interface StockViewProps {
   items: StockItem[];
+  language?: LanguageCode;
   onSaveItem: (payload: {
     existingId?: string;
     name: string;
@@ -27,16 +28,18 @@ const SEG_SPRING = SNAPPY_SPRING;
 
 export const StockView: React.FC<StockViewProps> = ({
   items,
+  language = 'en',
   onSaveItem,
   onDeleteItem,
 }) => {
+  const hi = language === 'hi';
   const prefersReducedMotion = useReducedMotion();
   const [search, setSearch] = useState('');
   const [stockFilter, setStockFilter] = useState<'all' | 'low'>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | undefined>(undefined);
   const [name, setName] = useState('');
-  const [unit, setUnit] = useState('pcs');
+  const [unit, setUnit] = useState(hi ? 'पीस' : 'pcs');
   const [salePrice, setSalePrice] = useState('');
   const [purchasePrice, setPurchasePrice] = useState('');
   const [quantity, setQuantity] = useState('');
@@ -68,7 +71,7 @@ export const StockView: React.FC<StockViewProps> = ({
     haptics.tap();
     setEditingItemId(undefined);
     setName('');
-    setUnit('pcs');
+    setUnit(hi ? 'पीस' : 'pcs');
     setSalePrice('');
     setPurchasePrice('');
     setQuantity('');
@@ -93,7 +96,7 @@ export const StockView: React.FC<StockViewProps> = ({
   const handleSave = async () => {
     setErrorMsg('');
     if (!name.trim()) {
-      setErrorMsg('Please enter an item name.');
+      setErrorMsg(hi ? 'सामान का नाम लिखें।' : 'Please enter an item name.');
       return;
     }
     setSaving(true);
@@ -101,7 +104,7 @@ export const StockView: React.FC<StockViewProps> = ({
       await onSaveItem({
         existingId: editingItemId,
         name: name.trim(),
-        unit: unit.trim() || 'pcs',
+        unit: unit.trim() || (hi ? 'पीस' : 'pcs'),
         salePrice: Math.max(0, Number(salePrice) || 0),
         purchasePrice: Math.max(0, Number(purchasePrice) || 0),
         quantity: Math.max(0, Number(quantity) || 0),
@@ -110,7 +113,9 @@ export const StockView: React.FC<StockViewProps> = ({
       haptics.success();
       setModalOpen(false);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to save stock item.');
+      setErrorMsg(
+        err instanceof Error ? err.message : (hi ? 'स्टॉक सेव नहीं हो सका।' : 'Failed to save stock item.')
+      );
     } finally {
       setSaving(false);
     }
@@ -130,7 +135,9 @@ export const StockView: React.FC<StockViewProps> = ({
         lowStockThreshold: item.lowStockThreshold,
       });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not update stock quantity.');
+      setErrorMsg(
+        err instanceof Error ? err.message : (hi ? 'मात्रा अपडेट नहीं हो सकी।' : 'Could not update stock quantity.')
+      );
     }
   };
 
@@ -140,7 +147,9 @@ export const StockView: React.FC<StockViewProps> = ({
       await onDeleteItem(id);
       setArmedDeleteId(null);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not delete item.');
+      setErrorMsg(
+        err instanceof Error ? err.message : (hi ? 'सामान हटाया नहीं जा सका।' : 'Could not delete item.')
+      );
     }
   };
 
@@ -149,10 +158,12 @@ export const StockView: React.FC<StockViewProps> = ({
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="font-display text-2xl font-extrabold tracking-tight text-[var(--ink)]">
-            Stock Inventory
+            {hi ? 'स्टॉक सूची' : 'Stock Inventory'}
           </h2>
           <p className="text-xs font-medium text-[var(--ink-muted)] font-tabular mt-0.5">
-            {items.length} products · {lowCount} low stock · {formatINR(totalRetailValue)}
+            {hi
+              ? `${items.length} सामान · ${lowCount} कम स्टॉक · ${formatINR(totalRetailValue)}`
+              : `${items.length} products · ${lowCount} low stock · ${formatINR(totalRetailValue)}`}
           </p>
         </div>
 
@@ -164,7 +175,7 @@ export const StockView: React.FC<StockViewProps> = ({
           className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 tactile-key-primary transition"
         >
           <Plus className="w-4 h-4" strokeWidth={1.6} />
-          <span>Add Item</span>
+          <span>{hi ? 'सामान जोड़ें' : 'Add Item'}</span>
         </motion.button>
       </div>
 
@@ -173,8 +184,8 @@ export const StockView: React.FC<StockViewProps> = ({
         <div className="relative grid grid-cols-2 rounded-full ios-liquid-glass-regular p-1 sm:w-[270px] shrink-0">
           {(
             [
-              { id: 'all', label: `All (${items.length})` },
-              { id: 'low', label: `Low Stock (${lowCount})` },
+              { id: 'all', label: hi ? `सभी (${items.length})` : `All (${items.length})` },
+              { id: 'low', label: hi ? `कम स्टॉक (${lowCount})` : `Low Stock (${lowCount})` },
             ] as const
           ).map((tab) => {
             const active = stockFilter === tab.id;
@@ -213,7 +224,7 @@ export const StockView: React.FC<StockViewProps> = ({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search inventory items..."
+            placeholder={hi ? 'सामान खोजें...' : 'Search inventory items...'}
             className="w-full min-h-[44px] rounded-full ios-liquid-glass-regular pl-10 pr-4 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)] transition"
           />
         </div>
@@ -228,7 +239,7 @@ export const StockView: React.FC<StockViewProps> = ({
           <button
             type="button"
             onClick={() => setErrorMsg('')}
-            aria-label="Dismiss error"
+            aria-label={hi ? 'त्रुटि बंद करें' : 'Dismiss error'}
             className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center active:scale-[0.965] transition"
           >
             <X className="w-4 h-4" strokeWidth={1.6} />
@@ -243,8 +254,12 @@ export const StockView: React.FC<StockViewProps> = ({
           </div>
           <p className="font-display text-base font-bold text-[var(--ink)]">
             {stockFilter === 'low'
-              ? 'All items are comfortably stocked'
-              : 'Manage shop inventory and low-stock alerts'}
+              ? hi
+                ? 'सभी सामान पर्याप्त मात्रा में हैं'
+                : 'All items are comfortably stocked'
+              : hi
+                ? 'दुकान का स्टॉक और कम स्टॉक अलर्ट संभालें'
+                : 'Manage shop inventory and low-stock alerts'}
           </p>
           {stockFilter !== 'low' && (
             <button
@@ -253,7 +268,7 @@ export const StockView: React.FC<StockViewProps> = ({
               className="min-h-[44px] px-5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1.5 tactile-key-primary active:scale-95 transition"
             >
               <Plus className="w-4 h-4" />
-              <span>Add First Item</span>
+              <span>{hi ? 'पहला सामान जोड़ें' : 'Add First Item'}</span>
             </button>
           )}
         </div>
@@ -278,13 +293,17 @@ export const StockView: React.FC<StockViewProps> = ({
                       {item.name}
                     </p>
                     <p className="text-xs font-tabular font-medium text-[var(--ink-muted)] truncate">
-                      Sale: {formatINR(item.salePrice)} / {item.unit}
-                      {item.purchasePrice ? ` · Cost: ${formatINR(item.purchasePrice)}` : ''}
+                      {hi ? 'बिक्री:' : 'Sale:'} {formatINR(item.salePrice)} / {item.unit}
+                      {item.purchasePrice ? ` · ${hi ? 'खरीद:' : 'Cost:'} ${formatINR(item.purchasePrice)}` : ''}
                     </p>
                     {isLow && (
                       <p className="text-[11px] font-semibold text-[var(--alert-amber)] inline-flex items-center gap-1">
                         <AlertTriangle className="w-3.5 h-3.5" />
-                        <span>{item.quantity === 0 ? 'Out of Stock' : 'Low Stock'}</span>
+                        <span>
+                          {item.quantity === 0
+                            ? hi ? 'स्टॉक खत्म' : 'Out of Stock'
+                            : hi ? 'कम स्टॉक' : 'Low Stock'}
+                        </span>
                       </p>
                     )}
                   </div>
@@ -294,7 +313,7 @@ export const StockView: React.FC<StockViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleAdjustQty(item, -1)}
-                        aria-label={`Decrease stock for ${item.name}`}
+                        aria-label={hi ? `${item.name} की मात्रा घटाएं` : `Decrease stock for ${item.name}`}
                         className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--ink)] hover:bg-[var(--surface)] active:scale-90 transition"
                       >
                         <Minus className="w-3.5 h-3.5" />
@@ -305,7 +324,7 @@ export const StockView: React.FC<StockViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleAdjustQty(item, 1)}
-                        aria-label={`Increase stock for ${item.name}`}
+                        aria-label={hi ? `${item.name} की मात्रा बढ़ाएं` : `Increase stock for ${item.name}`}
                         className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--ink)] hover:bg-[var(--surface)] active:scale-90 transition"
                       >
                         <Plus className="w-3.5 h-3.5" />
@@ -314,7 +333,7 @@ export const StockView: React.FC<StockViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openEditModal(item)}
-                      aria-label={`Edit ${item.name}`}
+                      aria-label={hi ? `${item.name} में बदलाव` : `Edit ${item.name}`}
                       className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
                     >
                       <Edit3 className="w-4 h-4" />
@@ -325,14 +344,14 @@ export const StockView: React.FC<StockViewProps> = ({
                         if (armed) void handleDelete(item.id);
                         else setArmedDeleteId(item.id);
                       }}
-                      aria-label={`Delete ${item.name}`}
+                      aria-label={hi ? `${item.name} हटाएं` : `Delete ${item.name}`}
                       className={`min-w-[40px] min-h-[40px] px-2 rounded-full text-xs font-semibold flex items-center justify-center active:scale-95 transition ${
                         armed
                           ? 'bg-[var(--credit-red)] text-white shadow-sm'
                           : 'text-[var(--ink-muted)] hover:text-[var(--credit-red)] hover:bg-[var(--credit-tint)]'
                       }`}
                     >
-                      {armed ? 'Delete?' : <Trash2 className="w-4 h-4" />}
+                      {armed ? (hi ? 'हटाएं?' : 'Delete?') : <Trash2 className="w-4 h-4" />}
                     </button>
                   </div>
                 </motion.div>
@@ -348,28 +367,32 @@ export const StockView: React.FC<StockViewProps> = ({
         onClose={() => {
           if (!saving) setModalOpen(false);
         }}
-        title={editingItemId ? 'Edit Inventory Item' : 'Add Inventory Item'}
-        subtitle="Rates & low-stock alerts"
+        title={
+          editingItemId
+            ? hi ? 'सामान में बदलाव' : 'Edit Inventory Item'
+            : hi ? 'नया सामान जोड़ें' : 'Add Inventory Item'
+        }
+        subtitle={hi ? 'कीमत व कम स्टॉक चेतावनी' : 'Rates & low-stock alerts'}
         initialDetent="peek"
       >
         <div className="space-y-4">
           <div className="space-y-3">
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Item Name
+                {hi ? 'सामान का नाम' : 'Item Name'}
               </label>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Lentils - 1 kg"
+                placeholder={hi ? 'दाल - 1 किलो' : 'Lentils - 1 kg'}
                 className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
               />
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Sale ₹
+                  {hi ? 'बिक्री ₹' : 'Sale ₹'}
                 </label>
                 <input
                   type="number"
@@ -382,24 +405,26 @@ export const StockView: React.FC<StockViewProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Cost ₹
+                  {hi ? 'खरीद ₹' : 'Cost ₹'}
                 </label>
                 <input
                   type="number"
                   min="0"
                   value={purchasePrice}
                   onChange={(e) => setPurchasePrice(e.target.value)}
-                  placeholder="Opt."
+                  placeholder={hi ? 'वैकल्पिक' : 'Opt.'}
                   className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-tabular font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">Unit</label>
+                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                  {hi ? 'इकाई' : 'Unit'}
+                </label>
                 <input
                   type="text"
                   value={unit}
                   onChange={(e) => setUnit(e.target.value)}
-                  placeholder="kg"
+                  placeholder={hi ? 'किलो' : 'kg'}
                   className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
                 />
               </div>
@@ -407,7 +432,7 @@ export const StockView: React.FC<StockViewProps> = ({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Stock Qty
+                  {hi ? 'स्टॉक मात्रा' : 'Stock Qty'}
                 </label>
                 <input
                   type="number"
@@ -420,7 +445,7 @@ export const StockView: React.FC<StockViewProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Low Stock Alert At
+                  {hi ? 'कम स्टॉक चेतावनी सीमा' : 'Low Stock Alert At'}
                 </label>
                 <input
                   type="number"
@@ -441,7 +466,11 @@ export const StockView: React.FC<StockViewProps> = ({
             onClick={handleSave}
             className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold tactile-key-primary disabled:opacity-60 active:scale-95 transition"
           >
-            {saving ? 'Saving...' : editingItemId ? 'Update Stock Item' : 'Save Stock Item'}
+            {saving
+              ? hi ? 'सहेज रहे हैं...' : 'Saving...'
+              : editingItemId
+                ? hi ? 'स्टॉक अपडेट करें' : 'Update Stock Item'
+                : hi ? 'स्टॉक सहेजें' : 'Save Stock Item'}
           </button>
         </div>
       </DetentSheetOverlay>

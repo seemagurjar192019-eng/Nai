@@ -6,9 +6,11 @@ import { ShieldCheck, Lock, FileText, Check, ArrowRight, Scale, ExternalLink } f
 import { TermsAndPrivacyModal } from './TermsAndPrivacyModal';
 import { haptic } from '@/utils/haptics';
 import { IOS26_SPRING, useModalDepthRegistration } from '@/src/components/LiquidGlassSystem';
+import type { LanguageCode } from '@/lib/types';
 
 interface LegalConsentGateProps {
   onConsentGiven?: () => void;
+  language?: LanguageCode;
 }
 
 const CONSENT_STORAGE_KEY = 'ucred_legal_consent_v1';
@@ -36,7 +38,11 @@ function getServerSnapshot(): boolean {
   return true;
 }
 
-export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiven }) => {
+export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({
+  onConsentGiven,
+  language = 'en',
+}) => {
+  const hi = language === 'hi';
   const hasConsented = useSyncExternalStore(subscribeConsent, getConsentSnapshot, getServerSnapshot);
   const [agreed, setAgreed] = useState(false);
   const [openLegalModal, setOpenLegalModal] = useState(false);
@@ -52,7 +58,7 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
         JSON.stringify({
           acceptedAt: new Date().toISOString(),
           version: '1.0',
-          locale: 'en_IN',
+          locale: hi ? 'hi_IN' : 'en_IN',
         })
       );
       window.dispatchEvent(new Event('ucred:consent_changed'));
@@ -74,6 +80,7 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
         open={openLegalModal}
         onClose={() => setOpenLegalModal(false)}
         initialTab={legalModalTab}
+        language={language}
       />
     );
   }
@@ -98,10 +105,12 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
               </div>
               <div className="space-y-1">
                 <h1 className="font-display text-xl font-extrabold tracking-tight text-[var(--ink)]">
-                  Welcome to Ucred
+                  {hi ? 'Ucred में आपका स्वागत है' : 'Welcome to Ucred'}
                 </h1>
                 <p className="text-xs text-[var(--ink-muted)] max-w-xs mx-auto leading-relaxed">
-                  Private Voice Ledger, Interest Book &amp; Farm Records
+                  {hi
+                    ? 'सुरक्षित बोलबही, ब्याज खाता व कृषि हिसाब'
+                    : 'Private Voice Ledger, Interest Book & Farm Records'}
                 </p>
               </div>
             </div>
@@ -114,9 +123,15 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
                     <Lock className="w-4 h-4 stroke-[2]" />
                   </div>
                   <div>
-                    <p className="font-bold text-[var(--ink)]">Local-First Storage · Zero Server Surveillance</p>
+                    <p className="font-bold text-[var(--ink)]">
+                      {hi
+                        ? 'फोन में सुरक्षित डेटा · सर्वर पर निगरानी शून्य'
+                        : 'Local-First Storage · Zero Server Surveillance'}
+                    </p>
                     <p className="text-[11px] text-[var(--ink-muted)] leading-snug">
-                      Your customer records, credit transactions, and bill images remain sandboxed on your device. Ucred never sells or monetizes your ledger entries.
+                      {hi
+                        ? 'आपके ग्राहक रिकॉर्ड, उधारी लेन-देन और बिल फोटो केवल आपके फोन में सुरक्षित रहते हैं। Ucred आपका डेटा किसी को नहीं बेचता।'
+                        : 'Your customer records, credit transactions, and bill images remain sandboxed on your device. Ucred never sells or monetizes your ledger entries.'}
                     </p>
                   </div>
                 </div>
@@ -126,9 +141,15 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
                     <ShieldCheck className="w-4 h-4 stroke-[2]" />
                   </div>
                   <div>
-                    <p className="font-bold text-[var(--ink)]">Digital Bookkeeping Utility (Non-Banking Tool)</p>
+                    <p className="font-bold text-[var(--ink)]">
+                      {hi
+                        ? 'डिजिटल हिसाब बही (गैर-बैंकिंग खाता)'
+                        : 'Digital Bookkeeping Utility (Non-Banking Tool)'}
+                    </p>
                     <p className="text-[11px] text-[var(--ink-muted)] leading-snug">
-                      Ucred is an assistive record-keeping tool. It is not an NBFC or bank, and does not lend money, hold deposits, or guarantee debt recovery.
+                      {hi
+                        ? 'Ucred हिसाब रखने की एक डिजिटल सुविधा है। यह बैंक या NBFC नहीं है, न ही ऋण देता है अथवा वसूली की गारंटी लेता है।'
+                        : 'Ucred is an assistive record-keeping tool. It is not an NBFC or bank, and does not lend money, hold deposits, or guarantee debt recovery.'}
                     </p>
                   </div>
                 </div>
@@ -159,31 +180,63 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
                     </div>
                   </div>
                   <div className="text-xs text-[var(--ink)] leading-snug select-text">
-                    I am 18+ and have read, understood, and agree to Ucred&rsquo;s{' '}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleOpenLegal('terms');
-                      }}
-                      className="font-bold underline text-[var(--brand-accent)] hover:opacity-80"
-                    >
-                      Terms of Service
-                    </button>{' '}
-                    and{' '}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleOpenLegal('privacy');
-                      }}
-                      className="font-bold underline text-[var(--brand-accent)] hover:opacity-80"
-                    >
-                      Privacy Policy (DPDP Act 2023)
-                    </button>
-                    . I acknowledge that I am solely responsible for regular device backups.
+                    {hi ? (
+                      <>
+                        मेरी उम्र 18+ है और मैंने Ucred की{' '}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleOpenLegal('terms');
+                          }}
+                          className="font-bold underline text-[var(--brand-accent)] hover:opacity-80"
+                        >
+                          उपयोग की शर्तें
+                        </button>{' '}
+                        और{' '}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleOpenLegal('privacy');
+                          }}
+                          className="font-bold underline text-[var(--brand-accent)] hover:opacity-80"
+                        >
+                          गोपनीयता नीति (DPDP 2023)
+                        </button>{' '}
+                        पढ़कर स्वीकार कर ली है। मैं समझता हूँ कि नियमित बैकअप मेरी अपनी जिम्मेदारी है।
+                      </>
+                    ) : (
+                      <>
+                        I am 18+ and have read, understood, and agree to Ucred&rsquo;s{' '}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleOpenLegal('terms');
+                          }}
+                          className="font-bold underline text-[var(--brand-accent)] hover:opacity-80"
+                        >
+                          Terms of Service
+                        </button>{' '}
+                        and{' '}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleOpenLegal('privacy');
+                          }}
+                          className="font-bold underline text-[var(--brand-accent)] hover:opacity-80"
+                        >
+                          Privacy Policy (DPDP Act 2023)
+                        </button>
+                        . I acknowledge that I am solely responsible for regular device backups.
+                      </>
+                    )}
                   </div>
                 </label>
               </div>
@@ -197,7 +250,7 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
                 onClick={handleConfirmConsent}
                 className="w-full min-h-[50px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.965] transition"
               >
-                <span>Agree &amp; Get Started</span>
+                <span>{hi ? 'स्वीकार करें व शुरू करें' : 'Agree & Get Started'}</span>
                 <ArrowRight className="w-4 h-4" strokeWidth={1.6} />
               </button>
 
@@ -207,7 +260,7 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
                   onClick={() => handleOpenLegal('terms')}
                   className="hover:underline"
                 >
-                  View Terms
+                  {hi ? 'शर्तें देखें' : 'View Terms'}
                 </button>
                 <span>·</span>
                 <button
@@ -215,7 +268,7 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
                   onClick={() => handleOpenLegal('privacy')}
                   className="hover:underline"
                 >
-                  View Privacy Policy
+                  {hi ? 'गोपनीयता नीति देखें' : 'View Privacy Policy'}
                 </button>
               </div>
             </div>
@@ -228,6 +281,7 @@ export const LegalConsentGate: React.FC<LegalConsentGateProps> = ({ onConsentGiv
         open={openLegalModal}
         onClose={() => setOpenLegalModal(false)}
         initialTab={legalModalTab}
+        language={language}
       />
     </>
   );

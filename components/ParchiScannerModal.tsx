@@ -26,6 +26,7 @@ import {
 import type {
   BillLineItem,
   BillPaymentStatus,
+  LanguageCode,
   LedgerAccount,
   ParchiScanResult,
   TxDirection,
@@ -33,6 +34,7 @@ import type {
 
 interface ParchiScannerModalProps {
   open: boolean;
+  language?: LanguageCode;
   onClose: () => void;
   accounts: LedgerAccount[];
   onPostToKhata: (payload: {
@@ -58,12 +60,14 @@ interface ParchiScannerModalProps {
 
 export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
   open,
+  language = 'en',
   onClose,
   accounts,
   onPostToKhata,
   onCreateBillFromScan,
   onRestockItems,
 }) => {
+  const hi = language === 'hi';
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -144,7 +148,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
       setScanning(false);
       setConfidence('low');
       setItems((prev) =>
-        prev.length > 0 ? prev : [{ name: 'Receipt Item', qty: 1, rate: 0, gstRate: 0 }]
+        prev.length > 0 ? prev : [{ name: hi ? 'रसीद सामान' : 'Receipt Item', qty: 1, rate: 0, gstRate: 0 }]
       );
       setHasScanResult(true);
       return;
@@ -158,17 +162,21 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        throw new Error('Offline/APK mode: AI scanner unavailable right now. Tap "Fill Manually" to attach photo & save.');
+        throw new Error(
+          hi
+            ? 'ऑफलाइन मोड: रसीद स्कैनर अभी उपलब्ध नहीं है। फोटो और राशि हाथ से भरें।'
+            : 'Offline/APK mode: Receipt scanner unavailable right now. Tap "Fill Manually" to attach photo & save.'
+        );
       }
       const json = (await res.json()) as Partial<ParchiScanResult> & { error?: string };
       if (!res.ok) {
-        throw new Error(json.error || 'Could not scan parchi image.');
+        throw new Error(json.error || (hi ? 'रसीद स्कैन नहीं हो सकी।' : 'Could not scan receipt image.'));
       }
 
-      const nextParty = String(json.partyName || 'Walk-in Party');
+      const nextParty = String(json.partyName || (hi ? 'खुदरा ग्राहक' : 'Walk-in Party'));
       const nextItems: BillLineItem[] = Array.isArray(json.items)
         ? json.items.map((it) => ({
-            name: String(it.name || 'Item'),
+            name: String(it.name || (hi ? 'सामान' : 'Item')),
             qty: Number(it.qty) || 1,
             rate: Number(it.rate) || 0,
             gstRate: Number(it.gstRate) || 0,
@@ -184,8 +192,12 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
           ? json.billDate.slice(0, 10)
           : getLocalDateKey()
       );
-      setNotes(String(json.notes || 'Scanned Parchi'));
-      setItems(nextItems.length > 0 ? nextItems : [{ name: 'Parchi Item', qty: 1, rate: nextTotal, gstRate: 0 }]);
+      setNotes(String(json.notes || (hi ? 'स्कैन की गई रसीद' : 'Scanned Receipt')));
+      setItems(
+        nextItems.length > 0
+          ? nextItems
+          : [{ name: hi ? 'रसीद सामान' : 'Receipt Item', qty: 1, rate: nextTotal, gstRate: 0 }]
+      );
       setManualTotal(nextTotal > 0 ? String(nextTotal) : '');
       setConfidence(
         json.confidence === 'high' || json.confidence === 'low' ? json.confidence : 'medium'
@@ -195,7 +207,9 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
       setScanError(
         err instanceof Error
           ? err.message
-          : 'Receipt scan unavailable offline. Tap "Fill Manually" to save photo & amount.'
+          : hi
+            ? 'ऑफलाइन होने से रसीद स्कैन नहीं हुई। हाथ से भरकर फोटो सहेजें।'
+            : 'Receipt scan unavailable offline. Tap "Fill Manually" to save photo & amount.'
       );
     } finally {
       setScanning(false);
@@ -219,7 +233,13 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
         await runAiScan(result.dataUrl);
       }
     } catch (err: unknown) {
-      setScanError(err instanceof Error ? err.message : 'Error capturing bill photo.');
+      setScanError(
+        err instanceof Error
+          ? err.message
+          : hi
+            ? 'बिल फोटो लेने में समस्या आई।'
+            : 'Error capturing bill photo.'
+      );
     }
   };
 
@@ -238,22 +258,30 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
       setScanDataUrl(highRes || thumb);
       await runAiScan(highRes || thumb);
     } catch (err) {
-      setScanError(err instanceof Error ? err.message : 'Unable to read image file.');
+      setScanError(
+        err instanceof Error
+          ? err.message
+          : hi
+            ? 'फ़ोटो पढ़ने में समस्या आई।'
+            : 'Unable to read image file.'
+      );
     }
   };
 
   const handlePostKhata = async () => {
     setPostError('');
     if (!partyName.trim()) {
-      setPostError('Enter customer or party name.');
+      setPostError(hi ? 'ग्राहक या पार्टी का नाम लिखें।' : 'Enter customer or party name.');
       return;
     }
     if (phone && !isValidIndianMobile(phone)) {
-      setPostError('Enter a valid 10-digit Indian mobile number.');
+      setPostError(
+        hi ? 'सही 10 अंकों का मोबाइल नंबर लिखें।' : 'Enter a valid 10-digit Indian mobile number.'
+      );
       return;
     }
     if (effectiveTotal <= 0) {
-      setPostError('Total amount must be greater than ₹0.');
+      setPostError(hi ? 'कुल राशि ₹0 से अधिक होनी चाहिए।' : 'Total amount must be greater than ₹0.');
       return;
     }
 
@@ -267,7 +295,12 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
         .map((i) => `${i.name} (${i.qty})`)
         .join(', ');
       const composedNote =
-        notes.trim() || (itemSummary ? `Parchi: ${itemSummary}` : 'Scanned Parchi');
+        notes.trim() ||
+        (itemSummary
+          ? `${hi ? 'रसीद' : 'Receipt'}: ${itemSummary}`
+          : hi
+            ? 'स्कैन की गई रसीद'
+            : 'Scanned Receipt');
 
       await onPostToKhata({
         customerName: matchedAccount?.name || partyName.trim(),
@@ -281,7 +314,13 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
       resetAll();
       onClose();
     } catch (err) {
-      setPostError(err instanceof Error ? err.message : 'Failed to post scanned parchi to khata.');
+      setPostError(
+        err instanceof Error
+          ? err.message
+          : hi
+            ? 'रसीद खाते में सहेजने में समस्या आई।'
+            : 'Failed to post scanned receipt to ledger.'
+      );
     } finally {
       setPosting(false);
     }
@@ -291,14 +330,22 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
     setPostError('');
     const validItems = items.filter((i) => i.name.trim());
     onCreateBillFromScan({
-      customerName: matchedAccount?.name || partyName.trim() || 'Walk-in Customer',
+      customerName:
+        matchedAccount?.name || partyName.trim() || (hi ? 'खुदरा ग्राहक' : 'Walk-in Customer'),
       customerPhone: phone.trim() || matchedAccount?.phone || '',
       items:
         validItems.length > 0
           ? validItems
-          : [{ name: 'Parchi Total', qty: 1, rate: effectiveTotal, gstRate: 0 }],
+          : [
+              {
+                name: hi ? 'रसीद कुल' : 'Receipt Total',
+                qty: 1,
+                rate: effectiveTotal,
+                gstRate: 0,
+              },
+            ],
       paymentStatus: direction === 'received' ? 'paid' : 'unpaid',
-      notes: notes.trim() || 'Created from Receipt Scan',
+      notes: notes.trim() || (hi ? 'रसीद स्कैन से बनाया गया' : 'Created from Receipt Scan'),
     });
     resetAll();
     onClose();
@@ -324,11 +371,25 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
       );
       setRestockSuccess(true);
     } catch (err) {
-      setPostError(err instanceof Error ? err.message : 'Failed to restock scanned items.');
+      setPostError(
+        err instanceof Error
+          ? err.message
+          : hi
+            ? 'स्टॉक अपडेट करने में समस्या आई।'
+            : 'Failed to restock scanned items.'
+      );
     } finally {
       setRestocking(false);
     }
   };
+
+  const confidenceLabel = hi
+    ? confidence === 'high'
+      ? 'उच्च'
+      : confidence === 'low'
+        ? 'कम'
+        : 'मध्यम'
+    : confidence;
 
   return (
     <DetentSheetOverlay
@@ -338,8 +399,12 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
         resetAll();
         onClose();
       }}
-      title="Receipt Scanner"
-      subtitle="Snap a handwritten parchi or supplier bill · Post to Ledger or GST Bill"
+      title={hi ? 'रसीद स्कैनर' : 'Receipt Scanner'}
+      subtitle={
+        hi
+          ? 'हाथ से लिखी रसीद या बिल की फोटो लें · खाते या जीएसटी बिल में जोड़ें'
+          : 'Snap a handwritten receipt or supplier bill · Post to Ledger or GST Bill'
+      }
       initialDetent="full"
     >
       <div className="space-y-4 pb-safe">
@@ -350,7 +415,11 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
           >
             <Receipt className="w-4 h-4" />
           </span>
-          <span>Auto-extracts party name, line items &amp; total amount</span>
+          <span>
+            {hi
+              ? 'पार्टी का नाम, सामान और कुल राशि अपने आप पढ़ता है'
+              : 'Auto-extracts party name, line items & total amount'}
+          </span>
         </div>
 
         <input
@@ -379,10 +448,12 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
             </div>
             <div className="space-y-1">
               <p className="font-display text-base font-extrabold text-[var(--ink)]">
-                Capture Handwritten Receipt or Invoice
+                {hi ? 'रसीद या बिल की फोटो लें' : 'Capture Handwritten Receipt or Invoice'}
               </p>
               <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-                Supports handwritten retail slips, supplier invoices, and thermal receipts.
+                {hi
+                  ? 'हाथ से लिखी पर्ची, सप्लायर बिल और प्रिंटेड रसीद से तुरंत एंट्री बनाएं।'
+                  : 'Supports handwritten retail slips, supplier invoices, and thermal receipts.'}
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
@@ -392,7 +463,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                 className="min-h-[48px] px-4 rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-extrabold text-sm inline-flex items-center justify-center gap-2 tactile-key-primary active:scale-[0.965] transition"
               >
                 <Camera className="w-4 h-4" strokeWidth={1.6} />
-                <span>Take Photo</span>
+                <span>{hi ? 'फोटो लें' : 'Take Photo'}</span>
               </button>
               <button
                 type="button"
@@ -400,16 +471,18 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                 className="min-h-[48px] px-4 rounded-2xl ios-liquid-glass-regular font-extrabold text-sm text-[var(--ink)] inline-flex items-center justify-center gap-2 active:scale-[0.965] transition"
               >
                 <Upload className="w-4 h-4 text-[var(--brand-accent)]" strokeWidth={1.6} />
-                <span>Upload</span>
+                <span>{hi ? 'अपलोड करें' : 'Upload'}</span>
               </button>
             </div>
             <p className="text-[11px] font-medium text-[var(--ink-muted)] leading-snug">
-              Camera is accessed only when you tap Take Photo; compressed receipt images are sent over HTTPS solely for bill item extraction.
+              {hi
+                ? 'फोटो लेने पर ही कैमरा खुलता है; रसीद केवल सामान व राशि पढ़ने के लिए भेजी जाती है।'
+                : 'Camera is accessed only when you tap Take Photo; compressed receipt images are sent over HTTPS solely for bill item extraction.'}
             </p>
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Image Preview with Animated Glowing Cyan/Indigo Laser Overlay while scanning */}
+            {/* Image Preview with Animated Laser Overlay while scanning */}
             <div className="rounded-[24px] bg-[var(--app-bg)] p-2.5 space-y-2.5">
               <div
                 className={`relative rounded-2xl overflow-hidden bg-[var(--surface-subtle)] ${
@@ -419,7 +492,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={thumbDataUrl}
-                  alt="Scanned receipt preview"
+                  alt={hi ? 'स्कैन रसीद प्रीव्यू' : 'Scanned receipt preview'}
                   className="w-full max-h-52 object-contain"
                 />
                 {scanning && (
@@ -439,7 +512,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                   onClick={() => handleNativeOrWebCapture(false)}
                   className="min-h-[44px] rounded-xl liquid-glass text-xs font-bold text-[var(--ink)] active:scale-95 transition"
                 >
-                  Retake
+                  {hi ? 'दुबारा फोटो लें' : 'Retake'}
                 </button>
                 <button
                   type="button"
@@ -448,7 +521,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                   className="min-h-[44px] rounded-xl bg-[var(--brand-tint)] text-[var(--brand-accent)] text-xs font-extrabold inline-flex items-center justify-center gap-1 active:scale-95 transition"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  <span>Re-Scan</span>
+                  <span>{hi ? 'फिर स्कैन करें' : 'Re-Scan'}</span>
                 </button>
               </div>
             </div>
@@ -461,9 +534,13 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                 >
                   <Loader2 className="w-6 h-6 animate-spin shrink-0" />
                   <div>
-                    <p className="text-sm font-extrabold">Reading Receipt...</p>
+                    <p className="text-sm font-extrabold">
+                      {hi ? 'रसीद पढ़ी जा रही है...' : 'Reading Receipt...'}
+                    </p>
                     <p className="text-xs opacity-90">
-                      Extracting party name, line items, quantities, and total amount.
+                      {hi
+                        ? 'पार्टी का नाम, सामान, मात्रा और कुल राशि निकाली जा रही है।'
+                        : 'Extracting party name, line items, quantities, and total amount.'}
                     </p>
                   </div>
                 </div>
@@ -498,7 +575,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                     className="min-h-[44px] px-3.5 rounded-xl bg-[var(--credit-red)] text-white text-xs font-bold inline-flex items-center gap-1.5 active:scale-95 transition"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Retry Scan</span>
+                    <span>{hi ? 'फिर प्रयास करें' : 'Retry Scan'}</span>
                   </button>
                   <button
                     type="button"
@@ -506,12 +583,19 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                       setScanError('');
                       setHasScanResult(true);
                       if (items.length === 0) {
-                        setItems([{ name: 'Receipt Item', qty: 1, rate: 0, gstRate: 0 }]);
+                        setItems([
+                          {
+                            name: hi ? 'रसीद सामान' : 'Receipt Item',
+                            qty: 1,
+                            rate: 0,
+                            gstRate: 0,
+                          },
+                        ]);
                       }
                     }}
                     className="min-h-[44px] px-3.5 rounded-xl liquid-glass text-xs font-bold text-[var(--ink)] active:scale-95 transition"
                   >
-                    Fill Manually
+                    {hi ? 'खुद भरें' : 'Fill Manually'}
                   </button>
                 </div>
               </div>
@@ -522,28 +606,34 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-xs font-semibold text-[var(--ink-muted)]">
                     <span>
-                      Scan Confidence:{' '}
-                      <strong className="text-[var(--ink)] capitalize">{confidence}</strong>
-                      {matchedAccount ? ` · Matched: ${matchedAccount.name}` : ' · New/Manual Party'}
+                      {hi ? 'स्कैन सटीकता: ' : 'Scan Confidence: '}
+                      <strong className="text-[var(--ink)] capitalize">{confidenceLabel}</strong>
+                      {matchedAccount
+                        ? hi
+                          ? ` · खाता मिला: ${matchedAccount.name}`
+                          : ` · Matched: ${matchedAccount.name}`
+                        : hi
+                          ? ' · नया नाम'
+                          : ' · New/Manual Party'}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-bold text-[var(--ink-muted)] mb-1">
-                        Party / Customer Name
+                        {hi ? 'पार्टी / ग्राहक का नाम' : 'Party / Customer Name'}
                       </label>
                       <input
                         type="text"
                         value={partyName}
                         onChange={(e) => setPartyName(e.target.value)}
-                        placeholder="Ramesh Kirana"
+                        placeholder={hi ? 'रमेश किराना' : 'Ramesh Kirana'}
                         className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] px-3 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
                       />
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold text-[var(--ink-muted)] mb-1">
-                        Mobile (Optional)
+                        {hi ? 'मोबाइल (वैकल्पिक)' : 'Mobile (Optional)'}
                       </label>
                       <input
                         type="tel"
@@ -559,7 +649,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <span className="block text-[11px] font-bold text-[var(--ink-muted)] mb-1">
-                        Entry Type
+                        {hi ? 'लेन-देन प्रकार' : 'Entry Type'}
                       </span>
                       <div className="grid grid-cols-2 gap-1.5">
                         <button
@@ -571,7 +661,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                               : 'bg-[var(--app-bg)] text-[var(--ink)]'
                           }`}
                         >
-                          Credit
+                          {hi ? 'उधार' : 'Credit'}
                         </button>
                         <button
                           type="button"
@@ -582,13 +672,13 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                               : 'bg-[var(--app-bg)] text-[var(--ink)]'
                           }`}
                         >
-                          Paid
+                          {hi ? 'जमा' : 'Paid'}
                         </button>
                       </div>
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold text-[var(--ink-muted)] mb-1">
-                        Bill Date
+                        {hi ? 'बिल तारीख' : 'Bill Date'}
                       </label>
                       <input
                         type="date"
@@ -604,7 +694,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase text-[var(--ink-muted)]">
-                      Extracted Line Items ({items.length})
+                      {hi ? `सामान सूची (${items.length})` : `Extracted Line Items (${items.length})`}
                     </span>
                     <button
                       type="button"
@@ -614,7 +704,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                       className="min-h-[44px] px-2 text-xs font-extrabold text-[var(--brand-accent)] inline-flex items-center gap-1 active:scale-95 transition"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      <span>Add Item</span>
+                      <span>{hi ? 'सामान जोड़ें' : 'Add Item'}</span>
                     </button>
                   </div>
 
@@ -632,7 +722,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                             next[idx] = { ...it, name: e.target.value };
                             setItems(next);
                           }}
-                          placeholder="Item"
+                          placeholder={hi ? 'सामान' : 'Item'}
                           className="col-span-5 min-h-[44px] rounded-xl ios27-ceramic-tile px-2.5 text-xs font-semibold text-[var(--ink)] outline-none"
                         />
                         <input
@@ -646,7 +736,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                             setItems(next);
                             setManualTotal('');
                           }}
-                          placeholder="Qty"
+                          placeholder={hi ? 'मात्रा' : 'Qty'}
                           className="col-span-2 min-h-[44px] rounded-xl ios27-ceramic-tile px-2 text-xs font-tabular text-[var(--ink)] outline-none"
                         />
                         <input
@@ -659,7 +749,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                             setItems(next);
                             setManualTotal('');
                           }}
-                          placeholder="Rate"
+                          placeholder={hi ? 'भाव' : 'Rate'}
                           className="col-span-3 min-h-[44px] rounded-xl ios27-ceramic-tile px-2 text-xs font-tabular text-[var(--ink)] outline-none"
                         />
                         <button
@@ -668,7 +758,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                             setItems((prev) => prev.filter((_, i) => i !== idx));
                             setManualTotal('');
                           }}
-                          aria-label="Remove item"
+                          aria-label={hi ? 'सामान हटाएं' : 'Remove item'}
                           className="col-span-2 min-h-[44px] flex items-center justify-center text-[var(--ink-muted)] hover:text-[var(--credit-red)] active:scale-95 transition"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -682,19 +772,19 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-bold text-[var(--ink-muted)] mb-1">
-                      Note / Receipt Ref
+                      {hi ? 'नोट / रसीद नंबर' : 'Note / Receipt Ref'}
                     </label>
                     <input
                       type="text"
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Atta, Sugar & Oil"
+                      placeholder={hi ? 'आटा, चीनी व तेल' : 'Flour, Sugar & Oil'}
                       className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] px-3 text-xs font-semibold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
                     />
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-[var(--ink-muted)] mb-1 font-tabular">
-                      Total (₹) · Sum {formatINR(computedItemsTotal)}
+                      {hi ? `कुल (₹) · जोड़ ${formatINR(computedItemsTotal)}` : `Total (₹) · Sum ${formatINR(computedItemsTotal)}`}
                     </label>
                     <input
                       type="number"
@@ -719,7 +809,13 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                     >
                       <Check className="w-4 h-4 shrink-0" />
                       <span className="font-tabular">
-                        {posting ? 'Posting...' : `Post ${formatINR(effectiveTotal)}`}
+                        {posting
+                          ? hi
+                            ? 'सहेजा जा रहा है...'
+                            : 'Posting...'
+                          : hi
+                            ? `खाते में लिखें ${formatINR(effectiveTotal)}`
+                            : `Post ${formatINR(effectiveTotal)}`}
                       </span>
                     </button>
                     <button
@@ -729,7 +825,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                       className="min-h-[48px] rounded-2xl bg-[var(--app-bg)] font-extrabold text-xs text-[var(--ink)] inline-flex items-center justify-center gap-1.5 active:scale-95 transition"
                     >
                       <FileText className="w-4 h-4 text-[var(--brand-accent)] shrink-0" />
-                      <span>Create GST Bill</span>
+                      <span>{hi ? 'जीएसटी बिल बनाएं' : 'Create GST Bill'}</span>
                     </button>
                   </div>
 
@@ -747,15 +843,23 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
                       {restockSuccess ? (
                         <>
                           <Check className="w-4 h-4 shrink-0" />
-                          <span>Restocked {validStockItems.length} items to Inventory</span>
+                          <span>
+                            {hi
+                              ? `${validStockItems.length} सामान स्टॉक में जुड़ गए`
+                              : `Restocked ${validStockItems.length} items to Inventory`}
+                          </span>
                         </>
                       ) : (
                         <>
                           <PackagePlus className="w-4 h-4 shrink-0 text-[var(--ink)]" />
                           <span>
                             {restocking
-                              ? 'Updating stock...'
-                              : `Add ${validStockItems.length} Scanned Items to Stock`}
+                              ? hi
+                                ? 'स्टॉक अपडेट हो रहा है...'
+                                : 'Updating stock...'
+                              : hi
+                                ? `${validStockItems.length} सामान स्टॉक में जोड़ें`
+                                : `Add ${validStockItems.length} Scanned Items to Stock`}
                           </span>
                         </>
                       )}

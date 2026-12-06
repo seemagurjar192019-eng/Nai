@@ -1,5 +1,5 @@
 import { hasValidImageMagicBytes } from './security';
-import { getLocalDateKey } from './i18n';
+import { formatExactINR, getLocalDateKey } from './i18n';
 import { transliterateDevanagari } from './bolbahi-parser';
 import type { CashbookMode, LedgerTransaction, StaffRole, TxDirection } from './types';
 
@@ -176,20 +176,27 @@ export function computeProjectedLedgerBalance(
   return Math.round((safeCurrent + revertDelta + nextDelta) * 100) / 100;
 }
 
-export function formatProjectedBalanceLabel(projectedBalance: number): {
+export function formatProjectedBalanceLabel(
+  projectedBalance: number,
+  hi = false
+): {
   amountText: string;
   status: 'due' | 'advance' | 'settled';
   label: string;
 } {
   const abs = Math.abs(projectedBalance);
-  const amountText = `₹${abs.toLocaleString('en-IN')}`;
+  const amountText = formatExactINR(abs);
   if (abs < 0.01) {
-    return { amountText: '₹0', status: 'settled', label: 'Settled ₹0' };
+    return { amountText: '₹0', status: 'settled', label: hi ? 'हिसाब बराबर ₹0' : 'Settled ₹0' };
   }
   if (projectedBalance > 0) {
-    return { amountText, status: 'due', label: `${amountText} Due` };
+    return { amountText, status: 'due', label: hi ? `${amountText} बाकी` : `${amountText} Due` };
   }
-  return { amountText, status: 'advance', label: `${amountText} Advance` };
+  return {
+    amountText,
+    status: 'advance',
+    label: hi ? `${amountText} अग्रिम` : `${amountText} Advance`,
+  };
 }
 
 /**
@@ -201,22 +208,34 @@ export function formatPartySummaryClipboardText(params: {
   balance: number;
   workspaceName?: string;
   upiId?: string;
+  hi?: boolean;
 }): string {
-  const name = String(params.partyName || 'Customer').trim();
+  const hi = Boolean(params.hi);
+  const name = String(params.partyName || (hi ? 'ग्राहक' : 'Customer')).trim();
   const abs = Math.abs(params.balance || 0);
   const statusLine =
     abs < 0.01
-      ? 'Account Settled: ₹0'
+      ? hi
+        ? 'हिसाब बराबर: ₹0'
+        : 'Account Settled: ₹0'
       : params.balance > 0
-        ? `Pending Receivable: ₹${abs.toLocaleString('en-IN')}`
-        : `Advance Balance: ₹${abs.toLocaleString('en-IN')}`;
+        ? hi
+          ? `लेना बाकी: ${formatExactINR(abs)}`
+          : `Pending Receivable: ${formatExactINR(abs)}`
+        : hi
+          ? `अग्रिम जमा: ${formatExactINR(abs)}`
+          : `Advance Balance: ${formatExactINR(abs)}`;
   const lines = [
-    params.workspaceName ? `${params.workspaceName} — Statement` : 'Ucred Statement',
-    `Party: ${name}${params.phone ? ` (+91 ${normalizeIndianPhoneInput(params.phone) || params.phone})` : ''}`,
+    params.workspaceName
+      ? `${params.workspaceName} — ${hi ? 'खाता विवरण' : 'Statement'}`
+      : hi
+        ? 'खाता विवरण'
+        : 'Ucred Statement',
+    `${hi ? 'पार्टी' : 'Party'}: ${name}${params.phone ? ` (+91 ${normalizeIndianPhoneInput(params.phone) || params.phone})` : ''}`,
     statusLine,
   ];
   if (params.upiId && params.balance > 0) {
-    lines.push(`Pay via UPI: ${params.upiId}`);
+    lines.push(`${hi ? 'UPI से भेजें' : 'Pay via UPI'}: ${params.upiId}`);
   }
   return lines.join('\n');
 }
@@ -364,6 +383,7 @@ export function buildReadOnlyPartyStatementHtml(params: {
   businessUpiId?: string;
   businessPhone?: string;
   openingBalance?: number;
+  hi?: boolean;
   transactions: Array<{
     billDate: string;
     direction: TxDirection;
@@ -371,26 +391,38 @@ export function buildReadOnlyPartyStatementHtml(params: {
     note?: string;
   }>;
 }): string {
-  const upi = params.upiId || params.businessUpiId;
+  const hi = Boolean(params.hi);
   const opening = params.openingBalance || 0;
   let running = opening;
   const sorted = [...params.transactions].sort((a, b) => a.billDate.localeCompare(b.billDate));
   
   const rows = [
-    ...(opening !== 0 ? [`<tr><td>-</td><td>Opening Balance (B/F)</td><td style="text-align:right;font-weight:600">₹${opening.toLocaleString('en-IN')}</td></tr>`] : []),
+    ...(opening !== 0
+      ? [
+          `<tr><td>-</td><td>${hi ? 'पिछला शेष' : 'Opening Balance (B/F)'}</td><td style="text-align:right;font-weight:600">${formatExactINR(opening)}</td></tr>`,
+        ]
+      : []),
     ...sorted.map((t) => {
       const isGiven = t.direction === 'given';
       running += isGiven ? t.amount : -t.amount;
-      return `<tr><td>${escapeHtmlSafe(t.billDate)}</td><td>${escapeHtmlSafe(t.note || (isGiven ? 'Credit Given' : 'Payment Received'))}</td><td style="text-align:right;color:${isGiven ? '#b91c1c' : '#15803d'};font-weight:700">${isGiven ? '-' : '+'}₹${Math.abs(t.amount).toLocaleString('en-IN')}</td></tr>`;
-    })
+      return `<tr><td>${escapeHtmlSafe(t.billDate)}</td><td>${escapeHtmlSafe(
+        t.note || (isGiven ? (hi ? 'उधार दिया' : 'Credit Given') : hi ? 'जमा मिला' : 'Payment Received')
+      )}</td><td style="text-align:right;color:${isGiven ? '#b91c1c' : '#15803d'};font-weight:700">${isGiven ? '-' : '+'}${formatExactINR(Math.abs(t.amount))}</td></tr>`;
+    }),
   ].join('');
 
   const netText =
     Math.abs(params.balance) < 0.01
-      ? 'Settled ₹0'
+      ? hi
+        ? 'हिसाब बराबर ₹0'
+        : 'Settled ₹0'
       : params.balance > 0
-        ? `Receivable Due: ₹${params.balance.toLocaleString('en-IN')}`
-        : `Advance Balance: ₹${Math.abs(params.balance).toLocaleString('en-IN')}`;
+        ? hi
+          ? `लेना बाकी: ${formatExactINR(params.balance)}`
+          : `Receivable Due: ${formatExactINR(params.balance)}`
+        : hi
+          ? `अग्रिम जमा: ${formatExactINR(Math.abs(params.balance))}`
+          : `Advance Balance: ${formatExactINR(Math.abs(params.balance))}`;
 
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtmlSafe(params.partyName)} Statement</title><style>body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;padding:16px;max-width:640px;margin:0 auto}header{background:#0f172a;color:#fff;padding:16px;border-radius:14px;margin-bottom:14px}table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0}th,td{padding:10px 12px;border-bottom:1px solid #f1f5f9;font-size:13px;text-align:left}th{background:#f1f5f9;font-size:11px;text-transform:uppercase}</style></head><body><header><div style="font-size:12px;opacity:.7">${escapeHtmlSafe(params.shopName)} · Read-Only Statement (${escapeHtmlSafe(params.fyLabel)})</div><h2 style="margin:4px 0 2px">${escapeHtmlSafe(params.partyName)}</h2><div style="font-size:14px;font-weight:700">${escapeHtmlSafe(netText)}</div>${params.upiId && params.balance > 0 ? `<div style="margin-top:6px;font-size:12px">UPI: ${escapeHtmlSafe(params.upiId)}</div>` : ''}</header><table><thead><tr><th>Date</th><th>Details</th><th style="text-align:right">Amount</th></tr></thead><tbody>${rows || '<tr><td colspan="3">No entries in selected period.</td></tr>'}</tbody></table></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtmlSafe(params.partyName)} ${hi ? 'खाता विवरण' : 'Statement'}</title><style>body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;padding:16px;max-width:640px;margin:0 auto}header{background:#0f172a;color:#fff;padding:16px;border-radius:14px;margin-bottom:14px}table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0}th,td{padding:10px 12px;border-bottom:1px solid #f1f5f9;font-size:13px;text-align:left}th{background:#f1f5f9;font-size:11px;text-transform:uppercase}</style></head><body><header><div style="font-size:12px;opacity:.7">${escapeHtmlSafe(params.shopName)} · ${hi ? 'खाता विवरण' : 'Read-Only Statement'} (${escapeHtmlSafe(params.fyLabel)})</div><h2 style="margin:4px 0 2px">${escapeHtmlSafe(params.partyName)}</h2><div style="font-size:14px;font-weight:700">${escapeHtmlSafe(netText)}</div>${params.upiId && params.balance > 0 ? `<div style="margin-top:6px;font-size:12px">UPI: ${escapeHtmlSafe(params.upiId)}</div>` : ''}</header><table><thead><tr><th>${hi ? 'तारीख' : 'Date'}</th><th>${hi ? 'विवरण' : 'Details'}</th><th style="text-align:right">${hi ? 'राशि' : 'Amount'}</th></tr></thead><tbody>${rows || `<tr><td colspan="3">${hi ? 'इस अवधि में कोई एंट्री नहीं।' : 'No entries in selected period.'}</td></tr>`}</tbody></table></body></html>`;
 }

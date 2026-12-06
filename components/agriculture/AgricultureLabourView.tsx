@@ -30,6 +30,7 @@ import {
   deleteWorkerEntry,
   formatAgriShortDate,
   getAgriTodayIso,
+  getLocalizedCropName,
   loadAgriState,
   logBulkDailyAttendance,
   recordWorkerAdvance,
@@ -44,7 +45,14 @@ import {
   type AgriWorker,
   type AgriWorkerEntry,
 } from '@/lib/agriculture-store';
-import { buildWhatsAppUrl, formatINR, formatINRCompact, getAppCopy } from '@/lib/i18n';
+import {
+  blockNonNumericKeys,
+  buildWhatsAppUrl,
+  formatINR,
+  formatINRCompact,
+  getAppCopy,
+  sanitizeAmountInput,
+} from '@/lib/i18n';
 import { openExternalNativeUrl } from '@/lib/native-permissions';
 import type { LanguageCode } from '@/types';
 import { haptics } from '@/utils/haptics';
@@ -295,12 +303,12 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
   const handleSaveWorker = () => {
     setWorkerError('');
     if (!workerNameInput.trim()) {
-      setWorkerError('Enter worker name.');
+      setWorkerError(hi ? 'मजदूर का नाम लिखें।' : 'Enter worker name.');
       return;
     }
     const rate = parseFloat(workerRateInput) || 0;
     if (rate <= 0) {
-      setWorkerError('Enter daily wage rate greater than ₹0.');
+      setWorkerError(hi ? 'दैनिक मजदूरी ₹0 से अधिक लिखें।' : 'Enter daily wage rate greater than ₹0.');
       return;
     }
     if (editingWorkerId) {
@@ -311,7 +319,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
       });
       haptics.success();
       setShowWorkerModal(false);
-      showToast('Worker updated');
+      showToast(hi ? 'मजदूर विवरण अपडेट हुआ' : 'Worker updated');
       return;
     }
     const res = upsertAgriWorker({
@@ -323,7 +331,15 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
     haptics.success();
     setShowWorkerModal(false);
     setSelectedWorkerId(res.worker.id);
-    showToast(res.created ? `Added worker ${res.worker.name}` : `Updated ${res.worker.name}`);
+    showToast(
+      res.created
+        ? hi
+          ? `मजदूर ${res.worker.name} जुड़ा`
+          : `Added worker ${res.worker.name}`
+        : hi
+          ? `${res.worker.name} अपडेट हुआ`
+          : `Updated ${res.worker.name}`
+    );
   };
 
   const openWorkModal = () => {
@@ -363,13 +379,14 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
     setWorkError('');
     const amt = parseFloat(workAmount);
     if (!Number.isFinite(amt) || amt <= 0) {
-      setWorkError('Enter wage amount greater than ₹0.');
+      setWorkError(hi ? 'मजदूरी राशि ₹0 से अधिक लिखें।' : 'Enter wage amount greater than ₹0.');
       return;
     }
     const days = Math.max(0.25, parseFloat(workDays) || 1);
     const areaVal = parseFloat(workArea) || 0;
     const rateVal = parseFloat(workRate) || 0;
     const crop = crops.find((c) => c.id === workCropId);
+    const cropLabel = crop ? getLocalizedCropName(crop.name, hi) : '';
     const res = recordWorkerWorkDirect({
       businessId,
       workerId: selectedWorker.id,
@@ -388,8 +405,12 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
     setShowWorkModal(false);
     showToast(
       res.expense
-        ? `Logged work · Synced to ${crop?.name}`
-        : `Logged ${days}d work (${workPayStatus === 'unpaid' ? 'Baaki' : 'Paid'})`
+        ? hi
+          ? `काम दर्ज · ${cropLabel} में जुड़ा`
+          : `Logged work · Synced to ${cropLabel}`
+        : hi
+          ? `${days} दिन काम दर्ज (${workPayStatus === 'unpaid' ? 'बाकी' : 'चुकता'})`
+          : `Logged ${days}d work (${workPayStatus === 'unpaid' ? 'Unpaid' : 'Paid'})`
     );
   };
 
@@ -406,7 +427,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
     setAdvError('');
     const amt = parseFloat(advAmount);
     if (!Number.isFinite(amt) || amt <= 0) {
-      setAdvError('Enter advance amount greater than ₹0.');
+      setAdvError(hi ? 'अग्रिम राशि ₹0 से अधिक लिखें।' : 'Enter advance amount greater than ₹0.');
       return;
     }
     recordWorkerAdvance({
@@ -414,12 +435,12 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
       workerName: selectedWorker.name,
       amount: amt,
       date: advDate,
-      note: advNote.trim() || 'Cash advance',
+      note: advNote.trim() || (hi ? 'नकद अग्रिम' : 'Cash advance'),
       dailyRateIfNew: selectedWorker.dailyRate,
     });
     haptics.success();
     setShowAdvanceModal(false);
-    showToast(`Recorded ₹${amt} advance`);
+    showToast(hi ? `₹${amt} अग्रिम दर्ज हुआ` : `Recorded ₹${amt} advance`);
   };
 
   const openSettleModal = () => {
@@ -458,23 +479,29 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
   const settleLiveError = useMemo(() => {
     if (!selectedSummary) return '';
     if (settleWageNum > selectedSummary.unpaidWages + 0.01) {
-      return `Wages to clear cannot exceed unpaid wages (${formatINR(selectedSummary.unpaidWages)}).`;
+      return hi
+        ? `मजदूरी राशि बाकी मजदूरी (${formatINR(selectedSummary.unpaidWages)}) से अधिक नहीं हो सकती।`
+        : `Wages to clear cannot exceed unpaid wages (${formatINR(selectedSummary.unpaidWages)}).`;
     }
     if (settleAdvNum > selectedSummary.activeAdvance + 0.01) {
-      return `Advance deduction cannot exceed active advance (${formatINR(selectedSummary.activeAdvance)}).`;
+      return hi
+        ? `अग्रिम कटौती सक्रिय अग्रिम (${formatINR(selectedSummary.activeAdvance)}) से अधिक नहीं हो सकती।`
+        : `Advance deduction cannot exceed active advance (${formatINR(selectedSummary.activeAdvance)}).`;
     }
     if (settleWageNum > 0 && settleAdvNum > settleWageNum) {
-      return 'Advance deducted cannot exceed wages being settled.';
+      return hi
+        ? 'अग्रिम कटौती चुकता मजदूरी से अधिक नहीं हो सकती।'
+        : 'Advance deducted cannot exceed wages being settled.';
     }
     return '';
-  }, [selectedSummary, settleWageNum, settleAdvNum]);
+  }, [selectedSummary, settleWageNum, settleAdvNum, hi]);
 
   const handleSaveSettle = () => {
     if (!selectedWorker || !selectedSummary) return;
     setSettleError('');
 
     if (settleWageNum <= 0 && settleAdvNum <= 0) {
-      setSettleError('Enter wage or advance amount to settle.');
+      setSettleError(hi ? 'चुकता करने की राशि लिखें।' : 'Enter wage or advance amount to settle.');
       return;
     }
     if (settleLiveError) {
@@ -495,8 +522,12 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
     setShowSettleModal(false);
     showToast(
       settleAdvNum > 0 && settleWageNum > 0
-        ? `Hisaab settled · Net paid ${formatINR(settleNetPayout)}`
-        : 'Settlement saved'
+        ? hi
+          ? `हिसाब चुकता · शुद्ध भुगतान ${formatINR(settleNetPayout)}`
+          : `Account settled · Net paid ${formatINR(settleNetPayout)}`
+        : hi
+          ? 'हिसाब सेव हुआ'
+          : 'Settlement saved'
     );
   };
 
@@ -525,7 +556,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
       .filter((i) => i.daysWorked > 0 && i.amount > 0);
 
     if (items.length === 0) {
-      showToast('Select at least 1 worker');
+      showToast(hi ? 'कम से कम 1 मजदूर चुनें' : 'Select at least 1 worker');
       return;
     }
 
@@ -538,7 +569,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
     });
     haptics.success();
     setShowBulkAttendance(false);
-    showToast(`Marked attendance for ${count} workers`);
+    showToast(hi ? `${count} मजदूरों की हाज़िरी दर्ज` : `Marked attendance for ${count} workers`);
   };
 
   // =========================================================================
@@ -549,7 +580,8 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
       selectedWorker,
       selectedSummary,
       workerEntries,
-      farmName
+      farmName,
+      hi
     );
     const whatsappUrl = buildWhatsAppUrl(selectedWorker.phone || '', whatsappSlip);
 
@@ -590,7 +622,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                 haptics.tap();
                 void openExternalNativeUrl(whatsappUrl);
               }}
-              aria-label="Share Slip"
+              aria-label={hi ? 'पर्ची भेजें' : 'Share Slip'}
               className="min-h-[40px] px-3 rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)] text-xs font-bold inline-flex items-center gap-1 active:scale-95 transition"
             >
               <Share2 className="w-3.5 h-3.5" />
@@ -599,7 +631,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
             <button
               type="button"
               onClick={() => openEditWorkerModal(selectedWorker)}
-              aria-label="Edit worker"
+              aria-label={hi ? 'मजदूर संपादित करें' : 'Edit worker'}
               className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
             >
               <Edit3 className="w-4 h-4" />
@@ -607,7 +639,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
             <button
               type="button"
               onClick={() => setConfirmDeleteWorkerId(selectedWorker.id)}
-              aria-label="Delete worker"
+              aria-label={hi ? 'मजदूर हटाएं' : 'Delete worker'}
               className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--credit-tint)] text-[var(--credit-red)] flex items-center justify-center active:scale-95 transition"
             >
               <Trash2 className="w-4 h-4" />
@@ -615,7 +647,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
           </div>
         </div>
 
-        {/* Worker Khata Summary Card */}
+        {/* Worker Ledger Summary Card */}
         <div className="rounded-[26px] ios27-ceramic-tile p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -623,8 +655,9 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                 {selectedWorker.name}
               </h1>
               <p className="text-xs font-medium text-[var(--ink-muted)] mt-0.5">
-                Rate: {formatINR(selectedWorker.dailyRate)}/day · {selectedSummary.totalDaysWorked}{' '}
-                Days Worked
+                {hi
+                  ? `दर: ${formatINR(selectedWorker.dailyRate)}/दिन · ${selectedSummary.totalDaysWorked} दिन काम`
+                  : `Rate: ${formatINR(selectedWorker.dailyRate)}/day · ${selectedSummary.totalDaysWorked} Days Worked`}
                 {selectedWorker.phone ? ` · ${selectedWorker.phone}` : ''}
               </p>
             </div>
@@ -670,11 +703,11 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
                   <span className="font-bold truncate">
-                    {hi ? 'पेशगी:' : 'Advance:'} {maskedFull(selectedSummary.activeAdvance)}
+                    {hi ? 'अग्रिम:' : 'Advance:'} {maskedFull(selectedSummary.activeAdvance)}
                   </span>
                 </div>
                 <span className="text-[10px] font-semibold shrink-0">
-                  {hi ? 'हिसाब में कटेगा' : 'Net-off in Settle'}
+                  {hi ? 'हिसाब में कटेगा' : 'Deduct at Settle'}
                 </span>
               </div>
               {selectedSummary.latestAdvanceNote && (
@@ -697,7 +730,8 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                   key={cb.cropName}
                   className="px-2.5 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold font-tabular text-[var(--ink)]"
                 >
-                  {cb.cropName}: {cb.days}d · {formatINRCompact(cb.amount)}
+                  {getLocalizedCropName(cb.cropName, hi)}: {cb.days}
+                  {hi ? ' दि' : 'd'} · {formatINRCompact(cb.amount)}
                 </span>
               ))}
             </div>
@@ -724,7 +758,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
             className="min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-bold text-xs flex items-center justify-center gap-1"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>{hi ? 'पेशगी' : 'Advance'}</span>
+            <span>{hi ? 'अग्रिम' : 'Advance'}</span>
           </motion.button>
           <motion.button
             whileTap={{ scale: 0.96 }}
@@ -734,7 +768,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
             className="min-h-[46px] rounded-2xl bg-[var(--debit-green)] text-white font-bold text-xs flex items-center justify-center gap-1"
           >
             <Check className="w-3.5 h-3.5" />
-            <span>{hi ? 'हिसाब' : 'Settle'}</span>
+            <span>{hi ? 'चुकता' : 'Settle'}</span>
           </motion.button>
         </div>
 
@@ -746,11 +780,11 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
             </p>
             {selectedTimeline.length > 0 && (
               <SegmentedGlassStrip
-                ariaLabel="Filter work ledger"
+                ariaLabel={hi ? 'मजदूरी खाता फ़िल्टर' : 'Filter work ledger'}
                 items={[
                   { id: 'all', label: copy.all },
                   { id: 'work', label: hi ? 'काम' : 'Work' },
-                  { id: 'advance', label: hi ? 'पेशगी' : 'Advances' },
+                  { id: 'advance', label: hi ? 'अग्रिम' : 'Advances' },
                   { id: 'settlement', label: copy.settled },
                 ]}
                 activeId={timelineFilter}
@@ -764,18 +798,33 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
           {filteredTimeline.length === 0 ? (
             <div className="rounded-[24px] ios27-ceramic-tile p-6 text-center space-y-1.5">
               <p className="text-sm font-bold text-[var(--ink)]">
-                {selectedTimeline.length === 0 ? 'No entries yet' : 'No matching entries'}
+                {selectedTimeline.length === 0
+                  ? hi
+                    ? 'अभी कोई एंट्री नहीं'
+                    : 'No entries yet'
+                  : hi
+                    ? 'कोई परिणाम नहीं'
+                    : 'No matching entries'}
               </p>
               <p className="text-xs text-[var(--ink-muted)]">
                 {selectedTimeline.length === 0
-                  ? 'Log daily work, Theka contract, cash advances, or settle Hisaab above.'
-                  : 'Try switching the filter pill above.'}
+                  ? hi
+                    ? 'ऊपर से दैनिक काम, ठेका, अग्रिम या भुगतान दर्ज करें।'
+                    : 'Log daily work, contract work, cash advances, or settle wages above.'
+                  : hi
+                    ? 'ऊपर अन्य फ़िल्टर चुनें।'
+                    : 'Try switching the filter pill above.'}
               </p>
             </div>
           ) : (
             filteredTimeline.map((entry) => {
               const isWork = entry.type === 'work';
               const isAdv = entry.type === 'advance';
+              const cropLabel = entry.cropName
+                ? getLocalizedCropName(entry.cropName, hi)
+                : hi
+                  ? 'खेती काम'
+                  : 'Farm Work';
               return (
                 <div
                   key={entry.id}
@@ -785,20 +834,34 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <p className="text-sm font-extrabold text-[var(--ink)] truncate">
                         {isWork
-                          ? `${entry.cropName || 'Farm Work'} · ${
+                          ? `${cropLabel} · ${
                               entry.wageMode === 'theka_area'
-                                ? `Theka (${entry.contractArea || 1} area)`
+                                ? hi
+                                  ? `ठेका (${entry.contractArea || 1} क्षेत्र)`
+                                  : `Contract (${entry.contractArea || 1} area)`
                                 : entry.wageMode === 'theka_flat'
-                                  ? 'Theka Contract'
-                                  : `${entry.daysWorked || 1}d`
+                                  ? hi
+                                    ? 'निश्चित ठेका'
+                                    : 'Fixed Contract'
+                                  : hi
+                                    ? `${entry.daysWorked || 1} दिन`
+                                    : `${entry.daysWorked || 1}d`
                             }`
                           : isAdv
-                            ? 'Advance Given (Diya)'
+                            ? hi
+                              ? 'अग्रिम दिया'
+                              : 'Advance Given'
                             : entry.settleTarget === 'combined'
-                              ? 'Unified Hisaab Settled'
+                              ? hi
+                                ? 'हिसाब चुकता'
+                                : 'Account Settled'
                               : entry.settleTarget === 'advance'
-                                ? 'Advance Settled'
-                                : 'Wages Paid'}
+                                ? hi
+                                  ? 'अग्रिम चुकता'
+                                  : 'Advance Settled'
+                                : hi
+                                  ? 'मजदूरी चुकता'
+                                  : 'Wages Paid'}
                       </p>
                       {isWork && (
                         <span
@@ -808,7 +871,13 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                               : 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
                           }`}
                         >
-                          {entry.paymentStatus === 'paid' ? 'Paid' : 'Baaki'}
+                          {entry.paymentStatus === 'paid'
+                            ? hi
+                              ? 'चुकता'
+                              : 'Paid'
+                            : hi
+                              ? 'बाकी'
+                              : 'Unpaid'}
                         </span>
                       )}
                     </div>
@@ -837,9 +906,9 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                       onClick={() => {
                         deleteWorkerEntry(entry.id);
                         haptics.tap();
-                        showToast('Deleted entry everywhere');
+                        showToast(hi ? 'एंट्री हटाई गई' : 'Deleted entry');
                       }}
-                      aria-label="Delete entry"
+                      aria-label={hi ? 'एंट्री हटाएं' : 'Delete entry'}
                       className="min-w-[32px] min-h-[32px] rounded-full text-[var(--ink-muted)] hover:text-[var(--credit-red)] flex items-center justify-center"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1329,6 +1398,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
         {/* EDIT / ADD WORKER MODAL */}
         <WorkerFormModal
           open={showWorkerModal}
+          hi={hi}
           editing={Boolean(editingWorkerId)}
           onClose={() => setShowWorkerModal(false)}
           workerNameInput={workerNameInput}
@@ -1449,7 +1519,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
           </div>
           <div className="min-w-0">
             <p className="text-[11px] font-medium text-[var(--ink-muted)]">
-              {hi ? 'पेशगी' : 'Active Advances'}
+              {hi ? 'अग्रिम' : 'Active Advances'}
             </p>
             <p className="text-sm sm:text-base font-extrabold text-[var(--alert-amber)] mt-0.5 truncate">
               <OdometerNumber
@@ -1472,10 +1542,12 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
           >
             <div className="min-w-0">
               <p className="text-sm font-extrabold text-[var(--ink)]">
-                Daily Cash / Misc Labour ({filteredMiscEntries.length})
+                {hi ? 'नकद / रोज़ाना मजदूरी' : 'Daily Cash Labour'} ({filteredMiscEntries.length})
               </p>
               <p className="text-xs text-[var(--ink-muted)]">
-                Unnamed chowk/daily workers synced from Crop Expenses or Voice
+                {hi
+                  ? 'फसल खर्च या आवाज़ से जुड़ी दैनिक मजदूरी'
+                  : 'Daily crew entries synced from crop expenses or voice'}
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0 font-tabular">
@@ -1499,13 +1571,17 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                 >
                   <div className="min-w-0">
                     <p className="font-bold text-[var(--ink)] truncate">
-                      {entry.cropName || 'Farm Labour'}
+                      {entry.cropName
+                        ? getLocalizedCropName(entry.cropName, hi)
+                        : hi
+                          ? 'खेत मजदूरी'
+                          : 'Farm Labour'}
                       {entry.workerCount && entry.workerCount > 1
-                        ? ` (${entry.workerCount} workers)`
+                        ? ` (${entry.workerCount} ${hi ? 'मजदूर' : 'workers'})`
                         : ''}
                     </p>
                     <p className="text-[11px] text-[var(--ink-muted)] truncate">
-                      {formatAgriShortDate(entry.date)}
+                      {formatAgriShortDate(entry.date, hi)}
                       {entry.note ? ` · ${entry.note}` : ''}
                     </p>
                   </div>
@@ -1523,7 +1599,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                         setEditMiscNote(entry.note || '');
                         setEditMiscError('');
                       }}
-                      aria-label="Edit misc labour"
+                      aria-label={hi ? 'मजदूरी बदलें' : 'Edit daily labour'}
                       className="min-w-[28px] min-h-[28px] rounded-full text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
@@ -1535,20 +1611,20 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                           setAssignMiscPayStatus('unpaid');
                           setAssigningMiscEntry(entry);
                         }}
-                        title="Assign to named worker"
+                        title={hi ? 'मजदूर के खाते में जोड़ें' : 'Assign to worker'}
                         className="px-2 py-1 rounded-full bg-[var(--surface)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] inline-flex items-center gap-1"
                       >
                         <UserPlus className="w-3 h-3" />
-                        <span>Assign</span>
+                        <span>{hi ? 'जोड़ें' : 'Assign'}</span>
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => {
                         deleteWorkerEntry(entry.id);
-                        showToast('Deleted misc labour');
+                        showToast(hi ? 'मजदूरी एंट्री हटाई गई' : 'Daily labour entry deleted');
                       }}
-                      aria-label="Delete misc labour"
+                      aria-label={hi ? 'मजदूरी हटाएं' : 'Delete daily labour'}
                       className="min-w-[28px] min-h-[28px] rounded-full text-[var(--ink-muted)] hover:text-[var(--credit-red)] flex items-center justify-center"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1573,7 +1649,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
             </h2>
             <p className="text-xs text-[var(--ink-muted)] max-w-xs mx-auto leading-relaxed">
               {hi
-                ? 'हाज़िरी, मजदूरी और पेशगी का हिसाब रखने के लिए मजदूर जोड़ें।'
+                ? 'हाज़िरी, मजदूरी और अग्रिम का हिसाब रखने के लिए मजदूर जोड़ें।'
                 : 'Add workers here to track attendance, wages, and advances automatically.'}
             </p>
           </div>
@@ -1591,7 +1667,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
           {crops.length > 0 && (
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-0.5">
               <span className="text-[10px] font-bold text-[var(--ink-muted)] whitespace-nowrap shrink-0">
-                1-Tap Crop:
+                {hi ? 'फसल चुनें:' : 'Quick Crop:'}
               </span>
               {nonGeneralCrops.map((c) => (
                 <button
@@ -1604,7 +1680,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                       : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
                   }`}
                 >
-                  {c.name}
+                  {getLocalizedCropName(c.name, hi)}
                 </button>
               ))}
               <button
@@ -1616,7 +1692,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                     : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
                 }`}
               >
-                General Farm
+                {hi ? 'सामान्य खेत' : 'General Farm'}
               </button>
             </div>
           )}
@@ -1648,7 +1724,8 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                       {w.name}
                     </p>
                     <p className="text-xs text-[var(--ink-muted)] mt-0.5 truncate">
-                      {formatINR(w.dailyRate)}/day · {sum.totalDaysWorked} Days Worked
+                      {formatINR(w.dailyRate)}/{hi ? 'दिन' : 'day'} · {sum.totalDaysWorked}{' '}
+                      {hi ? 'दिन काम' : 'Days Worked'}
                       {w.phone ? ` · ${w.phone}` : ''}
                     </p>
                   </div>
@@ -1664,11 +1741,11 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                           : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
                       }`}
                     >
-                      Baaki: {masked(sum.unpaidWages)}
+                      {hi ? 'बाकी' : 'Unpaid'}: {masked(sum.unpaidWages)}
                     </span>
                     {sum.activeAdvance > 0 && (
                       <span className="px-2.5 py-0.5 rounded-full bg-[var(--alert-tint)] text-[var(--alert-amber)] font-bold">
-                        Adv: {masked(sum.activeAdvance)}
+                        {hi ? 'अग्रिम' : 'Advance'}: {masked(sum.activeAdvance)}
                       </span>
                     )}
                   </div>
@@ -1686,16 +1763,19 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                           daysWorked: 0.5,
                           paymentStatus: 'unpaid',
                           amount: Math.round(w.dailyRate * 0.5),
-                          note: 'Half day attendance',
+                          note: hi ? 'आधा दिन हाज़िरी' : 'Half day attendance',
                         });
                         haptics.tap();
+                        const cropLabel = resolvedQuickCrop
+                          ? getLocalizedCropName(resolvedQuickCrop.name, hi)
+                          : '';
                         showToast(
-                          `${w.name}: +0.5d${resolvedQuickCrop ? ` · ${resolvedQuickCrop.name}` : ''}`
+                          `${w.name}: ${hi ? '+½ दिन' : '+0.5d'}${cropLabel ? ` · ${cropLabel}` : ''}`
                         );
                       }}
                       className="min-h-[30px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)]"
                     >
-                      ½ Day
+                      {hi ? 'आधा दिन' : '½ Day'}
                     </button>
                     <button
                       type="button"
@@ -1708,17 +1788,20 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                           daysWorked: 1,
                           paymentStatus: 'unpaid',
                           amount: w.dailyRate,
-                          note: 'Present 1 day',
+                          note: hi ? 'पूरा दिन हाज़िरी' : 'Full day attendance',
                         });
                         haptics.success();
+                        const cropLabel = resolvedQuickCrop
+                          ? getLocalizedCropName(resolvedQuickCrop.name, hi)
+                          : '';
                         showToast(
-                          `${w.name}: +1d${resolvedQuickCrop ? ` · ${resolvedQuickCrop.name}` : ''}`
+                          `${w.name}: ${hi ? '+1 दिन' : '+1d'}${cropLabel ? ` · ${cropLabel}` : ''}`
                         );
                       }}
                       className="min-h-[30px] px-2.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-[10px] font-bold inline-flex items-center gap-1"
                     >
                       <CheckCircle2 className="w-3 h-3" />
-                      <span>1d</span>
+                      <span>{hi ? '1 दिन' : '1d'}</span>
                     </button>
                   </div>
                     </div>
@@ -1734,6 +1817,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
       <WorkerFormModal
         open={showWorkerModal}
         editing={Boolean(editingWorkerId)}
+        hi={hi}
         onClose={() => setShowWorkerModal(false)}
         workerNameInput={workerNameInput}
         setWorkerNameInput={setWorkerNameInput}
@@ -1745,28 +1829,37 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
         onSave={handleSaveWorker}
       />
 
-      {/* BULK "AAJ KI HAZRI" DAILY ATTENDANCE MODAL */}
+      {/* BULK DAILY ATTENDANCE MODAL */}
       <DetentSheetOverlay
         open={showBulkAttendance}
         onClose={() => setShowBulkAttendance(false)}
-        title="Aaj Ki Hazri (Daily Attendance)"
+        title={hi ? 'दैनिक हाज़िरी' : 'Daily Attendance'}
         initialDetent="full"
+        footer={
+          <button
+            type="button"
+            onClick={handleSaveBulkAttendance}
+            className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-sm active:scale-95 transition"
+          >
+            {hi ? 'हाज़िरी सेव करें' : 'Save Attendance'}
+          </button>
+        }
       >
         <div className="space-y-3.5">
           {crops.length > 0 && (
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Assign to Crop (Optional)
+                {hi ? 'फसल चुनें (वैकल्पिक)' : 'Assign to Crop (Optional)'}
               </label>
               <select
                 value={bulkCropId}
                 onChange={(e) => setBulkCropId(e.target.value)}
                 className="w-full min-h-[42px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs font-bold text-[var(--ink)] outline-none"
               >
-                <option value="">General Farm Work</option>
+                <option value="">{hi ? 'सामान्य खेत कार्य' : 'General Farm Work'}</option>
                 {crops.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name}
+                    {getLocalizedCropName(c.name, hi)}
                   </option>
                 ))}
               </select>
@@ -1775,7 +1868,9 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">Date</label>
+              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                {hi ? 'तारीख' : 'Date'}
+              </label>
               <input
                 type="date"
                 value={bulkDate}
@@ -1785,7 +1880,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
             </div>
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Status
+                {hi ? 'भुगतान स्थिति' : 'Status'}
               </label>
               <div className="grid grid-cols-2 gap-1">
                 <button
@@ -1797,7 +1892,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                       : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
                   }`}
                 >
-                  Baaki
+                  {hi ? 'बाकी' : 'Unpaid'}
                 </button>
                 <button
                   type="button"
@@ -1808,7 +1903,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                       : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
                   }`}
                 >
-                  Paid
+                  {hi ? 'दिया' : 'Paid'}
                 </button>
               </div>
             </div>
@@ -1825,14 +1920,14 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                   <div className="min-w-0">
                     <p className="text-xs font-extrabold text-[var(--ink)] truncate">{w.name}</p>
                     <p className="text-[10px] text-[var(--ink-muted)]">
-                      {formatINR(w.dailyRate)}/day
+                      {formatINR(w.dailyRate)}/{hi ? 'दिन' : 'day'}
                     </p>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     {[
-                      { val: 0, label: 'Absent' },
-                      { val: 0.5, label: '½d' },
-                      { val: 1, label: '1d' },
+                      { val: 0, label: hi ? 'नहीं' : 'Absent' },
+                      { val: 0.5, label: hi ? 'आधा' : '½d' },
+                      { val: 1, label: hi ? '1 दिन' : '1d' },
                     ].map((opt) => (
                       <button
                         key={opt.label}
@@ -1856,14 +1951,6 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
               );
             })}
           </div>
-
-          <button
-            type="button"
-            onClick={handleSaveBulkAttendance}
-            className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-sm active:scale-95 transition"
-          >
-            Save Aaj Ki Hazri
-          </button>
         </div>
       </DetentSheetOverlay>
 
@@ -1871,14 +1958,20 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
       <DetentSheetOverlay
         open={Boolean(assigningMiscEntry)}
         onClose={() => setAssigningMiscEntry(null)}
-        title="Assign to Worker Khata"
+        title={hi ? 'मजदूर खाते में जोड़ें' : 'Assign to Worker'}
         initialDetent="peek"
       >
         {assigningMiscEntry && (
           <div className="space-y-3">
             <p className="text-xs text-[var(--ink-muted)]">
-              Move {formatINR(assigningMiscEntry.amount)} ({assigningMiscEntry.cropName || 'Work'})
-              to a worker&apos;s personal Khata:
+              {hi
+                ? `${formatINR(assigningMiscEntry.amount)} (${getLocalizedCropName(
+                    assigningMiscEntry.cropName || 'खेत काम',
+                    true
+                  )}) को किस मजदूर के खाते में जोड़ें:`
+                : `Move ${formatINR(assigningMiscEntry.amount)} (${
+                    assigningMiscEntry.cropName || 'Work'
+                  }) to a worker's ledger:`}
             </p>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -1890,7 +1983,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                     : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
                 }`}
               >
-                Unpaid (Baaki)
+                {hi ? 'बाकी (देना है)' : 'Unpaid'}
               </button>
               <button
                 type="button"
@@ -1901,7 +1994,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                     : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
                 }`}
               >
-                Paid Now (Diya)
+                {hi ? 'अभी दिया' : 'Paid Now'}
               </button>
             </div>
             <div className="space-y-1.5">
@@ -1918,13 +2011,19 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                     haptics.success();
                     setAssigningMiscEntry(null);
                     showToast(
-                      `Assigned to ${w.name} (${assignMiscPayStatus === 'unpaid' ? 'Baaki' : 'Paid'})`
+                      hi
+                        ? `${w.name} के खाते में जोड़ा गया (${
+                            assignMiscPayStatus === 'unpaid' ? 'बाकी' : 'दिया'
+                          })`
+                        : `Assigned to ${w.name} (${assignMiscPayStatus === 'unpaid' ? 'Unpaid' : 'Paid'})`
                     );
                   }}
                   className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-left text-xs font-extrabold text-[var(--ink)] flex items-center justify-between"
                 >
                   <span>{w.name}</span>
-                  <span className="text-[var(--ink-muted)]">{formatINR(w.dailyRate)}/day</span>
+                  <span className="text-[var(--ink-muted)]">
+                    {formatINR(w.dailyRate)}/{hi ? 'दिन' : 'day'}
+                  </span>
                 </button>
               ))}
             </div>
@@ -1936,81 +2035,17 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
       <DetentSheetOverlay
         open={Boolean(editingMiscEntry)}
         onClose={() => setEditingMiscEntry(null)}
-        title="Edit Daily Cash / Misc Labour"
+        title={hi ? 'नकद मजदूरी बदलें' : 'Edit Daily Cash Labour'}
         initialDetent="peek"
-      >
-        {editingMiscEntry && (
-          <div className="space-y-3.5">
-            {crops.length > 0 && (
-              <div>
-                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Crop
-                </label>
-                <select
-                  value={editMiscCropId}
-                  onChange={(e) => setEditMiscCropId(e.target.value)}
-                  className="w-full min-h-[42px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs font-bold text-[var(--ink)] outline-none"
-                >
-                  <option value={generalCrop?.id || ''}>General Farm</option>
-                  {nonGeneralCrops.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Amount (₹)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  value={editMiscAmount}
-                  onChange={(e) => setEditMiscAmount(e.target.value)}
-                  className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-extrabold font-tabular text-[var(--ink)] outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Date
-                </label>
-                <input
-                  type="date"
-                  value={editMiscDate}
-                  onChange={(e) => setEditMiscDate(e.target.value)}
-                  className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs font-semibold font-tabular text-[var(--ink)] outline-none"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Note
-              </label>
-              <input
-                type="text"
-                value={editMiscNote}
-                onChange={(e) => setEditMiscNote(e.target.value)}
-                placeholder="e.g. 3 majdoor weeding"
-                className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-semibold text-[var(--ink)] outline-none"
-              />
-            </div>
-
-            {editMiscError && (
-              <p className="text-xs font-bold text-[var(--credit-red)]">{editMiscError}</p>
-            )}
-
+        footer={
+          editingMiscEntry ? (
             <button
               type="button"
               onClick={() => {
                 setEditMiscError('');
                 const amt = parseFloat(editMiscAmount);
                 if (!Number.isFinite(amt) || amt <= 0) {
-                  setEditMiscError('Enter amount greater than ₹0.');
+                  setEditMiscError(hi ? '₹0 से अधिक राशि डालें।' : 'Enter amount greater than ₹0.');
                   return;
                 }
                 const targetCrop = crops.find((c) => c.id === editMiscCropId);
@@ -2023,12 +2058,83 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
                 });
                 haptics.success();
                 setEditingMiscEntry(null);
-                showToast('Updated misc labour');
+                showToast(hi ? 'मजदूरी अपडेट हुई' : 'Updated daily labour');
               }}
               className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-sm active:scale-95 transition"
             >
-              Save Changes
+              {hi ? 'बदलाव सुरक्षित करें' : 'Save Changes'}
             </button>
+          ) : undefined
+        }
+      >
+        {editingMiscEntry && (
+          <div className="space-y-3.5">
+            {crops.length > 0 && (
+              <div>
+                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                  {hi ? 'फसल' : 'Crop'}
+                </label>
+                <select
+                  value={editMiscCropId}
+                  onChange={(e) => setEditMiscCropId(e.target.value)}
+                  className="w-full min-h-[42px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs font-bold text-[var(--ink)] outline-none"
+                >
+                  <option value={generalCrop?.id || ''}>
+                    {hi ? 'सामान्य खेत' : 'General Farm'}
+                  </option>
+                  {nonGeneralCrops.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {getLocalizedCropName(c.name, hi)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                  {hi ? 'रकम' : 'Amount'} (₹)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  inputMode="decimal"
+                  onKeyDown={blockNonNumericKeys}
+                  value={editMiscAmount}
+                  onChange={(e) => setEditMiscAmount(sanitizeAmountInput(e.target.value, 12, 2))}
+                  className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-extrabold font-tabular text-[var(--ink)] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                {hi ? 'तारीख' : 'Date'}
+                </label>
+                <input
+                  type="date"
+                  value={editMiscDate}
+                  onChange={(e) => setEditMiscDate(e.target.value)}
+                  className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs font-semibold font-tabular text-[var(--ink)] outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                {hi ? 'नोट (विवरण)' : 'Note'}
+              </label>
+              <input
+                type="text"
+                value={editMiscNote}
+                onChange={(e) => setEditMiscNote(e.target.value)}
+                placeholder={hi ? 'जैसे: 3 मजदूर निराई' : 'e.g. 3 workers weeding'}
+                className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-semibold text-[var(--ink)] outline-none"
+              />
+            </div>
+
+            {editMiscError && (
+              <p className="text-xs font-bold text-[var(--credit-red)]">{editMiscError}</p>
+            )}
           </div>
         )}
       </DetentSheetOverlay>
@@ -2039,6 +2145,7 @@ export const AgricultureLabourView: React.FC<AgricultureLabourViewProps> = ({
 interface WorkerFormModalProps {
   open: boolean;
   editing: boolean;
+  hi: boolean;
   onClose: () => void;
   workerNameInput: string;
   setWorkerNameInput: (v: string) => void;
@@ -2053,6 +2160,7 @@ interface WorkerFormModalProps {
 const WorkerFormModal: React.FC<WorkerFormModalProps> = ({
   open,
   editing,
+  hi,
   onClose,
   workerNameInput,
   setWorkerNameInput,
@@ -2066,38 +2174,49 @@ const WorkerFormModal: React.FC<WorkerFormModalProps> = ({
   <DetentSheetOverlay
     open={open}
     onClose={onClose}
-    title={editing ? 'Edit Farm Worker' : 'Add Farm Worker'}
+    title={editing ? (hi ? 'मजदूर बदलें' : 'Edit Farm Worker') : hi ? 'मजदूर जोड़ें' : 'Add Farm Worker'}
     initialDetent="peek"
+    footer={
+      <button
+        type="button"
+        onClick={onSave}
+        className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-sm active:scale-95 transition"
+      >
+        {editing ? (hi ? 'बदलाव सेव करें' : 'Update Worker') : hi ? 'मजदूर सेव करें' : 'Save Worker'}
+      </button>
+    }
   >
     <div className="space-y-3.5">
       <div>
         <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-          Worker Name
+          {hi ? 'मजदूर का नाम' : 'Worker Name'}
         </label>
         <input
           type="text"
           value={workerNameInput}
           onChange={(e) => setWorkerNameInput(e.target.value)}
-          placeholder="e.g. Ramesh"
+          placeholder={hi ? 'जैसे: रमेश' : 'e.g. Ramesh'}
           className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-semibold text-[var(--ink)] outline-none"
         />
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-            Daily Rate (₹)
+            {hi ? 'दैनिक दिहाड़ी (₹)' : 'Daily Rate (₹)'}
           </label>
           <input
             type="number"
             min="1"
+            inputMode="decimal"
+            onKeyDown={blockNonNumericKeys}
             value={workerRateInput}
-            onChange={(e) => setWorkerRateInput(e.target.value)}
+            onChange={(e) => setWorkerRateInput(sanitizeAmountInput(e.target.value, 9, 2))}
             className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
           />
         </div>
         <div>
           <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-            Phone (Optional)
+            {hi ? 'फोन (वैकल्पिक)' : 'Phone (Optional)'}
           </label>
           <input
             type="tel"
@@ -2109,13 +2228,6 @@ const WorkerFormModal: React.FC<WorkerFormModalProps> = ({
         </div>
       </div>
       {workerError && <p className="text-xs font-bold text-[var(--credit-red)]">{workerError}</p>}
-      <button
-        type="button"
-        onClick={onSave}
-        className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-sm active:scale-95 transition"
-      >
-        {editing ? 'Update Worker' : 'Save Worker'}
-      </button>
     </div>
   </DetentSheetOverlay>
 );

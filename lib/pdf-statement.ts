@@ -13,15 +13,15 @@ import {
   getCompoundFrequencyLabel,
   type InterestLoan,
 } from './interest-store';
+import { formatExactINR } from './i18n';
 import type { Business, LedgerAccount, LedgerTransaction } from './types';
 
 function formatPdfRs(amount: number): string {
-  const clean = Math.round((Number(amount) || 0) * 100) / 100;
+  const num = Number(amount);
+  if (!Number.isFinite(num)) return 'Rs. 0';
+  const clean = Math.abs(num) >= 1e13 ? Math.round(num) : Math.round(num * 100) / 100;
   const abs = Math.abs(clean);
-  const formatted = abs.toLocaleString('en-IN', {
-    minimumFractionDigits: Number.isInteger(abs) ? 0 : 2,
-    maximumFractionDigits: 2,
-  });
+  const formatted = formatExactINR(abs, Number.isInteger(abs) ? 0 : 2, false);
   return `${clean < 0 ? '-' : ''}Rs. ${formatted}`;
 }
 

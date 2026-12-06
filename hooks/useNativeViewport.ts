@@ -6,6 +6,7 @@ import { Keyboard } from '@capacitor/keyboard';
 
 export interface NativeViewportState {
   isKeyboardOpen: boolean;
+  keyboardHeight: number;
   viewportHeight: number | null;
   safeTop: number;
   safeBottom: number;
@@ -33,6 +34,28 @@ function isTextEditableElement(el: EventTarget | null): el is HTMLElement {
     return TEXT_INPUT_TYPES.has((input.type || '').toLowerCase());
   }
   return el.getAttribute('contenteditable') === 'true';
+}
+
+function isTouchDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return (
+      window.matchMedia('(pointer: coarse)').matches ||
+      Capacitor.isNativePlatform() ||
+      window.innerWidth < 768
+    );
+  } catch {
+    return false;
+  }
+}
+
+function scrollFocusedFieldIntoSafeView(el: HTMLElement | null) {
+  if (!el || typeof window === 'undefined') return;
+  try {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+  } catch {
+    // Ignore unsupported scrollIntoView options
+  }
 }
 
 function measureEnvSafeInsets(): { top: number; bottom: number } {
@@ -67,13 +90,16 @@ function readSystemBarsCssInsets(): { hasTop: boolean; top: number; hasBottom: b
 }
 
 /**
- * Hard JS viewport, safe-area inset & keyboard visibility hook for Android/iOS Capacitor WebViews.
- * Reads Capacitor 8 SystemBars `--safe-area-inset-*` vars + CSS `env()`, falling back cleanly only when unpadded.
+ * Hard JS viewport, safe-area inset & keyboard visibility hook for Android/iOS Capacitor WebViews and mobile browsers.
+ * Reads Capacitor 8 SystemBars `--safe-area-inset-*` vars + CSS `env()`, tracks keyboard height,
+ * and auto-scrolls focused form fields into the visible sheet area above the soft keyboard.
  */
 export function useNativeViewport(): NativeViewportState {
   const [nativeKeyboardOpen, setNativeKeyboardOpen] = useState(false);
+  const [nativeKeyboardHeight, setNativeKeyboardHeight] = useState(0);
   const [viewportKeyboardOpen, setViewportKeyboardOpen] = useState(false);
-  const [isTextInputFocused, setIsTextInputFocused] = useState(false);
+  const [viewportKeyboardHeight, setViewportKeyboardHeight] = useState(0);
+  const [isTouchInputFocused, setIsTouchInputFocused] = useState(false);
   const [viewportHeight, setViewportHeight] = useState<number | null>(() =>
     typeof window !== 'undefined'
       ? Math.round(window.visualViewport?.height || window.innerHeight)
@@ -91,12 +117,12 @@ export function useNativeViewport(): NativeViewportState {
     typeof window !== 'undefined' ? window.innerHeight : 0
   );
   const blurTimerRef = useRef<number | null>(null);
+  const scrollTimersRef = useRef<number[]>([]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     const isNative = Capacitor.isNativePlatform();
-    const androidNative = isNative && Capacitor.getPlatform() === 'android';
 
     const applySafeAreas = () => {
       const measured = measureEnvSafeInsets();
@@ -129,8 +155,10 @@ export function useNativeViewport(): NativeViewportState {
       const referenceH = Math.max(winH, baselineHeightRef.current);
       const dropFromWindow = winH - currentH;
       const dropFromBaseline = referenceH - currentH;
-      const vvOpen = dropFromWindow > 120 || dropFromBaseline > 120;
+      const maxDrop = Math.max(0, dropFromWindow, dropFromBaseline);
+      const vvOpen = maxDrop > 120;
       setViewportKeyboardOpen(vvOpen);
+      setViewportKeyboardHeight(vvOpen ? maxDrop : 0);
 
       if (!vvOpen && !isTextEditableElement(document.activeElement)) {
         baselineHeightRef.current = winH;
@@ -142,13 +170,28 @@ export function useNativeViewport(): NativeViewportState {
       syncViewportMetrics();
     });
 
+    const clearScrollTimers = () => {
+      while (scrollTimersRef.current.length > 0) {
+        const id = scrollTimersRef.current.pop();
+        if (id !== undefined) window.clearTimeout(id);
+      }
+    };
+
     const handleFocusIn = (e: FocusEvent) => {
       if (blurTimerRef.current !== null) {
         window.clearTimeout(blurTimerRef.current);
         blurTimerRef.current = null;
       }
       if (isTextEditableElement(e.target)) {
-        setIsTextInputFocused(true);
+        const targetEl = e.target;
+        if (isTouchDevice()) {
+          setIsTouchInputFocused(true);
+        }
+        clearScrollTimers();
+        scrollTimersRef.current.push(
+          window.setTimeout(() => scrollFocusedFieldIntoSafeView(targetEl), 110),
+          window.setTimeout(() => scrollFocusedFieldIntoSafeView(targetEl), 320)
+        );
       }
     };
 
@@ -158,7 +201,7 @@ export function useNativeViewport(): NativeViewportState {
       }
       blurTimerRef.current = window.setTimeout(() => {
         if (!isTextEditableElement(document.activeElement)) {
-          setIsTextInputFocused(false);
+          setIsTouchInputFocused(false);
         }
         blurTimerRef.current = null;
       }, 90);
@@ -188,25 +231,32 @@ export function useNativeViewport(): NativeViewportState {
     if (isNative && Capacitor.isPluginAvailable('Keyboard')) {
       try {
         pluginHandles.push(
-          Keyboard.addListener('keyboardWillShow', () => {
+          Keyboard.addListener('keyboardWillShow', (info) => {
             setNativeKeyboardOpen(true);
+            setNativeKeyboardHeight(Math.max(0, Math.round(info?.keyboardHeight || 0)));
           })
         );
         pluginHandles.push(
-          Keyboard.addListener('keyboardDidShow', () => {
+          Keyboard.addListener('keyboardDidShow', (info) => {
             setNativeKeyboardOpen(true);
+            setNativeKeyboardHeight(Math.max(0, Math.round(info?.keyboardHeight || 0)));
             syncViewportMetrics();
+            if (isTextEditableElement(document.activeElement)) {
+              scrollFocusedFieldIntoSafeView(document.activeElement);
+            }
           })
         );
         pluginHandles.push(
           Keyboard.addListener('keyboardWillHide', () => {
             setNativeKeyboardOpen(false);
+            setNativeKeyboardHeight(0);
           })
         );
         pluginHandles.push(
           Keyboard.addListener('keyboardDidHide', () => {
             setNativeKeyboardOpen(false);
-            setIsTextInputFocused(false);
+            setNativeKeyboardHeight(0);
+            setIsTouchInputFocused(false);
             syncViewportMetrics();
           })
         );
@@ -218,6 +268,7 @@ export function useNativeViewport(): NativeViewportState {
     return () => {
       window.cancelAnimationFrame(initFrame);
       styleObserver.disconnect();
+      clearScrollTimers();
       if (blurTimerRef.current !== null) {
         window.clearTimeout(blurTimerRef.current);
       }
@@ -233,8 +284,12 @@ export function useNativeViewport(): NativeViewportState {
     };
   }, []);
 
+  const isKeyboardOpen = nativeKeyboardOpen || viewportKeyboardOpen || isTouchInputFocused;
+  const keyboardHeight = Math.max(nativeKeyboardHeight, viewportKeyboardHeight);
+
   return {
-    isKeyboardOpen: nativeKeyboardOpen || viewportKeyboardOpen || isTextInputFocused,
+    isKeyboardOpen,
+    keyboardHeight,
     viewportHeight,
     safeTop,
     safeBottom,

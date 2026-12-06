@@ -398,7 +398,7 @@ export function computeFilterAdaptiveLedgerHero(params: {
             ? 'आने वाली वसूली'
             : 'Upcoming Due'
           : hi
-            ? 'बकाया (Overdue)'
+            ? 'बकाया'
             : 'Overdue Receivable';
     return {
       headlineAmount: subRec,
@@ -500,7 +500,7 @@ export function computeUnifiedAppPulse(params: {
     headerNetBalance = interestNet;
     headerReceivable = params.interestGivenDue;
     headerPayable = params.interestTakenDue;
-    headerContextLabel = params.hi ? 'ब्याज स्थिति' : 'Byaj Net';
+    headerContextLabel = params.hi ? 'ब्याज स्थिति' : 'Interest Net';
   } else if (params.activeFocus === 'mandi') {
     if (params.activeMainTab === 'labour') {
       headerNetBalance = round2(-params.labourUnpaidWages);

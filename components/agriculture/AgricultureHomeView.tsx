@@ -9,6 +9,7 @@ import {
   Briefcase,
   Bug,
   Calculator,
+  Calendar,
   Camera,
   Check,
   ChevronRight,
@@ -52,6 +53,13 @@ import {
   formatAgriShortDate,
   getAgriTodayIso,
   getEffectiveCropExpenses,
+  getLocalizedAreaUnit,
+  getLocalizedCategoryMeta,
+  getLocalizedCropName,
+  getLocalizedCropStages,
+  getLocalizedReminderMeta,
+  getLocalizedSaleUnit,
+  getLocalizedSeasonTag,
   loadAgriState,
   markReminderDone,
   restoreAgriCrop,
@@ -76,15 +84,20 @@ import {
   type AgriWageMode,
 } from '@/lib/agriculture-store';
 import {
+  MAX_SAFE_MONEY_AMOUNT,
+  blockNonNumericKeys,
   buildWhatsAppUrl,
   compressImageToDataUrl,
+  formatExactINR,
   formatINR,
   formatINRCompact,
   getAppCopy,
   getLocalDateKey,
+  sanitizeAmountInput,
 } from '@/lib/i18n';
 import { openExternalNativeUrl, saveAndShareDocument } from '@/lib/native-permissions';
 import { buildCompleteBahiPdfBase64 } from '@/lib/pdf-statement';
+import type { FinancialYearId } from '@/lib/fy-session';
 import type { AccountKind, LanguageCode, LedgerAccount, TxDirection } from '@/types';
 import { haptics } from '@/utils/haptics';
 import { useBackStack } from '@/hooks/useBackStack';
@@ -120,21 +133,23 @@ export interface AgricultureHomeViewProps {
     newAmount: number,
     note?: string
   ) => Promise<void>;
+  activeFyId?: FinancialYearId;
+  fyLabel?: string;
+  onOpenFySelector?: () => void;
+  onCycleFy?: () => void;
 }
 
 const CATEGORY_LIST: Array<{
   id: AgriExpenseCategory;
-  label: string;
-  shortLabel: string;
   color: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'fertilizer', label: 'Fertilizer / Urea', shortLabel: 'Fertilizer', color: '#10B981', icon: FlaskConical },
-  { id: 'pesticide', label: 'Pesticide / Spray', shortLabel: 'Pesticide', color: '#F59E0B', icon: Bug },
-  { id: 'seeds', label: 'Seeds', shortLabel: 'Seeds', color: '#3B82F6', icon: Sprout },
-  { id: 'tractor', label: 'Tractor / Diesel', shortLabel: 'Tractor', color: '#8B5CF6', icon: Tractor },
-  { id: 'labour', label: 'Labour', shortLabel: 'Labour', color: '#EC4899', icon: Briefcase },
-  { id: 'other', label: 'Tools & Repairs', shortLabel: 'Repairs', color: '#64748B', icon: Wrench },
+  { id: 'fertilizer', color: '#10B981', icon: FlaskConical },
+  { id: 'pesticide', color: '#F59E0B', icon: Bug },
+  { id: 'seeds', color: '#3B82F6', icon: Sprout },
+  { id: 'tractor', color: '#8B5CF6', icon: Tractor },
+  { id: 'labour', color: '#EC4899', icon: Briefcase },
+  { id: 'other', color: '#64748B', icon: Wrench },
 ];
 
 type HomeFilterPill = 'active' | 'due' | 'profitable' | 'archived';
@@ -151,9 +166,16 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
   onSyncLedgerParty,
   onUnsyncLedgerTx,
   onUpdateSyncedLedgerTx,
+  activeFyId = 'all',
+  fyLabel,
+  onOpenFySelector,
+  onCycleFy,
 }) => {
   const copy = getAppCopy(language);
   const hi = copy.isHindi;
+  const catMetaMap = getLocalizedCategoryMeta(hi);
+  const remMetaMap = getLocalizedReminderMeta(hi);
+  const cropStages = getLocalizedCropStages(hi);
   const [agriState, setAgriState] = useState<AgriStoreState>(() => loadAgriState());
   const [selectedCropId, setSelectedCropId] = useState<string | null>(null);
   const [homeFilter, setHomeFilter] = useState<HomeFilterPill>('active');
@@ -486,14 +508,14 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
   const handleSaveCrop = () => {
     setCropError('');
     if (!cropNameInput.trim()) {
-      setCropError('Enter crop name (e.g. Wheat or Soybean).');
+      setCropError(hi ? 'फसल का नाम लिखें (जैसे: गेहूँ या सोयाबीन)।' : 'Enter crop name (e.g. Wheat or Soybean).');
       return;
     }
     const areaNum = parseFloat(cropAreaInput);
     const isGeneral =
       editingCropId && businessCrops.find((c) => c.id === editingCropId)?.isSystemGeneral;
     if (!isGeneral && (!Number.isFinite(areaNum) || areaNum <= 0)) {
-      setCropError('Enter land area greater than 0.');
+      setCropError(hi ? '0 से अधिक ज़मीन का रकबा डालें।' : 'Enter land area greater than 0.');
       return;
     }
 
@@ -503,7 +525,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
       ? {
           enabled: true,
           model: splitModel,
-          partnerName: splitPartnerName.trim() || 'Partner',
+          partnerName: splitPartnerName.trim() || (hi ? 'साझेदार' : 'Partner'),
           ownerPct: ownerPctNum,
           partnerPct: Math.round((100 - ownerPctNum) * 100) / 100,
         }
@@ -518,7 +540,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
       });
       haptics.success();
       setShowCropSheet(false);
-      showToast('Crop updated');
+      showToast(hi ? 'फसल अपडेट हुई' : 'Crop updated');
       return;
     }
 
@@ -535,7 +557,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
     setShowCropSheet(false);
     setHomeFilter('active');
     setSelectedCropId(created.id);
-    showToast(`${created.name} added`);
+    showToast(`${getLocalizedCropName(created.name, hi)} ${hi ? 'जोड़ा गया' : 'added'}`);
   };
 
   const openExpenseModal = (preset?: AgriExpense) => {
@@ -586,7 +608,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
       setExpPhotoDataUrl(dataUrl);
       haptics.tap();
     } catch {
-      setExpError('Could not read photo. Please try a smaller image.');
+      setExpError(hi ? 'फोटो नहीं पढ़ सके। कृपया छोटी फोटो चुनें।' : 'Could not read photo. Please try a smaller image.');
     } finally {
       ev.target.value = '';
     }
@@ -613,7 +635,11 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
     setExpError('');
     const amt = parseFloat(expAmount);
     if (!Number.isFinite(amt) || amt <= 0) {
-      setExpError('Enter an amount greater than ₹0.');
+      setExpError(hi ? '₹0 से अधिक राशि डालें।' : 'Enter an amount greater than ₹0.');
+      return;
+    }
+    if (amt > MAX_SAFE_MONEY_AMOUNT) {
+      setExpError(hi ? 'राशि सीमा से बहुत बड़ी है।' : 'Amount exceeds supported ledger limit.');
       return;
     }
     if (
@@ -621,7 +647,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
       expPaymentMode === 'dealer_credit' &&
       !expDealerName.trim()
     ) {
-      setExpError('Enter Dealer / Krishi Kendra name for Udhaar.');
+      setExpError(hi ? 'उधार के लिए डीलर या दुकान का नाम डालें।' : 'Enter Dealer / Agri Store name for credit.');
       return;
     }
 
@@ -636,7 +662,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
           kind: 'supplier',
           direction: 'received',
           amount: amt,
-          note: `${selectedCrop.name}: ${AGRI_CATEGORY_META[expenseCategory].shortLabel}${
+          note: `${getLocalizedCropName(selectedCrop.name, hi)}: ${catMetaMap[expenseCategory].shortLabel}${
             expQtyNote.trim() ? ` (${expQtyNote.trim()})` : ''
           }`,
         });
@@ -684,23 +710,39 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
 
       if (expenseCategory === 'labour') {
         if (!expWorkerName.trim()) {
-          showToast(`Logged ₹${amt} to Daily Cash Labour`);
+          showToast(hi ? `मजदूरी ${formatExactINR(amt)} सेव हुई` : `Logged ${formatExactINR(amt)} to Daily Cash Labour`);
         } else {
           showToast(
-            `${res.workerCreated ? 'Created worker & synced' : 'Synced'} ${res.worker?.name} (${
-              expLabourPayStatus === 'unpaid' ? 'Unpaid Baaki' : 'Paid'
-            })`
+            hi
+              ? `${res.workerCreated ? 'नया मजदूर जोड़ा गया' : 'खाते में जुड़ा'}: ${res.worker?.name} (${
+                  expLabourPayStatus === 'unpaid' ? 'बाकी' : 'दिया'
+                })`
+              : `${res.workerCreated ? 'Created worker & synced' : 'Synced'} ${res.worker?.name} (${
+                  expLabourPayStatus === 'unpaid' ? 'Unpaid' : 'Paid'
+                })`
           );
         }
       } else if (expPaymentMode === 'dealer_credit') {
-        showToast(`Saved Udhaar · Synced to ${expDealerName.trim()}`);
+        showToast(
+          hi
+            ? `उधार सेव हुआ · ${expDealerName.trim()} में जुड़ा`
+            : `Saved Credit · Synced to ${expDealerName.trim()}`
+        );
       } else if (reminderDaysNum) {
-        showToast(`Saved + ${AGRI_REMINDER_META[expReminderType].label} in ${reminderDaysNum}d`);
+        showToast(
+          hi
+            ? `सेव हुआ + ${remMetaMap[expReminderType].label} (${reminderDaysNum} दिन बाद)`
+            : `Saved + ${remMetaMap[expReminderType].label} in ${reminderDaysNum}d`
+        );
       } else {
-        showToast(`${AGRI_CATEGORY_META[expenseCategory].shortLabel} saved`);
+        showToast(
+          hi
+            ? `${catMetaMap[expenseCategory].shortLabel} सेव हुआ`
+            : `${catMetaMap[expenseCategory].shortLabel} saved`
+        );
       }
     } catch (err) {
-      setExpError(err instanceof Error ? err.message : 'Failed to save expense.');
+      setExpError(err instanceof Error ? err.message : hi ? 'खर्च सेव नहीं हो सका।' : 'Failed to save expense.');
     } finally {
       setExpSaving(false);
     }
@@ -755,22 +797,26 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
     setSaleError('');
     const qty = parseFloat(saleQty);
     if (!Number.isFinite(qty) || qty <= 0) {
-      setSaleError('Enter quantity greater than 0.');
+      setSaleError(hi ? '0 से अधिक मात्रा डालें।' : 'Enter quantity greater than 0.');
       return;
     }
 
     if (saleType === 'market') {
       const rate = parseFloat(saleRate);
       if (!Number.isFinite(rate) || rate <= 0) {
-        setSaleError('Enter selling rate per unit.');
+        setSaleError(hi ? 'बिक्री का भाव डालें।' : 'Enter selling rate per unit.');
+        return;
+      }
+      if (rate > MAX_SAFE_MONEY_AMOUNT || saleNet > MAX_SAFE_MONEY_AMOUNT) {
+        setSaleError(hi ? 'राशि सीमा से बहुत बड़ी है।' : 'Sale amount exceeds supported ledger limit.');
         return;
       }
       if (saleNet <= 0) {
-        setSaleError('Net amount after deductions must be greater than ₹0.');
+        setSaleError(hi ? 'कटौती के बाद राशि ₹0 से अधिक होनी चाहिए।' : 'Net amount after deductions must be greater than ₹0.');
         return;
       }
       if (salePaymentMode === 'vyapari_credit' && !saleBuyerName.trim()) {
-        setSaleError('Enter Crop Buyer / Arthiya name for Udhaar.');
+        setSaleError(hi ? 'उधार के लिए खरीदार या व्यापारी का नाम डालें।' : 'Enter Buyer / Trader name for credit.');
         return;
       }
     }
@@ -786,7 +832,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
           kind: 'customer',
           direction: 'given',
           amount: saleNet,
-          note: `Sold ${qty} ${saleUnit} ${selectedCrop.name}`,
+          note: `${hi ? 'बिक्री' : 'Sold'} ${qty} ${getLocalizedSaleUnit(saleUnit, hi)} ${getLocalizedCropName(selectedCrop.name, hi)}`,
         });
         if (syncRes && typeof syncRes === 'object') {
           linkedDealerTxId = syncRes.txId;
@@ -826,17 +872,26 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
 
       haptics.success();
       setShowSaleSheet(false);
+      const unitLabel = getLocalizedSaleUnit(saleUnit, hi);
       if (saleType === 'self_retention') {
-        showToast(`Saved ${qty} ${saleUnit} retained for Home/Seed (₹0 cash sale)`);
+        showToast(
+          hi
+            ? `घर/बीज के लिए ${qty} ${unitLabel} सेव हुआ`
+            : `Saved ${qty} ${unitLabel} retained for Home/Seed (₹0 cash sale)`
+        );
       } else {
         showToast(
           salePaymentMode === 'vyapari_credit'
-            ? `Sale saved & synced to ${saleBuyerName.trim()}`
-            : `Sale saved (+${formatINRCompact(saleNet)})`
+            ? hi
+              ? `बिक्री सेव · ${saleBuyerName.trim()} में जुड़ा`
+              : `Sale saved & synced to ${saleBuyerName.trim()}`
+            : hi
+              ? `बिक्री सेव (+${formatINRCompact(saleNet)})`
+              : `Sale saved (+${formatINRCompact(saleNet)})`
         );
       }
     } catch (err) {
-      setSaleError(err instanceof Error ? err.message : 'Failed to save harvest entry.');
+      setSaleError(err instanceof Error ? err.message : hi ? 'बिक्री सेव नहीं हो सकी।' : 'Failed to save harvest entry.');
     } finally {
       setSaleSaving(false);
     }
@@ -863,14 +918,14 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
             className="min-h-[44px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 active:scale-95 transition"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>{hi ? 'फसल' : 'All Crops'}</span>
+            <span>{hi ? 'सभी फसलें' : 'All Crops'}</span>
           </button>
 
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => openEditCropModal(selectedCrop)}
-              aria-label="Edit crop"
+              aria-label={hi ? 'फसल बदलें' : 'Edit crop'}
               className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
             >
               <Edit3 className="w-4 h-4" />
@@ -882,11 +937,11 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 void openExternalNativeUrl(
                   buildWhatsAppUrl(
                     '',
-                    buildCropProfitWhatsAppSlip(selectedCrop, selectedCropSummary, farmName)
+                    buildCropProfitWhatsAppSlip(selectedCrop, selectedCropSummary, farmName, hi)
                   )
                 );
               }}
-              aria-label="Share Crop Slip"
+              aria-label={hi ? 'फसल पर्ची शेयर करें' : 'Share Crop Slip'}
               className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)] flex items-center justify-center active:scale-95 transition"
             >
               <Share2 className="w-4 h-4" />
@@ -898,14 +953,14 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                   onClick={() => {
                     if ((selectedCrop.status || 'active') === 'archived') {
                       restoreAgriCrop(selectedCrop.id);
-                      showToast('Crop restored to Active');
+                      showToast(hi ? 'फसल सक्रिय सूची में बहाल हुई' : 'Crop restored to Active');
                     } else {
                       archiveAgriCrop(selectedCrop.id);
-                      showToast('Harvest Closed · Moved to Past Seasons');
+                      showToast(hi ? 'फसल पिछले सीजन में रखी गई' : 'Harvest Closed · Moved to Past Seasons');
                     }
                     haptics.tap();
                   }}
-                  aria-label="Archive or restore crop"
+                  aria-label={hi ? 'फसल संगृहीत या बहाल करें' : 'Archive or restore crop'}
                   className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
                 >
                   {(selectedCrop.status || 'active') === 'archived' ? (
@@ -917,7 +972,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteCropId(selectedCrop.id)}
-                  aria-label="Delete crop"
+                  aria-label={hi ? 'फसल हटाएं' : 'Delete crop'}
                   className="min-w-[40px] min-h-[40px] rounded-full bg-[var(--credit-tint)] text-[var(--credit-red)] flex items-center justify-center active:scale-95 transition"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -933,25 +988,34 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <h1 className="font-display text-xl font-extrabold text-[var(--ink)] truncate">
-                  {selectedCrop.name}
+                  {getLocalizedCropName(selectedCrop.name, hi)}
                 </h1>
                 {selectedCrop.seasonTag && (
                   <span className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink-muted)]">
-                    {selectedCrop.seasonTag}
+                    {getLocalizedSeasonTag(selectedCrop.seasonTag, hi)}
                   </span>
                 )}
               </div>
               <p className="text-xs font-medium text-[var(--ink-muted)] mt-0.5">
                 {selectedCrop.isSystemGeneral
-                  ? 'Tractor repair, borewell motor, fencing & farm upkeep'
-                  : `${selectedCrop.area} ${selectedCrop.areaUnit} · ${selectedCropSummary.expenseCount} expenses · ${selectedCropSummary.saleCount} harvest logs`}
+                  ? hi
+                    ? 'ट्रैक्टर मरम्मत, बोरवेल मोटर, बाड़ व खेत रखरखाव'
+                    : 'Tractor repair, borewell motor, fencing & farm upkeep'
+                  : `${selectedCrop.area} ${getLocalizedAreaUnit(selectedCrop.areaUnit, hi)} · ${
+                      selectedCropSummary.expenseCount
+                    } ${hi ? 'खर्च' : 'expenses'} · ${selectedCropSummary.saleCount} ${
+                      hi ? 'बिक्री' : 'harvest logs'
+                    }`}
               </p>
             </div>
             {!selectedCrop.isSystemGeneral && selectedCrop.area > 0 && (
               <span className="px-2.5 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold font-tabular text-[var(--ink)] shrink-0">
                 {hideBalance
                   ? '••••'
-                  : `${formatINRCompact(selectedCropSummary.profitPerUnit)}/${selectedCrop.areaUnit}`}
+                  : `${formatINRCompact(selectedCropSummary.profitPerUnit)}/${getLocalizedAreaUnit(
+                      selectedCrop.areaUnit,
+                      hi
+                    )}`}
               </span>
             )}
           </div>
@@ -959,7 +1023,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
           {/* 1-Tap Growth Stage Progress (only for real crops) */}
           {!selectedCrop.isSystemGeneral && (
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-              {AGRI_CROP_STAGES.map((st, idx) => {
+              {cropStages.map((st, idx) => {
                 const active = st.id === (selectedCrop.stage || 'growing');
                 const passed = stageIdx >= idx;
                 return (
@@ -969,7 +1033,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                     onClick={() => {
                       updateAgriCrop(selectedCrop.id, { stage: st.id });
                       haptics.tap();
-                      showToast(`Stage: ${st.label}`);
+                      showToast(`${hi ? 'अवस्था:' : 'Stage:'} ${st.label}`);
                     }}
                     className={`min-h-[30px] px-2.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 transition ${
                       active
@@ -1028,33 +1092,37 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               <div className="rounded-2xl bg-[var(--surface-subtle)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-tabular">
                 {selectedCropSummary.costPerUnitSold > 0 && (
                   <span className="font-semibold text-[var(--ink)]">
-                    Cost/Unit: <strong>{formatINRCompact(selectedCropSummary.costPerUnitSold)}</strong>
+                    {hi ? 'लागत/इकाई:' : 'Cost/Unit:'}{' '}
+                    <strong>{formatINRCompact(selectedCropSummary.costPerUnitSold)}</strong>
                   </span>
                 )}
                 {selectedCropSummary.breakEvenQty !== null && (
                   <span className="font-semibold text-[var(--ink-muted)]">
-                    Break-Even:{' '}
+                    {hi ? 'बराबरी:' : 'Break-Even:'}{' '}
                     <strong className="text-[var(--ink)]">
-                      {selectedCropSummary.breakEvenQty} {selectedCropSummary.soldUnitLabel}
+                      {selectedCropSummary.breakEvenQty}{' '}
+                      {getLocalizedSaleUnit(selectedCropSummary.soldUnitLabel as AgriSaleUnit, hi)}
                     </strong>
                   </span>
                 )}
                 {selectedCropSummary.retainedQty > 0 && (
                   <span className="font-semibold text-[var(--alert-amber)]">
-                    Home/Seed Kept: {selectedCropSummary.retainedQty} {selectedCropSummary.retainedUnitLabel}
+                    {hi ? 'घर/बीज:' : 'Home/Seed Kept:'} {selectedCropSummary.retainedQty}{' '}
+                    {getLocalizedSaleUnit(selectedCropSummary.retainedUnitLabel as AgriSaleUnit, hi)}
                   </span>
                 )}
               </div>
             )}
 
-          {/* Bataidari (Split Farming) Card */}
+          {/* Partner Split Card */}
           {selectedCrop.partnerSplit?.enabled && selectedCropSummary.ownerProfitShare !== null && (
             <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 py-3 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <Users className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
                   <span className="font-bold text-[var(--ink)] truncate">
-                    Bataidari ({selectedCrop.partnerSplit.partnerName || 'Partner'})
+                    {hi ? 'बंटाईदारी' : 'Crop Share'} (
+                    {selectedCrop.partnerSplit.partnerName || (hi ? 'साझेदार' : 'Partner')})
                   </span>
                 </div>
                 <button
@@ -1064,26 +1132,34 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                     void openExternalNativeUrl(
                       buildWhatsAppUrl(
                         '',
-                        buildBataidarHisaabSlip(selectedCrop, selectedCropSummary, farmName)
+                        buildBataidarHisaabSlip(selectedCrop, selectedCropSummary, farmName, hi)
                       )
                     );
                   }}
                   className="px-2.5 py-1 rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)] text-[10px] font-extrabold inline-flex items-center gap-1 shrink-0"
                 >
                   <Share2 className="w-3 h-3" />
-                  <span>{hi ? 'शेयर' : 'Share Hisaab'}</span>
+                  <span>{hi ? 'हिसाब भेजें' : 'Share Summary'}</span>
                 </button>
               </div>
               <p className="text-[11px] text-[var(--ink-muted)]">
                 {selectedCrop.partnerSplit.model === 'harvest_only'
-                  ? 'Model B: Owner bears 100% expense · Harvest split'
-                  : 'Model A (Aadhi-Aadhi): Expense & Harvest both split'}{' '}
+                  ? hi
+                    ? 'केवल उपज बंटवारा · पूरा खर्च मालिक का'
+                    : 'Model B: Owner bears 100% expense · Harvest split'
+                  : hi
+                    ? 'आधा-आधा बंटवारा · खर्च व उपज दोनों साझा'
+                    : 'Equal Split: Expense & Harvest both split'}{' '}
                 ({selectedCrop.partnerSplit.ownerPct}% / {selectedCrop.partnerSplit.partnerPct}%)
               </p>
               <div className="grid grid-cols-2 gap-2 pt-1 font-tabular border-t border-[var(--glass-border)]">
                 <div>
                   <span className="text-[10px] text-[var(--ink-muted)] block">
-                    Owner Expense ({selectedCrop.partnerSplit.model === 'harvest_only' ? '100%' : `${selectedCrop.partnerSplit.ownerPct}%`})
+                    {hi ? 'मालिक का खर्च' : 'Owner Expense'} (
+                    {selectedCrop.partnerSplit.model === 'harvest_only'
+                      ? '100%'
+                      : `${selectedCrop.partnerSplit.ownerPct}%`}
+                    )
                   </span>
                   <strong className="text-[var(--credit-red)] text-xs">
                     {maskedFull(selectedCropSummary.ownerSpentShare)}
@@ -1091,7 +1167,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 </div>
                 <div>
                   <span className="text-[10px] text-[var(--ink-muted)] block">
-                    Owner Harvest ({selectedCrop.partnerSplit.ownerPct}%)
+                    {hi ? 'मालिक की उपज' : 'Owner Harvest'} ({selectedCrop.partnerSplit.ownerPct}%)
                   </span>
                   <strong className="text-[var(--debit-green)] text-xs">
                     {maskedFull(selectedCropSummary.ownerSoldShare)}
@@ -1099,7 +1175,13 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 </div>
                 <div>
                   <span className="text-[10px] text-[var(--ink-muted)] block">
-                    {selectedCropSummary.ownerProfitShare < 0 ? 'My Loss Share (Nuksaan)' : 'My Net Share'}
+                    {selectedCropSummary.ownerProfitShare < 0
+                      ? hi
+                        ? 'मेरा घाटा हिस्सा'
+                        : 'My Loss Share'
+                      : hi
+                        ? 'मेरा शुद्ध हिस्सा'
+                        : 'My Net Share'}
                   </span>
                   <strong
                     className={
@@ -1114,8 +1196,12 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 <div>
                   <span className="text-[10px] text-[var(--ink-muted)] block">
                     {(selectedCropSummary.partnerProfitShare ?? 0) < 0
-                      ? `${selectedCrop.partnerSplit.partnerName || 'Partner'} Loss Share`
-                      : `${selectedCrop.partnerSplit.partnerName || 'Partner'} Share`}
+                      ? `${selectedCrop.partnerSplit.partnerName || (hi ? 'साझेदार' : 'Partner')} ${
+                          hi ? 'घाटा हिस्सा' : 'Loss Share'
+                        }`
+                      : `${selectedCrop.partnerSplit.partnerName || (hi ? 'साझेदार' : 'Partner')} ${
+                          hi ? 'हिस्सा' : 'Share'
+                        }`}
                   </span>
                   <strong
                     className={
@@ -1143,7 +1229,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                     <div
                       key={cat.id}
                       style={{ width: `${pct}%`, backgroundColor: cat.color }}
-                      title={`${cat.shortLabel}: ${formatINR(val)}`}
+                      title={`${catMetaMap[cat.id].shortLabel}: ${formatINR(val)}`}
                     />
                   );
                 })}
@@ -1161,7 +1247,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                         className="w-2 h-2 rounded-full inline-block"
                         style={{ backgroundColor: cat.color }}
                       />
-                      {cat.shortLabel}: {formatINRCompact(val)}
+                      {catMetaMap[cat.id].shortLabel}: {formatINRCompact(val)}
                     </span>
                   );
                 })}
@@ -1170,46 +1256,54 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
           )}
 
           {/* Due Reminders inside Crop */}
-          {selectedCropSummary.dueReminders.map((rem) => (
-            <div
-              key={rem.expenseId}
-              className={`rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs ${
-                rem.isDue
-                  ? 'bg-[var(--alert-tint)] text-[var(--alert-amber)]'
-                  : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Bell className="w-4 h-4 shrink-0" />
-                <span className="font-bold truncate">
-                  {rem.label} {rem.isDue ? 'Due' : `on ${formatAgriShortDate(rem.dueDate)}`}
-                  {rem.note ? ` · ${rem.note}` : ''}
-                </span>
+          {selectedCropSummary.dueReminders.map((rem) => {
+            const remTitle = remMetaMap[rem.reminderType]?.label || rem.label;
+            return (
+              <div
+                key={rem.expenseId}
+                className={`rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs ${
+                  rem.isDue
+                    ? 'bg-[var(--alert-tint)] text-[var(--alert-amber)]'
+                    : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Bell className="w-4 h-4 shrink-0" />
+                  <span className="font-bold truncate">
+                    {remTitle}{' '}
+                    {rem.isDue
+                      ? hi
+                        ? 'बाकी है'
+                        : 'Due'
+                      : `${hi ? 'तारीख' : 'on'} ${formatAgriShortDate(rem.dueDate, hi)}`}
+                    {rem.note ? ` · ${rem.note}` : ''}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      snoozeReminderDays(rem.expenseId, 3);
+                      showToast(hi ? '3 दिन के लिए टाला गया' : 'Snoozed 3 days');
+                    }}
+                    className="px-2 py-1 rounded-full bg-[var(--surface)] text-[10px] font-bold text-[var(--ink)]"
+                  >
+                    {hi ? '+3 दिन' : '+3d'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      markReminderDone(rem.expenseId);
+                      showToast(hi ? 'रिमाइंडर पूरा हुआ' : 'Reminder marked done');
+                    }}
+                    className="px-2 py-1 rounded-full bg-[var(--debit-green)] text-white text-[10px] font-bold"
+                  >
+                    {hi ? 'हो गया' : 'Done'}
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    snoozeReminderDays(rem.expenseId, 3);
-                    showToast('Snoozed 3 days');
-                  }}
-                  className="px-2 py-1 rounded-full bg-[var(--surface)] text-[10px] font-bold text-[var(--ink)]"
-                >
-                  +3d
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    markReminderDone(rem.expenseId);
-                    showToast('Reminder marked done');
-                  }}
-                  className="px-2 py-1 rounded-full bg-[var(--debit-green)] text-white text-[10px] font-bold"
-                >
-                  Done
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Action Buttons (+ Expense, + Harvest Sale, Quick Repeat) */}
@@ -1223,7 +1317,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               className="min-h-[48px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-xs flex items-center justify-center gap-1.5 tactile-key-primary"
             >
               <Plus className="w-4 h-4" />
-              <span>{hi ? 'खर्च' : 'Add Expense'}</span>
+              <span>{hi ? 'खर्च जोड़ें' : 'Add Expense'}</span>
             </motion.button>
             {!selectedCrop.isSystemGeneral && (
               <motion.button
@@ -1234,7 +1328,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 className="min-h-[48px] rounded-2xl bg-[var(--debit-green)] text-white font-bold text-xs flex items-center justify-center gap-1.5"
               >
                 <Wheat className="w-4 h-4" />
-                <span>{hi ? 'बिक्री' : 'Harvest Sale'}</span>
+                <span>{hi ? 'बिक्री जोड़ें' : 'Harvest Sale'}</span>
               </motion.button>
             )}
           </div>
@@ -1246,23 +1340,32 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               className="w-full min-h-[38px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[11px] font-semibold text-[var(--ink-muted)] flex items-center justify-between"
             >
               <span className="truncate">
-                Repeat Last: {AGRI_CATEGORY_META[lastNonLabourExpense.category].shortLabel} (
+                {hi ? 'पिछला दोहराएं:' : 'Repeat Last:'}{' '}
+                {catMetaMap[lastNonLabourExpense.category].shortLabel} (
                 {formatINR(lastNonLabourExpense.amount)}
                 {lastNonLabourExpense.quantityNote ? ` · ${lastNonLabourExpense.quantityNote}` : ''})
               </span>
-              <span className="text-[var(--ink)] font-bold shrink-0 ml-2">Repeat →</span>
+              <span className="text-[var(--ink)] font-bold shrink-0 ml-2">
+                {hi ? 'दोहराएं →' : 'Repeat →'}
+              </span>
             </button>
           )}
         </div>
 
         {/* Timeline */}
         <div className="space-y-2">
-          <p className="text-xs font-bold text-[var(--ink-muted)] px-1">Crop History (Parchi)</p>
+          <p className="text-xs font-bold text-[var(--ink-muted)] px-1">
+            {hi ? 'फसल का हिसाब' : 'Crop History'}
+          </p>
           {cropTimeline.length === 0 ? (
             <div className="rounded-[24px] ios27-ceramic-tile p-6 text-center space-y-1.5">
-              <p className="text-sm font-bold text-[var(--ink)]">No entries yet</p>
+              <p className="text-sm font-bold text-[var(--ink)]">
+                {hi ? 'अभी कोई एंट्री नहीं' : 'No entries yet'}
+              </p>
               <p className="text-xs text-[var(--ink-muted)]">
-                Log fertilizer, spray, tractor, labour, or harvest sales in 2 taps.
+                {hi
+                  ? 'खाद, छिड़काव, ट्रैक्टर, मजदूरी या बिक्री की एंट्री जोड़ें।'
+                  : 'Log fertilizer, spray, tractor, labour, or harvest sales in 2 taps.'}
               </p>
             </div>
           ) : (
@@ -1283,27 +1386,27 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <p className="text-sm font-extrabold text-[var(--ink)] truncate">
-                            {catMeta.shortLabel}
+                            {catMetaMap[catMeta.id].shortLabel}
                             {exp.quantityNote ? ` · ${exp.quantityNote}` : ''}
                           </p>
                           {exp.paymentMode === 'dealer_credit' && (
                             <span className="px-2 py-0.5 rounded-full bg-[var(--credit-tint)] text-[var(--credit-red)] text-[10px] font-bold">
-                              Udhaar
+                              {hi ? 'उधार' : 'Credit'}
                             </span>
                           )}
                           {exp.paymentMode === 'upi_bank' && (
                             <span className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] text-[10px] font-bold">
-                              UPI
+                              {hi ? 'यूपीआई' : 'UPI'}
                             </span>
                           )}
                           {exp.category === 'labour' && exp.paymentStatus === 'unpaid' && (
                             <span className="px-2 py-0.5 rounded-full bg-[var(--alert-tint)] text-[var(--alert-amber)] text-[10px] font-bold">
-                              Baaki
+                              {hi ? 'बाकी' : 'Unpaid'}
                             </span>
                           )}
                         </div>
                         <p className="text-[11px] text-[var(--ink-muted)] truncate">
-                          {formatAgriShortDate(exp.date)}
+                          {formatAgriShortDate(exp.date, hi)}
                           {exp.dealerName ? ` · ${exp.dealerName}` : ''}
                           {exp.workerName ? ` · ${exp.workerName}` : ''}
                           {exp.note ? ` · ${exp.note}` : ''}
@@ -1316,13 +1419,13 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                         <button
                           type="button"
                           onClick={() => setPreviewPhotoUrl(exp.photoDataUrl || null)}
-                          aria-label="View parchi photo"
+                          aria-label={hi ? 'रसीद फोटो देखें' : 'View receipt photo'}
                           className="w-8 h-8 rounded-lg overflow-hidden border border-[var(--glass-border)]"
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={exp.photoDataUrl}
-                            alt="Parchi"
+                            alt={hi ? 'रसीद' : 'Receipt'}
                             className="w-full h-full object-cover"
                           />
                         </button>
@@ -1339,7 +1442,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                           setEditExpDate(exp.date);
                           setEditExpNote(exp.note || '');
                         }}
-                        aria-label="Edit expense"
+                        aria-label={hi ? 'खर्च बदलें' : 'Edit expense'}
                         className="min-w-[30px] min-h-[30px] rounded-full text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
@@ -1354,11 +1457,15 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                           haptics.tap();
                           showToast(
                             exp.linkedDealerTxId
-                              ? 'Deleted expense & reversed Dealer Udhaar'
-                              : 'Deleted entry'
+                              ? hi
+                                ? 'खर्च व डीलर उधार हटाया गया'
+                                : 'Deleted expense & reversed Dealer Credit'
+                              : hi
+                                ? 'एंट्री हटाई गई'
+                                : 'Deleted entry'
                           );
                         }}
-                        aria-label="Delete expense"
+                        aria-label={hi ? 'खर्च हटाएं' : 'Delete expense'}
                         className="min-w-[30px] min-h-[30px] rounded-full text-[var(--ink-muted)] hover:text-[var(--credit-red)] flex items-center justify-center"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1370,6 +1477,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
 
               const sale = entry.item;
               const isRetention = sale.saleType === 'self_retention';
+              const unitTxt = getLocalizedSaleUnit(sale.unit, hi);
               return (
                 <div
                   key={sale.id}
@@ -1389,20 +1497,20 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <p className="text-sm font-extrabold text-[var(--ink)] truncate">
                           {isRetention
-                            ? `Kept for Home/Seed: ${sale.qty} ${sale.unit}`
-                            : `${sale.qty} ${sale.unit} @ ${formatINR(sale.ratePerUnit)}`}
+                            ? `${hi ? 'घर / बीज के लिए:' : 'Kept for Home/Seed:'} ${sale.qty} ${unitTxt}`
+                            : `${sale.qty} ${unitTxt} @ ${formatINR(sale.ratePerUnit)}`}
                         </p>
                         {!isRetention && sale.paymentMode === 'vyapari_credit' && (
                           <span className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)]">
-                            Udhaar
+                            {hi ? 'उधार' : 'Credit'}
                           </span>
                         )}
                       </div>
                       <p className="text-[11px] text-[var(--ink-muted)] truncate">
-                        {formatAgriShortDate(sale.date)}
+                        {formatAgriShortDate(sale.date, hi)}
                         {sale.buyerName ? ` · ${sale.buyerName}` : ''}
                         {sale.deductionAmount > 0
-                          ? ` · Mandi Cut -${formatINR(sale.deductionAmount)}`
+                          ? ` · ${hi ? 'मंडी कटौती' : 'Market Cut'} -${formatINR(sale.deductionAmount)}`
                           : ''}
                         {sale.note ? ` · ${sale.note}` : ''}
                       </p>
@@ -1418,7 +1526,9 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                       {isRetention
                         ? sale.estimatedRetainedValue
                           ? `~${formatINRCompact(sale.estimatedRetainedValue)}`
-                          : 'Kept'
+                          : hi
+                            ? 'रखा'
+                            : 'Kept'
                         : `+${masked(sale.netAmount)}`}
                     </span>
                     <button
@@ -1431,7 +1541,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                         setEditSaleDate(sale.date);
                         setEditSaleNote(sale.note || '');
                       }}
-                      aria-label="Edit sale"
+                      aria-label={hi ? 'बिक्री बदलें' : 'Edit sale'}
                       className="min-w-[30px] min-h-[30px] rounded-full text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
@@ -1446,11 +1556,15 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                         haptics.tap();
                         showToast(
                           sale.linkedDealerTxId
-                            ? 'Deleted harvest & reversed Buyer Udhaar'
-                            : 'Harvest log deleted'
+                            ? hi
+                              ? 'बिक्री व खरीदार उधार हटाया गया'
+                              : 'Deleted harvest & reversed Buyer Credit'
+                            : hi
+                              ? 'बिक्री एंट्री हटाई गई'
+                              : 'Harvest log deleted'
                         );
                       }}
-                      aria-label="Delete sale"
+                      aria-label={hi ? 'बिक्री हटाएं' : 'Delete sale'}
                       className="min-w-[30px] min-h-[30px] rounded-full text-[var(--ink-muted)] hover:text-[var(--credit-red)] flex items-center justify-center"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1468,10 +1582,28 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
           onClose={() => !expSaving && setShowExpenseSheet(false)}
           title={
             expenseStep === 'category'
-              ? `Add Expense · ${selectedCrop.name}`
-              : `${AGRI_CATEGORY_META[expenseCategory].label} · ${selectedCrop.name}`
+              ? `${hi ? 'खर्च जोड़ें' : 'Add Expense'} · ${getLocalizedCropName(selectedCrop.name, hi)}`
+              : `${catMetaMap[expenseCategory].label} · ${getLocalizedCropName(selectedCrop.name, hi)}`
           }
-          initialDetent="full"
+          initialDetent="peek"
+          footer={
+            expenseStep !== 'category' ? (
+              <button
+                type="button"
+                disabled={expSaving}
+                onClick={() => void handleSaveExpense()}
+                className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-sm disabled:opacity-60 active:scale-95 transition"
+              >
+                {expSaving
+                  ? hi
+                    ? 'सेव हो रहा है...'
+                    : 'Saving...'
+                  : hi
+                    ? 'खर्च सेव करें'
+                    : 'Save Expense'}
+              </button>
+            ) : undefined
+          }
         >
           {expenseStep === 'category' ? (
             <div className="grid grid-cols-2 gap-2.5 pt-1">
@@ -1487,7 +1619,9 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                     <div className="w-10 h-10 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] flex items-center justify-center">
                       <Icon className="w-5 h-5 text-[var(--ink)]" />
                     </div>
-                    <p className="text-sm font-extrabold text-[var(--ink)]">{cat.label}</p>
+                    <p className="text-sm font-extrabold text-[var(--ink)]">
+                      {catMetaMap[cat.id].label}
+                    </p>
                   </button>
                 );
               })}
@@ -1499,20 +1633,22 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 onClick={() => setExpenseStep('category')}
                 className="text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]"
               >
-                ← Change Category
+                {hi ? '← श्रेणी बदलें' : '← Change Category'}
               </button>
 
               {expenseCategory === 'labour' ? (
                 <div className="space-y-3">
                   <div>
                     <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                      Worker Name (Optional — leave blank for Daily Cash Crew)
+                      {hi
+                        ? 'मजदूर का नाम (खाली छोड़ें यदि नकद टोली है)'
+                        : 'Worker Name (Optional — leave blank for Daily Cash Crew)'}
                     </label>
                     <input
                       type="text"
                       value={expWorkerName}
                       onChange={(e) => setExpWorkerName(e.target.value)}
-                      placeholder="Blank = Daily Cash / Misc Labour"
+                      placeholder={hi ? 'खाली = नकद मजदूरी' : 'Blank = Daily Cash Labour'}
                       className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-semibold text-[var(--ink)] outline-none"
                     />
                     {businessWorkers.length > 0 && (
@@ -1526,7 +1662,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                               : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
                           }`}
                         >
-                          Daily Cash Crew
+                          {hi ? 'नकद टोली' : 'Daily Cash Crew'}
                         </button>
                         {businessWorkers.map((w) => (
                           <button
@@ -1544,20 +1680,23 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                                 : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)]'
                             }`}
                           >
-                            {w.name} ({formatINR(w.dailyRate)}/d)
+                            {w.name} ({formatINR(w.dailyRate)}/{hi ? 'दिन' : 'd'})
                           </button>
                         ))}
                       </div>
                     )}
                   </div>
 
-                  {/* Wage Mode: Daily / Theka Area / Theka Contract */}
+                  {/* Wage Mode: Daily / Contract Area / Lump Sum */}
                   <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
-                        { id: 'daily', label: 'Daily / Half' },
-                        { id: 'theka_area', label: `Theka/${selectedCrop.areaUnit}` },
-                        { id: 'theka_flat', label: 'Theka Lump' },
+                        { id: 'daily', label: hi ? 'दैनिक / आधा' : 'Daily / Half' },
+                        {
+                          id: 'theka_area',
+                          label: `${hi ? 'ठेका' : 'Contract'}/${getLocalizedAreaUnit(selectedCrop.areaUnit, hi)}`,
+                        },
+                        { id: 'theka_flat', label: hi ? 'कुल ठेका' : 'Lump Sum' },
                       ] as Array<{ id: AgriWageMode; label: string }>
                     ).map((m) => (
                       <button
@@ -1595,14 +1734,14 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                                 : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
                             }`}
                           >
-                            {d === '0.5' ? 'Half (0.5d)' : `${d}d`}
+                            {d === '0.5' ? (hi ? 'आधा दिन' : 'Half (0.5d)') : `${d}${hi ? ' दिन' : 'd'}`}
                           </button>
                         ))}
                       </div>
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-bold text-[var(--ink-muted)] mb-1">
-                            Days
+                            {hi ? 'दिन' : 'Days'}
                           </label>
                           <input
                             type="number"
@@ -1618,15 +1757,18 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                         </div>
                         <div>
                           <label className="block text-[11px] font-bold text-[var(--ink-muted)] mb-1">
-                            Rate / Day (₹)
+                            {hi ? 'दिहाड़ी / दिन (₹)' : 'Rate / Day (₹)'}
                           </label>
                           <input
                             type="number"
                             min="1"
+                            inputMode="decimal"
+                            onKeyDown={blockNonNumericKeys}
                             value={expWageRate}
                             onChange={(e) => {
-                              setExpWageRate(e.target.value);
-                              recalcLabourAmount('daily', expDaysWorked, expContractArea, e.target.value);
+                              const v = sanitizeAmountInput(e.target.value, 9, 2);
+                              setExpWageRate(v);
+                              recalcLabourAmount('daily', expDaysWorked, expContractArea, v);
                             }}
                             className="w-full min-h-[42px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
                           />
@@ -1639,31 +1781,37 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
                         <label className="block text-[11px] font-bold text-[var(--ink-muted)] mb-1">
-                          Area ({selectedCrop.areaUnit})
+                          {hi ? 'रकबा' : 'Area'} ({getLocalizedAreaUnit(selectedCrop.areaUnit, hi)})
                         </label>
                         <input
                           type="number"
                           step="0.25"
                           min="0.25"
+                          inputMode="decimal"
+                          onKeyDown={blockNonNumericKeys}
                           value={expContractArea}
                           onChange={(e) => {
-                            setExpContractArea(e.target.value);
-                            recalcLabourAmount('theka_area', expDaysWorked, e.target.value, expWageRate);
+                            const v = sanitizeAmountInput(e.target.value, 7, 2);
+                            setExpContractArea(v);
+                            recalcLabourAmount('theka_area', expDaysWorked, v, expWageRate);
                           }}
                           className="w-full min-h-[42px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
                         />
                       </div>
                       <div>
                         <label className="block text-[11px] font-bold text-[var(--ink-muted)] mb-1">
-                          Rate / {selectedCrop.areaUnit} (₹)
+                          {hi ? 'दर' : 'Rate'} / {getLocalizedAreaUnit(selectedCrop.areaUnit, hi)} (₹)
                         </label>
                         <input
                           type="number"
                           min="1"
+                          inputMode="decimal"
+                          onKeyDown={blockNonNumericKeys}
                           value={expWageRate}
                           onChange={(e) => {
-                            setExpWageRate(e.target.value);
-                            recalcLabourAmount('theka_area', expDaysWorked, expContractArea, e.target.value);
+                            const v = sanitizeAmountInput(e.target.value, 9, 2);
+                            setExpWageRate(v);
+                            recalcLabourAmount('theka_area', expDaysWorked, expContractArea, v);
                           }}
                           className="w-full min-h-[42px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
                         />
@@ -1682,7 +1830,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                             : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
                         }`}
                       >
-                        Paid Now (Diya)
+                        {hi ? 'अभी दिया' : 'Paid Now'}
                       </button>
                       <button
                         type="button"
@@ -1693,7 +1841,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                             : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
                         }`}
                       >
-                        Unpaid / Baaki (Khata)
+                        {hi ? 'बाकी (देना है)' : 'Unpaid (Pay Later)'}
                       </button>
                     </div>
                   )}
@@ -1703,20 +1851,22 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    Amount (₹)
+                    {hi ? 'रकम' : 'Amount'} (₹)
                   </label>
                   <input
                     type="number"
                     min="1"
+                    inputMode="decimal"
+                    onKeyDown={blockNonNumericKeys}
                     value={expAmount}
-                    onChange={(e) => setExpAmount(e.target.value)}
+                    onChange={(e) => setExpAmount(sanitizeAmountInput(e.target.value, 12, 2))}
                     placeholder="1100"
                     className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-base font-extrabold font-tabular text-[var(--ink)] outline-none"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    Date
+                    {hi ? 'तारीख' : 'Date'}
                   </label>
                   <input
                     type="date"
@@ -1732,45 +1882,53 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                        Quantity / Brand
+                        {hi ? 'मात्रा / ब्रांड' : 'Quantity / Brand'}
                       </label>
                       <input
                         type="text"
                         value={expQtyNote}
                         onChange={(e) => setExpQtyNote(e.target.value)}
                         placeholder={
-                          expenseCategory === 'fertilizer'
-                            ? 'e.g. 4 Bags Urea'
-                            : expenseCategory === 'pesticide'
-                              ? 'e.g. 2L Coragen'
-                              : expenseCategory === 'tractor'
-                                ? 'e.g. 4 Hrs Rotavator'
-                                : 'e.g. 10 Kg Beej'
+                          hi
+                            ? expenseCategory === 'fertilizer'
+                              ? 'जैसे: 4 बोरी यूरिया'
+                              : expenseCategory === 'pesticide'
+                                ? 'जैसे: 2 लीटर दवा'
+                                : expenseCategory === 'tractor'
+                                  ? 'जैसे: 4 घंटे जुताई'
+                                  : 'जैसे: 10 किलो बीज'
+                            : expenseCategory === 'fertilizer'
+                              ? 'e.g. 4 Bags Urea'
+                              : expenseCategory === 'pesticide'
+                                ? 'e.g. 2L Coragen'
+                                : expenseCategory === 'tractor'
+                                  ? 'e.g. 4 Hrs Rotavator'
+                                  : 'e.g. 10 Kg Seeds'
                         }
                         className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-semibold text-[var(--ink)] outline-none"
                       />
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                        Note
+                        {hi ? 'नोट (विवरण)' : 'Note'}
                       </label>
                       <input
                         type="text"
                         value={expNote}
                         onChange={(e) => setExpNote(e.target.value)}
-                        placeholder="Optional note"
+                        placeholder={hi ? 'वैकल्पिक विवरण' : 'Optional note'}
                         className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-semibold text-[var(--ink)] outline-none"
                       />
                     </div>
                   </div>
 
-                  {/* Payment Mode: Cash | Bank/UPI | Udhaar */}
+                  {/* Payment Mode: Cash | Bank/UPI | Credit */}
                   <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
-                        { id: 'cash', label: 'Paid Cash' },
-                        { id: 'upi_bank', label: 'Bank / UPI' },
-                        { id: 'dealer_credit', label: 'Udhaar (Dealer)' },
+                        { id: 'cash', label: hi ? 'नकद दिया' : 'Paid Cash' },
+                        { id: 'upi_bank', label: hi ? 'बैंक / यूपीआई' : 'Bank / UPI' },
+                        { id: 'dealer_credit', label: hi ? 'उधार (डीलर)' : 'Credit (Dealer)' },
                       ] as Array<{ id: AgriExpensePaymentMode; label: string }>
                     ).map((pm) => (
                       <button
@@ -1793,13 +1951,15 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                   {expPaymentMode === 'dealer_credit' && (
                     <div className="space-y-2">
                       <label className="block text-xs font-bold text-[var(--ink-muted)]">
-                        Dealer / Krishi Kendra Name (Syncs to Dealers · Dena Hai)
+                        {hi
+                          ? 'डीलर / कृषि केंद्र का नाम (डीलर खाते में जुड़ेगा)'
+                          : 'Dealer / Agri Store Name (Syncs to Dealers · Payable)'}
                       </label>
                       <input
                         type="text"
                         value={expDealerName}
                         onChange={(e) => setExpDealerName(e.target.value)}
-                        placeholder="e.g. Sharma Krishi Kendra"
+                        placeholder={hi ? 'जैसे: शर्मा कृषि केंद्र' : 'e.g. Sharma Agri Store'}
                         className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-semibold text-[var(--ink)] outline-none"
                       />
                       {existingDealers.length > 0 && (
@@ -1836,7 +1996,9 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                         <div className="flex items-center gap-2">
                           <Clock className="w-4 h-4 text-[var(--alert-amber)]" />
                           <span className="text-xs font-bold text-[var(--ink)]">
-                            Set Next {AGRI_REMINDER_META[expReminderType].label} Reminder
+                            {hi
+                              ? `अगला ${remMetaMap[expReminderType].label} अलर्ट लगाएं`
+                              : `Set ${remMetaMap[expReminderType].label} Reminder`}
                           </span>
                         </div>
                         <span
@@ -1857,16 +2019,18 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                             onChange={(e) => {
                               const t = e.target.value as AgriReminderType;
                               setExpReminderType(t);
-                              setExpReminderDays(String(AGRI_REMINDER_META[t].defaultDays));
+                              setExpReminderDays(String(remMetaMap[t].defaultDays));
                             }}
                             className="flex-1 min-h-[36px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2 text-xs font-bold text-[var(--ink)] outline-none"
                           >
-                            <option value="spray">Next Spray</option>
-                            <option value="irrigation">Next Sinchai (Irrigation)</option>
-                            <option value="fertilizer">Next Top-Dress Khad</option>
+                            <option value="spray">{remMetaMap.spray.label}</option>
+                            <option value="irrigation">{remMetaMap.irrigation.label}</option>
+                            <option value="fertilizer">{remMetaMap.fertilizer.label}</option>
                           </select>
                           <div className="flex items-center gap-1">
-                            <span className="text-[11px] text-[var(--ink-muted)]">In</span>
+                            <span className="text-[11px] text-[var(--ink-muted)]">
+                              {hi ? 'बाद' : 'In'}
+                            </span>
                             <input
                               type="number"
                               min="1"
@@ -1875,7 +2039,9 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                               onChange={(e) => setExpReminderDays(e.target.value)}
                               className="w-14 min-h-[36px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2 text-xs font-bold font-tabular text-center text-[var(--ink)] outline-none"
                             />
-                            <span className="text-[11px] text-[var(--ink-muted)]">Days</span>
+                            <span className="text-[11px] text-[var(--ink-muted)]">
+                              {hi ? 'दिन' : 'Days'}
+                            </span>
                           </div>
                         </div>
                       )}
@@ -1897,7 +2063,15 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                       className="min-h-[42px] px-3.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-semibold text-[var(--ink)] inline-flex items-center gap-1.5"
                     >
                       <Camera className="w-4 h-4" />
-                      <span>{expPhotoDataUrl ? 'Change Parchi Photo' : 'Attach Parchi Photo'}</span>
+                      <span>
+                        {expPhotoDataUrl
+                          ? hi
+                            ? 'रसीद फोटो बदलें'
+                            : 'Change Receipt Photo'
+                          : hi
+                            ? 'रसीद फोटो जोड़ें'
+                            : 'Attach Receipt Photo'}
+                      </span>
                     </button>
                     {expPhotoDataUrl && (
                       <button
@@ -1905,7 +2079,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                         onClick={() => setExpPhotoDataUrl('')}
                         className="text-xs font-semibold text-[var(--credit-red)]"
                       >
-                        Remove
+                        {hi ? 'हटाएं' : 'Remove'}
                       </button>
                     )}
                   </div>
@@ -1913,15 +2087,6 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               )}
 
               {expError && <p className="text-xs font-bold text-[var(--credit-red)]">{expError}</p>}
-
-              <button
-                type="button"
-                disabled={expSaving}
-                onClick={() => void handleSaveExpense()}
-                className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-sm disabled:opacity-60 active:scale-95 transition"
-              >
-                {expSaving ? 'Saving...' : 'Save Expense'}
-              </button>
             </div>
           )}
         </DetentSheetOverlay>
@@ -1930,8 +2095,28 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
         <DetentSheetOverlay
           open={showSaleSheet}
           onClose={() => !saleSaving && setShowSaleSheet(false)}
-          title={`Harvest Log · ${selectedCrop.name}`}
-          initialDetent="full"
+          title={`${hi ? 'फसल बिक्री' : 'Harvest Log'} · ${getLocalizedCropName(selectedCrop.name, hi)}`}
+          initialDetent="peek"
+          footer={
+            <button
+              type="button"
+              disabled={saleSaving}
+              onClick={() => void handleSaveSale()}
+              className="w-full min-h-[48px] rounded-full bg-[var(--debit-green)] text-white font-bold text-sm disabled:opacity-60 active:scale-95 transition"
+            >
+              {saleSaving
+                ? hi
+                  ? 'सेव हो रहा है...'
+                  : 'Saving...'
+                : saleType === 'self_retention'
+                  ? hi
+                    ? 'घर / बीज के लिए सेव करें'
+                    : 'Save Home / Seed Retention'
+                  : hi
+                    ? 'बिक्री सेव करें'
+                    : 'Save Harvest Sale'}
+            </button>
+          }
         >
           <div className="space-y-3.5">
             {/* Mode Toggle: Market Sale vs Home/Seed Retention */}
@@ -1945,7 +2130,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                     : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
                 }`}
               >
-                Mandi / Crop Sale
+                {hi ? 'मंडी / फसल बिक्री' : 'Market / Crop Sale'}
               </button>
               <button
                 type="button"
@@ -1956,7 +2141,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                     : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
                 }`}
               >
-                Kept for Home / Seed
+                {hi ? 'घर / बीज के लिए रखा' : 'Kept for Home / Seed'}
               </button>
             </div>
 
@@ -1970,8 +2155,12 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                   <Calculator className="w-3.5 h-3.5" />
                   <span>
                     {showKantaHelper
-                      ? 'Hide Mandi Kanta Calculator'
-                      : 'Open Mandi Kanta Weight Calculator (Bardana / Katoti)'}
+                      ? hi
+                        ? 'तौल कैलकुलेटर छुपाएं'
+                        : 'Hide Weighbridge Calculator'
+                      : hi
+                        ? 'तौल कैलकुलेटर खोलें (बोरी व कटौती)'
+                        : 'Open Weighbridge Calculator (Bags / Deduction)'}
                   </span>
                 </button>
                 {showKantaHelper && (
@@ -1979,24 +2168,28 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <label className="block text-[10px] font-bold text-[var(--ink-muted)] mb-1">
-                          Gross Weight (Kg)
+                          {hi ? 'कुल वजन (किलो)' : 'Gross Weight (Kg)'}
                         </label>
                         <input
                           type="number"
+                          inputMode="decimal"
+                          onKeyDown={blockNonNumericKeys}
                           value={kantaGrossKg}
-                          onChange={(e) => setKantaGrossKg(e.target.value)}
+                          onChange={(e) => setKantaGrossKg(sanitizeAmountInput(e.target.value, 9, 2))}
                           placeholder="2050"
                           className="w-full min-h-[38px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2.5 font-bold font-tabular text-[var(--ink)] outline-none"
                         />
                       </div>
                       <div>
                         <label className="block text-[10px] font-bold text-[var(--ink-muted)] mb-1">
-                          Total Bags (Bori)
+                          {hi ? 'कुल बोरी' : 'Total Bags'}
                         </label>
                         <input
                           type="number"
+                          inputMode="decimal"
+                          onKeyDown={blockNonNumericKeys}
                           value={kantaBags}
-                          onChange={(e) => setKantaBags(e.target.value)}
+                          onChange={(e) => setKantaBags(sanitizeAmountInput(e.target.value, 7, 2))}
                           placeholder="40"
                           className="w-full min-h-[38px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2.5 font-bold font-tabular text-[var(--ink)] outline-none"
                         />
@@ -2005,32 +2198,37 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <label className="block text-[10px] font-bold text-[var(--ink-muted)] mb-1">
-                          Bardana / Bag (Kg)
+                          {hi ? 'बोरी वजन (किलो)' : 'Bag Tare / Bag (Kg)'}
                         </label>
                         <input
                           type="number"
                           step="0.1"
+                          inputMode="decimal"
+                          onKeyDown={blockNonNumericKeys}
                           value={kantaBardanaKg}
-                          onChange={(e) => setKantaBardanaKg(e.target.value)}
+                          onChange={(e) => setKantaBardanaKg(sanitizeAmountInput(e.target.value, 5, 2))}
                           className="w-full min-h-[38px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2.5 font-bold font-tabular text-[var(--ink)] outline-none"
                         />
                       </div>
                       <div>
                         <label className="block text-[10px] font-bold text-[var(--ink-muted)] mb-1">
-                          Moisture / Katoti (Kg)
+                          {hi ? 'नमी / कटौती (किलो)' : 'Moisture Deduction (Kg)'}
                         </label>
                         <input
                           type="number"
                           step="0.5"
+                          inputMode="decimal"
+                          onKeyDown={blockNonNumericKeys}
                           value={kantaMoistureKg}
-                          onChange={(e) => setKantaMoistureKg(e.target.value)}
+                          onChange={(e) => setKantaMoistureKg(sanitizeAmountInput(e.target.value, 7, 2))}
                           className="w-full min-h-[38px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-2.5 font-bold font-tabular text-[var(--ink)] outline-none"
                         />
                       </div>
                     </div>
                     <div className="flex items-center justify-between pt-1">
                       <span className="font-bold text-[var(--ink)] font-tabular">
-                        Net Payable: {kantaNetKg} Kg ({Math.round((kantaNetKg / 100) * 100) / 100} Qtl)
+                        {hi ? 'शुद्ध वजन:' : 'Net Payable:'} {kantaNetKg} {hi ? 'किलो' : 'Kg'} (
+                        {Math.round((kantaNetKg / 100) * 100) / 100} {hi ? 'क्विंटल' : 'Qtl'})
                       </span>
                       <button
                         type="button"
@@ -2047,7 +2245,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                         }}
                         className="px-3 py-1.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-[11px]"
                       >
-                        Apply Qty
+                        {hi ? 'मात्रा भरें' : 'Apply Qty'}
                       </button>
                     </div>
                   </div>
@@ -2057,39 +2255,47 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
 
             <div className="grid grid-cols-3 gap-2">
               <div>
-                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">Qty</label>
+                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                  {hi ? 'मात्रा' : 'Qty'}
+                </label>
                 <input
                   type="number"
                   min="0.1"
                   step="0.25"
+                  inputMode="decimal"
+                  onKeyDown={blockNonNumericKeys}
                   value={saleQty}
-                  onChange={(e) => setSaleQty(e.target.value)}
+                  onChange={(e) => setSaleQty(sanitizeAmountInput(e.target.value, 9, 2))}
                   placeholder="20"
                   className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">Unit</label>
+                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                  {hi ? 'इकाई' : 'Unit'}
+                </label>
                 <select
                   value={saleUnit}
                   onChange={(e) => setSaleUnit(e.target.value as AgriSaleUnit)}
                   className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2 text-xs font-bold text-[var(--ink)] outline-none"
                 >
-                  <option value="Quintal">Quintal</option>
-                  <option value="Kg">Kg</option>
-                  <option value="Bags">Bags</option>
+                  <option value="Quintal">{getLocalizedSaleUnit('Quintal', hi)}</option>
+                  <option value="Kg">{getLocalizedSaleUnit('Kg', hi)}</option>
+                  <option value="Bags">{getLocalizedSaleUnit('Bags', hi)}</option>
                 </select>
               </div>
               {saleType === 'market' ? (
                 <div>
                   <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    Rate (₹)
+                    {hi ? 'भाव (₹)' : 'Rate (₹)'}
                   </label>
                   <input
                     type="number"
                     min="1"
+                    inputMode="decimal"
+                    onKeyDown={blockNonNumericKeys}
                     value={saleRate}
-                    onChange={(e) => setSaleRate(e.target.value)}
+                    onChange={(e) => setSaleRate(sanitizeAmountInput(e.target.value, 9, 2))}
                     placeholder="2400"
                     className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
                   />
@@ -2097,14 +2303,16 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               ) : (
                 <div>
                   <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    Est. Value (₹)
+                    {hi ? 'अनुमानित मूल्य (₹)' : 'Est. Value (₹)'}
                   </label>
                   <input
                     type="number"
                     min="0"
+                    inputMode="decimal"
+                    onKeyDown={blockNonNumericKeys}
                     value={saleRetainedValue}
-                    onChange={(e) => setSaleRetainedValue(e.target.value)}
-                    placeholder="Optional"
+                    onChange={(e) => setSaleRetainedValue(sanitizeAmountInput(e.target.value, 12, 2))}
+                    placeholder={hi ? 'वैकल्पिक' : 'Optional'}
                     className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
                   />
                 </div>
@@ -2116,20 +2324,22 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                      Mandi Cut (Arthiya/Hammali - ₹)
+                      {hi ? 'मंडी कटौती / तुलाई (₹)' : 'Market Deduction (₹)'}
                     </label>
                     <input
                       type="number"
                       min="0"
+                      inputMode="decimal"
+                      onKeyDown={blockNonNumericKeys}
                       value={saleDeduction}
-                      onChange={(e) => setSaleDeduction(e.target.value)}
+                      onChange={(e) => setSaleDeduction(sanitizeAmountInput(e.target.value, 12, 2))}
                       placeholder="0"
                       className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                      Date
+                      {hi ? 'तारीख' : 'Date'}
                     </label>
                     <input
                       type="date"
@@ -2143,11 +2353,11 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 <div className="rounded-2xl bg-[var(--debit-tint)] p-4 flex items-center justify-between font-tabular">
                   <div>
                     <p className="text-xs font-semibold text-[var(--debit-green)]">
-                      Net Sale Amount (Liya)
+                      {hi ? 'शुद्ध बिक्री राशि' : 'Net Sale Amount'}
                     </p>
                     {saleGross > 0 && (
                       <p className="text-[11px] text-[var(--ink-muted)]">
-                        Gross {formatINR(saleGross)}
+                        {hi ? 'कुल' : 'Gross'} {formatINR(saleGross)}
                         {parseFloat(saleDeduction) > 0
                           ? ` - ${formatINR(parseFloat(saleDeduction))}`
                           : ''}
@@ -2162,9 +2372,9 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 <div className="grid grid-cols-3 gap-1.5">
                   {(
                     [
-                      { id: 'cash', label: 'Cash (Liya)' },
-                      { id: 'upi_bank', label: 'Bank / UPI' },
-                      { id: 'vyapari_credit', label: 'Udhaar (Buyer)' },
+                      { id: 'cash', label: hi ? 'नकद मिला' : 'Cash Received' },
+                      { id: 'upi_bank', label: hi ? 'बैंक / यूपीआई' : 'Bank / UPI' },
+                      { id: 'vyapari_credit', label: hi ? 'उधार (खरीदार)' : 'Credit (Buyer)' },
                     ] as Array<{ id: AgriSalePaymentMode; label: string }>
                   ).map((pm) => (
                     <button
@@ -2187,13 +2397,15 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 {salePaymentMode === 'vyapari_credit' && (
                   <div className="space-y-2">
                     <label className="block text-xs font-bold text-[var(--ink-muted)]">
-                      Buyer / Arthiya Name (Syncs to Dealers · Lena Hai)
+                      {hi
+                        ? 'खरीदार / व्यापारी का नाम (डीलर खाते में जुड़ेगा)'
+                        : 'Buyer / Trader Name (Syncs to Dealers · Receivable)'}
                     </label>
                     <input
                       type="text"
                       value={saleBuyerName}
                       onChange={(e) => setSaleBuyerName(e.target.value)}
-                      placeholder="e.g. Patel Grain Traders"
+                      placeholder={hi ? 'जैसे: पटेल ग्रेन ट्रेडर्स' : 'e.g. Patel Grain Traders'}
                       className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-semibold text-[var(--ink)] outline-none"
                     />
                     {existingBuyers.length > 0 && (
@@ -2219,40 +2431,42 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               </>
             ) : (
               <div className="rounded-2xl bg-[var(--alert-tint)] p-3.5 text-xs text-[var(--ink)] leading-relaxed">
-                Grain kept for family consumption or next season seed contributes{' '}
-                <strong>₹0</strong> to cash sales, while accurately recording your total farm yield.
+                {hi ? (
+                  <>
+                    घर या अगले बुवाई बीज के लिए रखा अनाज नकद बिक्री में <strong>₹0</strong> गिना
+                    जाएगा, जबकि कुल उपज रिकॉर्ड में सुरक्षित रहेगा।
+                  </>
+                ) : (
+                  <>
+                    Grain kept for family consumption or next season seed contributes{' '}
+                    <strong>₹0</strong> to cash sales, while accurately recording your total farm yield.
+                  </>
+                )}
               </div>
             )}
 
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Note (Optional)
+                {hi ? 'नोट (वैकल्पिक)' : 'Note (Optional)'}
               </label>
               <input
                 type="text"
                 value={saleNote}
                 onChange={(e) => setSaleNote(e.target.value)}
                 placeholder={
-                  saleType === 'self_retention' ? 'e.g. Stored for home & next sowing' : 'e.g. Mandi Parchi #14'
+                  hi
+                    ? saleType === 'self_retention'
+                      ? 'जैसे: घर व अगली बुवाई के लिए रखा'
+                      : 'जैसे: मंडी रसीद #14'
+                    : saleType === 'self_retention'
+                      ? 'e.g. Stored for home & next sowing'
+                      : 'e.g. Market Receipt #14'
                 }
                 className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-semibold text-[var(--ink)] outline-none"
               />
             </div>
 
             {saleError && <p className="text-xs font-bold text-[var(--credit-red)]">{saleError}</p>}
-
-            <button
-              type="button"
-              disabled={saleSaving}
-              onClick={() => void handleSaveSale()}
-              className="w-full min-h-[48px] rounded-full bg-[var(--debit-green)] text-white font-bold text-sm disabled:opacity-60 active:scale-95 transition"
-            >
-              {saleSaving
-                ? 'Saving...'
-                : saleType === 'self_retention'
-                  ? 'Save Home / Seed Retention'
-                  : 'Save Harvest Sale'}
-            </button>
           </div>
         </DetentSheetOverlay>
 
@@ -2260,58 +2474,10 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
         <DetentSheetOverlay
           open={Boolean(editingExpense)}
           onClose={() => setEditingExpense(null)}
-          title="Edit Expense"
+          title={hi ? 'खर्च बदलें' : 'Edit Expense'}
           initialDetent="peek"
-        >
-          {editingExpense && (
-            <div className="space-y-3.5">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    Amount (₹)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={editExpAmount}
-                    onChange={(e) => setEditExpAmount(e.target.value)}
-                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    Date
-                  </label>
-                  <input
-                    type="date"
-                    value={editExpDate}
-                    onChange={(e) => setEditExpDate(e.target.value)}
-                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs font-semibold font-tabular text-[var(--ink)] outline-none"
-                  />
-                </div>
-              </div>
-              {editingExpense.category !== 'labour' && (
-                <div>
-                  <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    Quantity / Brand
-                  </label>
-                  <input
-                    type="text"
-                    value={editExpQtyNote}
-                    onChange={(e) => setEditExpQtyNote(e.target.value)}
-                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-semibold text-[var(--ink)] outline-none"
-                  />
-                </div>
-              )}
-              <div>
-                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">Note</label>
-                <input
-                  type="text"
-                  value={editExpNote}
-                  onChange={(e) => setEditExpNote(e.target.value)}
-                  className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-semibold text-[var(--ink)] outline-none"
-                />
-              </div>
+          footer={
+            editingExpense ? (
               <button
                 type="button"
                 onClick={async () => {
@@ -2336,12 +2502,68 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                   });
                   haptics.success();
                   setEditingExpense(null);
-                  showToast('Expense updated everywhere');
+                  showToast(hi ? 'खर्च हर जगह अपडेट हुआ' : 'Expense updated everywhere');
                 }}
                 className="w-full min-h-[46px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-sm"
               >
-                Update Expense
+                {hi ? 'खर्च अपडेट करें' : 'Update Expense'}
               </button>
+            ) : undefined
+          }
+        >
+          {editingExpense && (
+            <div className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                    {hi ? 'रकम' : 'Amount'} (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    inputMode="decimal"
+                    onKeyDown={blockNonNumericKeys}
+                    value={editExpAmount}
+                    onChange={(e) => setEditExpAmount(sanitizeAmountInput(e.target.value, 12, 2))}
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                    {hi ? 'तारीख' : 'Date'}
+                  </label>
+                  <input
+                    type="date"
+                    value={editExpDate}
+                    onChange={(e) => setEditExpDate(e.target.value)}
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs font-semibold font-tabular text-[var(--ink)] outline-none"
+                  />
+                </div>
+              </div>
+              {editingExpense.category !== 'labour' && (
+                <div>
+                  <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                    {hi ? 'मात्रा / ब्रांड' : 'Quantity / Brand'}
+                  </label>
+                  <input
+                    type="text"
+                    value={editExpQtyNote}
+                    onChange={(e) => setEditExpQtyNote(e.target.value)}
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-semibold text-[var(--ink)] outline-none"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                  {hi ? 'नोट (विवरण)' : 'Note'}
+                </label>
+                <input
+                  type="text"
+                  value={editExpNote}
+                  onChange={(e) => setEditExpNote(e.target.value)}
+                  className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-semibold text-[var(--ink)] outline-none"
+                />
+              </div>
             </div>
           )}
         </DetentSheetOverlay>
@@ -2350,75 +2572,10 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
         <DetentSheetOverlay
           open={Boolean(editingSale)}
           onClose={() => setEditingSale(null)}
-          title="Edit Harvest Entry"
+          title={hi ? 'बिक्री एंट्री बदलें' : 'Edit Harvest Entry'}
           initialDetent="peek"
-        >
-          {editingSale && (
-            <div className="space-y-3.5">
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    Qty ({editingSale.unit})
-                  </label>
-                  <input
-                    type="number"
-                    step="0.25"
-                    value={editSaleQty}
-                    onChange={(e) => setEditSaleQty(e.target.value)}
-                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
-                  />
-                </div>
-                {editingSale.saleType !== 'self_retention' && (
-                  <>
-                    <div>
-                      <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                        Rate (₹)
-                      </label>
-                      <input
-                        type="number"
-                        value={editSaleRate}
-                        onChange={(e) => setEditSaleRate(e.target.value)}
-                        className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                        Cut (₹)
-                      </label>
-                      <input
-                        type="number"
-                        value={editSaleDed}
-                        onChange={(e) => setEditSaleDed(e.target.value)}
-                        className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    Date
-                  </label>
-                  <input
-                    type="date"
-                    value={editSaleDate}
-                    onChange={(e) => setEditSaleDate(e.target.value)}
-                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs font-semibold font-tabular text-[var(--ink)] outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    Note
-                  </label>
-                  <input
-                    type="text"
-                    value={editSaleNote}
-                    onChange={(e) => setEditSaleNote(e.target.value)}
-                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-semibold text-[var(--ink)] outline-none"
-                  />
-                </div>
-              </div>
+          footer={
+            editingSale ? (
               <button
                 type="button"
                 onClick={async () => {
@@ -2450,12 +2607,87 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                   });
                   haptics.success();
                   setEditingSale(null);
-                  showToast('Harvest entry updated everywhere');
+                  showToast(hi ? 'बिक्री एंट्री अपडेट हुई' : 'Harvest entry updated everywhere');
                 }}
                 className="w-full min-h-[46px] rounded-full bg-[var(--debit-green)] text-white font-bold text-sm"
               >
-                Update Harvest Entry
+                {hi ? 'बिक्री अपडेट करें' : 'Update Harvest Entry'}
               </button>
+            ) : undefined
+          }
+        >
+          {editingSale && (
+            <div className="space-y-3.5">
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                    {hi ? 'मात्रा' : 'Qty'} ({getLocalizedSaleUnit(editingSale.unit, hi)})
+                  </label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    inputMode="decimal"
+                    onKeyDown={blockNonNumericKeys}
+                    value={editSaleQty}
+                    onChange={(e) => setEditSaleQty(sanitizeAmountInput(e.target.value, 9, 2))}
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                  />
+                </div>
+                {editingSale.saleType !== 'self_retention' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                        {hi ? 'भाव (₹)' : 'Rate (₹)'}
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        onKeyDown={blockNonNumericKeys}
+                        value={editSaleRate}
+                        onChange={(e) => setEditSaleRate(sanitizeAmountInput(e.target.value, 9, 2))}
+                        className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                        {hi ? 'कटौती (₹)' : 'Deduction (₹)'}
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        onKeyDown={blockNonNumericKeys}
+                        value={editSaleDed}
+                        onChange={(e) => setEditSaleDed(sanitizeAmountInput(e.target.value, 12, 2))}
+                        className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                    {hi ? 'तारीख' : 'Date'}
+                  </label>
+                  <input
+                    type="date"
+                    value={editSaleDate}
+                    onChange={(e) => setEditSaleDate(e.target.value)}
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs font-semibold font-tabular text-[var(--ink)] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                    {hi ? 'नोट (विवरण)' : 'Note'}
+                  </label>
+                  <input
+                    type="text"
+                    value={editSaleNote}
+                    onChange={(e) => setEditSaleNote(e.target.value)}
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-semibold text-[var(--ink)] outline-none"
+                  />
+                </div>
+              </div>
             </div>
           )}
         </DetentSheetOverlay>
@@ -2464,24 +2696,28 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
         <DetentSheetOverlay
           open={Boolean(previewPhotoUrl)}
           onClose={() => setPreviewPhotoUrl(null)}
-          title="Parchi Receipt Photo"
+          title={hi ? 'रसीद फोटो' : 'Receipt Photo'}
           initialDetent="peek"
+          footer={
+            previewPhotoUrl ? (
+              <button
+                type="button"
+                onClick={() => setPreviewPhotoUrl(null)}
+                className="w-full min-h-[44px] rounded-full bg-[var(--surface-subtle)] text-xs font-bold text-[var(--ink)]"
+              >
+                {hi ? 'फोटो बंद करें' : 'Close Photo'}
+              </button>
+            ) : undefined
+          }
         >
           {previewPhotoUrl && (
             <div className="space-y-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={previewPhotoUrl}
-                alt="Parchi receipt"
+                alt={hi ? 'रसीद फोटो' : 'Receipt'}
                 className="w-full max-h-[60dvh] object-contain rounded-2xl bg-black/40"
               />
-              <button
-                type="button"
-                onClick={() => setPreviewPhotoUrl(null)}
-                className="w-full min-h-[44px] rounded-full bg-[var(--surface-subtle)] text-xs font-bold text-[var(--ink)]"
-              >
-                Close Photo
-              </button>
             </div>
           )}
         </DetentSheetOverlay>
@@ -2490,14 +2726,15 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
         <DetentSheetOverlay
           open={Boolean(confirmDeleteCropId)}
           onClose={() => setConfirmDeleteCropId(null)}
-          title="Delete Crop"
+          title={hi ? 'फसल हटाएं' : 'Delete Crop'}
           initialDetent="peek"
           allowDetentToggle={false}
         >
           <div className="space-y-4">
             <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-              Delete this crop and all expenses, labour links, and harvest sales inside it? Worker
-              advance notes in Labour remain safe.
+              {hi
+                ? 'इस फसल व इसके सभी खर्च, मजदूरी और बिक्री रिकॉर्ड हटाएं? मजदूर खाते में उनके अग्रिम सुरक्षित रहेंगे।'
+                : 'Delete this crop and all expenses, labour links, and harvest sales inside it? Worker advance notes in Labour remain safe.'}
             </p>
             <div className="grid grid-cols-2 gap-2.5">
               <button
@@ -2506,7 +2743,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                 className="min-h-[44px] rounded-full bg-[var(--surface-subtle)] text-xs font-bold text-[var(--ink)] flex items-center justify-center gap-1"
               >
                 <X className="w-4 h-4" />
-                <span>Cancel</span>
+                <span>{copy.cancel}</span>
               </button>
               <button
                 type="button"
@@ -2533,12 +2770,12 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                     deleteAgriCrop(confirmDeleteCropId);
                     setConfirmDeleteCropId(null);
                     setSelectedCropId(null);
-                    showToast('Crop deleted');
+                    showToast(hi ? 'फसल हटाई गई' : 'Crop deleted');
                   }
                 }}
                 className="min-h-[44px] rounded-full bg-[var(--credit-red)] text-white text-xs font-bold"
               >
-                Yes, Delete
+                {hi ? 'हाँ, हटाएं' : 'Yes, Delete'}
               </button>
             </div>
           </div>
@@ -2549,6 +2786,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
           open={showCropSheet}
           editingCropId={editingCropId}
           isSystemGeneral={Boolean(selectedCrop.isSystemGeneral)}
+          hi={hi}
           onClose={() => setShowCropSheet(false)}
           cropNameInput={cropNameInput}
           setCropNameInput={setCropNameInput}
@@ -2644,11 +2882,18 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
       sales: businessSales,
       workers: businessWorkers,
       workerEntries: businessWorkerEntries,
-      fyLabel: homeFilter === 'archived' ? 'Past Seasons' : 'Active Farm Seasons',
+      fyLabel:
+        homeFilter === 'archived'
+          ? hi
+            ? 'पिछले सीजन'
+            : 'Past Seasons'
+          : hi
+            ? 'चालू खेती सीजन'
+            : 'Active Farm Seasons',
       generatedDate: getLocalDateKey(),
     });
     if (!base64) {
-      showToast('Could not generate PDF');
+      showToast(hi ? 'पीडीएफ नहीं बन सकी' : 'Could not generate PDF');
       return;
     }
     const res = await saveAndShareDocument({
@@ -2656,10 +2901,18 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
       content: base64,
       isBase64: true,
       mimeType: 'application/pdf',
-      title: `${farmName} · Agriculture Statement`,
-      text: 'Farm crop expenses, harvest sales, and labour report',
+      title: hi ? `${farmName} · खेती रिपोर्ट` : `${farmName} · Agriculture Statement`,
+      text: hi
+        ? 'फसल खर्च, उपज बिक्री और मजदूरी रिपोर्ट'
+        : 'Farm crop expenses, harvest sales, and labour report',
     });
-    showToast(res.success ? 'Farm PDF saved' : res.error || 'Could not save Farm PDF');
+    showToast(
+      res.success
+        ? hi
+          ? 'खेती पीडीएफ सहेजी गई'
+          : 'Farm PDF saved'
+        : res.error || (hi ? 'खेती पीडीएफ नहीं सहेजी जा सकी' : 'Could not save Farm PDF')
+    );
   };
 
   const heroProfitPositive = displayedHeroSummary.ownerNetProfit >= 0;
@@ -2670,12 +2923,28 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
       <div className="rounded-[26px] ios27-ceramic-tile p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-2.5">
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium text-[var(--ink-muted)] leading-snug">
-              {displayedHeroSummary.count} {displayedHeroSummary.label}
-              {homeFilter === 'active' && farmSummary.totalAreaBighaEquiv > 0
-                ? ` · ${farmSummary.totalAreaBighaEquiv}`
-                : ''}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-medium text-[var(--ink-muted)] leading-snug">
+                {displayedHeroSummary.count} {displayedHeroSummary.label}
+                {homeFilter === 'active' && farmSummary.totalAreaBighaEquiv > 0
+                  ? ` · ${farmSummary.totalAreaBighaEquiv}`
+                  : ''}
+              </p>
+              {fyLabel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap();
+                    (onOpenFySelector || onCycleFy)?.();
+                  }}
+                  aria-label={hi ? 'सत्र चुनें' : 'Select financial year'}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] active:scale-95 transition whitespace-nowrap"
+                >
+                  <Calendar className="w-2.5 h-2.5 text-[var(--ink-muted)] shrink-0" />
+                  <span>{fyLabel}</span>
+                </button>
+              )}
+            </div>
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-1 min-w-0">
               <span
                 className={`font-display text-xl sm:text-3xl font-extrabold font-tabular min-w-0 truncate ${
@@ -2706,8 +2975,8 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               transition={SNAPPY_SPRING}
               type="button"
               onClick={() => void handleExportFarmPdf()}
-              aria-label="Export Farm PDF Report"
-              title="Export Farm PDF Report"
+              aria-label={hi ? 'खेती पीडीएफ रिपोर्ट' : 'Export Farm PDF Report'}
+              title={hi ? 'खेती पीडीएफ रिपोर्ट' : 'Export Farm PDF Report'}
               className="w-9 h-9 min-[390px]:w-10 min-[390px]:h-10 rounded-full flex items-center justify-center border bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink)] transition will-change-transform"
             >
               <FileText className="w-4 h-4" strokeWidth={1.6} />
@@ -2796,55 +3065,59 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
         )}
       </div>
 
-      {/* DUE REMINDERS STRIP (Spray / Sinchai / Fertilizer) */}
+      {/* DUE REMINDERS STRIP (Spray / Irrigation / Fertilizer) */}
       {farmSummary.dueReminders.length > 0 && (
         <div className="space-y-2">
-          {farmSummary.dueReminders.slice(0, 2).map((rem) => (
-            <div
-              key={rem.expenseId}
-              className="rounded-2xl bg-[var(--alert-tint)] px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-[var(--alert-amber)]"
-            >
-              <button
-                type="button"
-                onClick={() => setSelectedCropId(rem.cropId)}
-                className="flex items-center gap-2 min-w-0 text-left"
+          {farmSummary.dueReminders.slice(0, 2).map((rem) => {
+            const remCropName = getLocalizedCropName(rem.cropName, hi);
+            const remLabel = remMetaMap[rem.reminderType]?.label || rem.label;
+            return (
+              <div
+                key={rem.expenseId}
+                className="rounded-2xl bg-[var(--alert-tint)] px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-[var(--alert-amber)]"
               >
-                <Bell className="w-4 h-4 shrink-0" />
-                <span className="font-bold truncate">
-                  {rem.cropName}: {rem.label} Due
-                  {rem.note ? ` (${rem.note})` : ''}
-                </span>
-              </button>
-              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => {
-                    snoozeReminderDays(rem.expenseId, 3);
-                    showToast('Snoozed 3 days');
-                  }}
-                  className="px-2.5 py-1 rounded-full bg-[var(--surface)] text-[10px] font-bold text-[var(--ink)]"
+                  onClick={() => setSelectedCropId(rem.cropId)}
+                  className="flex items-center gap-2 min-w-0 text-left"
                 >
-                  +3d
+                  <Bell className="w-4 h-4 shrink-0" />
+                  <span className="font-bold truncate">
+                    {hi ? `${remCropName}: ${remLabel} बाकी` : `${remCropName}: ${remLabel} Due`}
+                    {rem.note ? ` (${rem.note})` : ''}
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    markReminderDone(rem.expenseId);
-                    showToast('Marked Done');
-                  }}
-                  className="px-2.5 py-1 rounded-full bg-[var(--debit-green)] text-white text-[10px] font-bold"
-                >
-                  Done
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      snoozeReminderDays(rem.expenseId, 3);
+                      showToast(hi ? '3 दिन आगे बढ़ाया' : 'Snoozed 3 days');
+                    }}
+                    className="px-2.5 py-1 rounded-full bg-[var(--surface)] text-[10px] font-bold text-[var(--ink)]"
+                  >
+                    {hi ? '+3 दिन' : '+3d'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      markReminderDone(rem.expenseId);
+                      showToast(hi ? 'पूरा हुआ' : 'Marked Done');
+                    }}
+                    className="px-2.5 py-1 rounded-full bg-[var(--debit-green)] text-white text-[10px] font-bold"
+                  >
+                    {hi ? 'पूरा' : 'Done'}
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
       {/* QUICK FILTER PILLS */}
       <SegmentedGlassStrip
-        ariaLabel="Filter crops"
+        ariaLabel={hi ? 'फसल फ़िल्टर' : 'Filter crops'}
         items={[
           { id: 'active', label: hi ? 'सभी' : 'Active' },
           {
@@ -2930,7 +3203,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
               businessWorkerEntries
             );
             const profitPos = sum.netProfit >= 0;
-            const stageObj = AGRI_CROP_STAGES.find((s) => s.id === (crop.stage || 'growing'));
+            const stageObj = cropStages.find((s) => s.id === (crop.stage || 'growing'));
             const dueCount = sum.dueReminders.filter((r) => r.isDue).length;
 
             return (
@@ -2946,92 +3219,96 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
                   }}
                   className="w-full text-left rounded-[22px] ios27-ceramic-tile p-4 space-y-3 hover:bg-[var(--surface-subtle)]/70 transition-colors"
                 >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <p className="font-display text-base font-extrabold text-[var(--ink)] truncate">
-                        {crop.name}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="font-display text-base font-extrabold text-[var(--ink)] truncate">
+                          {getLocalizedCropName(crop.name, hi)}
+                        </p>
+                        {!crop.isSystemGeneral && stageObj && (
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink-muted)]">
+                            {stageObj.label}
+                          </span>
+                        )}
+                        {crop.partnerSplit?.enabled && (
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink-muted)]">
+                            {hi ? 'बंटाईदारी' : 'Crop Share'} {crop.partnerSplit.ownerPct}%
+                          </span>
+                        )}
+                        {dueCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--alert-tint)] text-[var(--alert-amber)] text-[10px] font-bold inline-flex items-center gap-1">
+                            <Bell className="w-2.5 h-2.5" />
+                            {hi ? 'बाकी' : 'Due'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[var(--ink-muted)] mt-0.5 truncate">
+                        {crop.isSystemGeneral
+                          ? hi
+                            ? 'ट्रैक्टर मरम्मत, बोरवेल, बाड़ व औज़ार'
+                            : 'Tractor repair, borewell, fencing & tools'
+                          : `${crop.area} ${getLocalizedAreaUnit(crop.areaUnit, hi)}${
+                              crop.seasonTag ? ` · ${getLocalizedSeasonTag(crop.seasonTag, hi)}` : ''
+                            }`}
                       </p>
-                      {!crop.isSystemGeneral && stageObj && (
-                        <span className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink-muted)]">
-                          {stageObj.label}
-                        </span>
-                      )}
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0 mt-1" />
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--glass-border)] font-tabular">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-medium text-[var(--ink-muted)]">
+                        {hi ? 'खर्च' : 'Spent'}
+                      </p>
+                      <p className="text-xs font-extrabold text-[var(--credit-red)] mt-0.5 truncate">
+                        {masked(sum.totalSpent)}
+                      </p>
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-medium text-[var(--ink-muted)]">
+                        {crop.isSystemGeneral
+                          ? hi
+                            ? 'एंट्री'
+                            : 'Entries'
+                          : hi
+                            ? 'बिक्री'
+                            : 'Sold'}
+                      </p>
+                      <p className="text-xs font-extrabold text-[var(--debit-green)] mt-0.5 truncate">
+                        {crop.isSystemGeneral ? `${sum.expenseCount}` : masked(sum.totalSold)}
+                      </p>
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <p className="text-[10px] font-medium text-[var(--ink-muted)]">
+                        {crop.partnerSplit?.enabled
+                          ? hi
+                            ? 'मेरा हिस्सा'
+                            : 'My Share'
+                          : hi
+                            ? 'मुनाफा'
+                            : 'Net Profit'}
+                      </p>
+                      <p
+                        className={`text-xs font-extrabold mt-0.5 truncate ${
+                          (sum.ownerProfitShare ?? sum.netProfit) >= 0
+                            ? 'text-[var(--debit-green)]'
+                            : 'text-[var(--credit-red)]'
+                        }`}
+                      >
+                        {hideBalance
+                          ? '••••'
+                          : `${(sum.ownerProfitShare ?? sum.netProfit) >= 0 ? '+' : '-'}${formatINRCompact(
+                              Math.abs(sum.ownerProfitShare ?? sum.netProfit)
+                            )}`}
+                      </p>
                       {crop.partnerSplit?.enabled && (
-                        <span className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink-muted)]">
-                          Bataidari {crop.partnerSplit.ownerPct}%
-                        </span>
-                      )}
-                      {dueCount > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-[var(--alert-tint)] text-[var(--alert-amber)] text-[10px] font-bold inline-flex items-center gap-1">
-                          <Bell className="w-2.5 h-2.5" />
-                          Due
-                        </span>
+                        <p className="text-[9px] text-[var(--ink-muted)] truncate">
+                          {hi ? 'कुल' : 'Total'} {profitPos ? '+' : '-'}
+                          {formatINRCompact(Math.abs(sum.netProfit))}
+                        </p>
                       )}
                     </div>
-                    <p className="text-xs text-[var(--ink-muted)] mt-0.5 truncate">
-                      {crop.isSystemGeneral
-                        ? 'Tractor repair, borewell, fencing & tools'
-                        : `${crop.area} ${crop.areaUnit}${crop.seasonTag ? ` · ${crop.seasonTag}` : ''}`}
-                    </p>
                   </div>
-                  <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0 mt-1" />
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[var(--glass-border)] font-tabular">
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-medium text-[var(--ink-muted)]">
-                      {hi ? 'खर्च' : 'Spent'}
-                    </p>
-                    <p className="text-xs font-extrabold text-[var(--credit-red)] mt-0.5 truncate">
-                      {masked(sum.totalSpent)}
-                    </p>
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-medium text-[var(--ink-muted)]">
-                      {crop.isSystemGeneral
-                        ? hi
-                          ? 'एंट्री'
-                          : 'Entries'
-                        : hi
-                          ? 'बिक्री'
-                          : 'Sold'}
-                    </p>
-                    <p className="text-xs font-extrabold text-[var(--debit-green)] mt-0.5 truncate">
-                      {crop.isSystemGeneral ? `${sum.expenseCount}` : masked(sum.totalSold)}
-                    </p>
-                  </div>
-                  <div className="min-w-0 text-right">
-                    <p className="text-[10px] font-medium text-[var(--ink-muted)]">
-                      {crop.partnerSplit?.enabled
-                        ? hi
-                          ? 'हिस्सा'
-                          : 'My Share'
-                        : hi
-                          ? 'मुनाफा'
-                          : 'Net Profit'}
-                    </p>
-                    <p
-                      className={`text-xs font-extrabold mt-0.5 truncate ${
-                        (sum.ownerProfitShare ?? sum.netProfit) >= 0
-                          ? 'text-[var(--debit-green)]'
-                          : 'text-[var(--credit-red)]'
-                      }`}
-                    >
-                      {hideBalance
-                        ? '••••'
-                        : `${(sum.ownerProfitShare ?? sum.netProfit) >= 0 ? '+' : '-'}${formatINRCompact(
-                            Math.abs(sum.ownerProfitShare ?? sum.netProfit)
-                          )}`}
-                    </p>
-                    {crop.partnerSplit?.enabled && (
-                      <p className="text-[9px] text-[var(--ink-muted)] truncate">
-                        Total {profitPos ? '+' : '-'}
-                        {formatINRCompact(Math.abs(sum.netProfit))}
-                      </p>
-                    )}
-                  </div>
-                </div>
                 </motion.button>
               </SmoothListItem>
             );
@@ -3044,6 +3321,7 @@ export const AgricultureHomeView: React.FC<AgricultureHomeViewProps> = ({
         open={showCropSheet}
         editingCropId={editingCropId}
         isSystemGeneral={false}
+        hi={hi}
         onClose={() => setShowCropSheet(false)}
         cropNameInput={cropNameInput}
         setCropNameInput={setCropNameInput}
@@ -3076,6 +3354,7 @@ interface CropFormSheetProps {
   open: boolean;
   editingCropId: string | null;
   isSystemGeneral: boolean;
+  hi: boolean;
   onClose: () => void;
   cropNameInput: string;
   setCropNameInput: (v: string) => void;
@@ -3105,6 +3384,7 @@ const CropFormSheet: React.FC<CropFormSheetProps> = ({
   open,
   editingCropId,
   isSystemGeneral,
+  hi,
   onClose,
   cropNameInput,
   setCropNameInput,
@@ -3132,21 +3412,44 @@ const CropFormSheet: React.FC<CropFormSheetProps> = ({
   <DetentSheetOverlay
     open={open}
     onClose={onClose}
-    title={editingCropId ? 'Edit Crop' : 'Add Crop'}
-    initialDetent="full"
+    title={
+      editingCropId
+        ? hi
+          ? 'फसल बदलें'
+          : 'Edit Crop'
+        : hi
+          ? 'फसल जोड़ें'
+          : 'Add Crop'
+    }
+    initialDetent="peek"
+    footer={
+      <button
+        type="button"
+        onClick={onSave}
+        className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-sm active:scale-95 transition"
+      >
+        {editingCropId
+          ? hi
+            ? 'बदलाव सहेजें'
+            : 'Save Changes'
+          : hi
+            ? 'फसल सहेजें'
+            : 'Save Crop'}
+      </button>
+    }
   >
     <div className="space-y-4">
       {!isSystemGeneral && (
         <>
           <div>
             <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1.5">
-              Crop Name
+              {hi ? 'फसल का नाम' : 'Crop Name'}
             </label>
             <input
               type="text"
               value={cropNameInput}
               onChange={(e) => setCropNameInput(e.target.value)}
-              placeholder="e.g. Wheat, Soybean, Chickpea"
+              placeholder={hi ? 'जैसे गेहूँ, सोयाबीन, चना' : 'e.g. Wheat, Soybean, Chickpea'}
               className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-semibold text-[var(--ink)] outline-none"
             />
             {!editingCropId && (
@@ -3156,16 +3459,17 @@ const CropFormSheet: React.FC<CropFormSheetProps> = ({
                     key={rec}
                     type="button"
                     onClick={() => {
-                      setCropNameInput(rec);
+                      setCropNameInput(hi ? getLocalizedCropName(rec, true) : rec);
                       haptics.tap();
                     }}
                     className={`min-h-[34px] px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition ${
-                      cropNameInput.trim().toLowerCase() === rec.toLowerCase()
+                      cropNameInput.trim().toLowerCase() === rec.toLowerCase() ||
+                      cropNameInput.trim() === getLocalizedCropName(rec, true)
                         ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                         : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)]'
                     }`}
                   >
-                    {rec}
+                    {getLocalizedCropName(rec, hi)}
                   </button>
                 ))}
               </div>
@@ -3175,19 +3479,21 @@ const CropFormSheet: React.FC<CropFormSheetProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1.5">
-                Land Area
+                {hi ? 'ज़मीन का रकबा' : 'Land Area'}
               </label>
               <input
-                type="number"
-                min="0.1"
-                step="0.5"
+                type="text"
+                inputMode="decimal"
                 value={cropAreaInput}
-                onChange={(e) => setCropAreaInput(e.target.value)}
+                onKeyDown={blockNonNumericKeys}
+                onChange={(e) => setCropAreaInput(sanitizeAmountInput(e.target.value, 100000))}
                 className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1.5">Unit</label>
+              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1.5">
+                {hi ? 'इकाई' : 'Unit'}
+              </label>
               <div className="grid grid-cols-3 gap-1">
                 {(['Bigha', 'Acre', 'Hectare'] as AgriAreaUnit[]).map((u) => (
                   <button
@@ -3200,7 +3506,7 @@ const CropFormSheet: React.FC<CropFormSheetProps> = ({
                         : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]'
                     }`}
                   >
-                    {u === 'Hectare' ? 'Hect' : u}
+                    {hi ? getLocalizedAreaUnit(u, true) : u === 'Hectare' ? 'Hect' : u}
                   </button>
                 ))}
               </div>
@@ -3210,7 +3516,7 @@ const CropFormSheet: React.FC<CropFormSheetProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1.5">
-                Season Tag
+                {hi ? 'सीजन' : 'Season Tag'}
               </label>
               <select
                 value={cropSeasonInput}
@@ -3219,27 +3525,32 @@ const CropFormSheet: React.FC<CropFormSheetProps> = ({
               >
                 {AGRI_SEASON_TAGS.map((s) => (
                   <option key={s} value={s}>
-                    {s}
+                    {getLocalizedSeasonTag(s, hi)}
                   </option>
                 ))}
               </select>
             </div>
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1.5">
-                Target MSP / Price (₹/Qtl)
+                {hi
+                  ? `लक्ष्य भाव (₹/${getLocalizedSaleUnit('Quintal', true)})`
+                  : `Target Price (₹/${getLocalizedSaleUnit('Quintal', false)})`}
               </label>
               <input
-                type="number"
-                min="0"
+                type="text"
+                inputMode="decimal"
                 value={cropTargetPriceInput}
-                onChange={(e) => setCropTargetPriceInput(e.target.value)}
-                placeholder="Optional e.g. 2425"
+                onKeyDown={blockNonNumericKeys}
+                onChange={(e) =>
+                  setCropTargetPriceInput(sanitizeAmountInput(e.target.value, MAX_SAFE_MONEY_AMOUNT))
+                }
+                placeholder={hi ? 'वैकल्पिक जैसे 2425' : 'Optional e.g. 2425'}
                 className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs font-bold font-tabular text-[var(--ink)] outline-none"
               />
             </div>
           </div>
 
-          {/* Bataidari / Split Farming */}
+          {/* Partner Crop Share */}
           <div>
             <button
               type="button"
@@ -3251,14 +3562,20 @@ const CropFormSheet: React.FC<CropFormSheetProps> = ({
             >
               <Users className="w-3.5 h-3.5" />
               <span>
-                {showSplitOptions ? 'Hide Split Farming' : 'Split Farming (Bataidari / Share)'}
+                {showSplitOptions
+                  ? hi
+                    ? 'बंटाईदारी छिपाएं'
+                    : 'Hide Crop Share'
+                  : hi
+                    ? 'बंटाईदारी / साझेदारी'
+                    : 'Crop Share / Partner Split'}
               </span>
             </button>
 
             {showSplitOptions && (
               <div className="mt-2.5 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-3.5 space-y-3">
                 <label className="flex items-center justify-between text-xs font-bold text-[var(--ink)]">
-                  <span>Enable Partner Share (Bataidari)</span>
+                  <span>{hi ? 'साझेदारी (बंटाईदारी) चालू करें' : 'Enable Partner Crop Share'}</span>
                   <input
                     type="checkbox"
                     checked={splitEnabled}
@@ -3278,7 +3595,7 @@ const CropFormSheet: React.FC<CropFormSheetProps> = ({
                             : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                         }`}
                       >
-                        Aadhi-Aadhi (Cost + Sale)
+                        {hi ? 'आधा-आधा (खर्च + बिक्री)' : 'Equal Split (Cost + Sale)'}
                       </button>
                       <button
                         type="button"
@@ -3289,32 +3606,32 @@ const CropFormSheet: React.FC<CropFormSheetProps> = ({
                             : 'bg-[var(--surface)] text-[var(--ink-muted)]'
                         }`}
                       >
-                        Harvest-Only Share
+                        {hi ? 'केवल उपज बंटवारा' : 'Harvest-Only Share'}
                       </button>
                     </div>
                     <div className="grid grid-cols-2 gap-2.5">
                       <div>
                         <label className="block text-[11px] font-bold text-[var(--ink-muted)] mb-1">
-                          Partner Name
+                          {hi ? 'साझेदार का नाम' : 'Partner Name'}
                         </label>
                         <input
                           type="text"
                           value={splitPartnerName}
                           onChange={(e) => setSplitPartnerName(e.target.value)}
-                          placeholder="e.g. Suresh"
+                          placeholder={hi ? 'जैसे सुरेश' : 'e.g. Suresh'}
                           className="w-full min-h-[40px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-xs font-semibold text-[var(--ink)] outline-none"
                         />
                       </div>
                       <div>
                         <label className="block text-[11px] font-bold text-[var(--ink-muted)] mb-1">
-                          My Share (%)
+                          {hi ? 'मेरा हिस्सा (%)' : 'My Share (%)'}
                         </label>
                         <input
-                          type="number"
-                          min="1"
-                          max="99"
+                          type="text"
+                          inputMode="numeric"
                           value={splitOwnerPct}
-                          onChange={(e) => setSplitOwnerPct(e.target.value)}
+                          onKeyDown={blockNonNumericKeys}
+                          onChange={(e) => setSplitOwnerPct(sanitizeAmountInput(e.target.value, 99))}
                           className="w-full min-h-[40px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] px-3 text-xs font-bold font-tabular text-[var(--ink)] outline-none"
                         />
                       </div>
@@ -3328,14 +3645,6 @@ const CropFormSheet: React.FC<CropFormSheetProps> = ({
       )}
 
       {cropError && <p className="text-xs font-bold text-[var(--credit-red)]">{cropError}</p>}
-
-      <button
-        type="button"
-        onClick={onSave}
-        className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-sm active:scale-95 transition"
-      >
-        {editingCropId ? 'Save Changes' : 'Save Crop'}
-      </button>
     </div>
   </DetentSheetOverlay>
 );

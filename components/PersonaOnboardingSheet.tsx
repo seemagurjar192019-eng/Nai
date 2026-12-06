@@ -230,10 +230,10 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Welcome to Ucred"
+      aria-label={isHi ? 'Ucred में स्वागत है' : 'Welcome to Ucred'}
       className="fixed inset-0 z-50 spatial-shell-bg overflow-y-auto ios-bounce-scroll no-scrollbar select-none"
     >
-      <div className="min-h-full max-w-[440px] mx-auto w-full flex flex-col justify-between px-6 pt-[max(16px,var(--safe-top))] pb-[max(20px,var(--safe-bottom))]">
+      <div className="min-h-full max-w-[440px] mx-auto w-full flex flex-col justify-between px-6 pt-[max(16px,var(--safe-top))] pb-[max(28px,calc(var(--safe-bottom,0px)+18px))]">
         {/* Top Bar: Back + Step Indicator + Skip */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -244,13 +244,13 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                   haptics.tap();
                   goStep(step === 3 ? 2 : 1);
                 }}
-                aria-label="Go back"
+                aria-label={isHi ? 'वापस जाएं' : 'Go back'}
                 className="w-11 h-11 rounded-full liquid-glass text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
             )}
-            <div className="flex items-center gap-1.5" aria-label={`Step ${step} of 3`}>
+            <div className="flex items-center gap-1.5" aria-label={isHi ? `चरण ${step} / 3` : `Step ${step} of 3`}>
               {([1, 2, 3] as const).map((s) => (
                 <span
                   key={s}
@@ -322,7 +322,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                     <p className="text-[11px] text-[var(--ink-muted)] leading-snug">
                       {isHi
                         ? 'बोलकर तुरंत खाता, मजदूरी और ब्याज एंट्री सेव करें।'
-                        : 'Speak naturally in Hinglish or English to record entries hands-free.'}
+                        : 'Speak naturally in Hindi or English to record entries hands-free.'}
                     </p>
                   </div>
                 </div>
@@ -338,7 +338,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                     <p className="text-[11px] text-[var(--ink-muted)] leading-snug">
                       {isHi
                         ? 'पर्ची की फोटो से तुरंत खाता अपडेट करें।'
-                        : 'Snap handwritten slips to auto-extract items & post to Khata.'}
+                        : 'Snap handwritten slips to extract items & post to Ledger.'}
                     </p>
                   </div>
                 </div>
@@ -580,7 +580,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
 
               <div
                 role="group"
-                aria-label="Workspace selection"
+                aria-label={isHi ? 'मोड चुनें' : 'Workspace selection'}
                 className="ios27-inset-group rounded-[26px] divide-y divide-[var(--surface-border)] overflow-hidden"
               >
                 {getOrderedPersonaOptions().map((opt) => {
@@ -681,7 +681,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
         </AnimatePresence>
 
         {/* Bottom Single Clear Action */}
-        <div className="pt-3 pb-safe">
+        <div className="pt-3 pb-[max(24px,calc(var(--safe-bottom,0px)+14px))]">
           {step === 1 ? (
             <motion.button
               type="button"

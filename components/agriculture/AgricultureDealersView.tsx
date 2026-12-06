@@ -171,11 +171,11 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
   const handleCreate = async () => {
     setFormError('');
     if (!partyName.trim()) {
-      setFormError('Enter dealer or Arthiya name.');
+      setFormError(hi ? 'डीलर या खरीदार का नाम लिखें।' : 'Enter dealer or buyer name.');
       return;
     }
     if (partyPhone.trim() && !isValidIndianMobile(partyPhone.trim())) {
-      setFormError('Enter a valid 10-digit mobile number.');
+      setFormError(hi ? 'सही 10 अंकों का मोबाइल नंबर लिखें।' : 'Enter a valid 10-digit mobile number.');
       return;
     }
     setSaving(true);
@@ -188,7 +188,13 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
       haptics.success();
       setShowAddSheet(false);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Could not add party.');
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : hi
+            ? 'पार्टी जोड़ना संभव नहीं हुआ।'
+            : 'Could not add party.'
+      );
     } finally {
       setSaving(false);
     }
@@ -275,7 +281,7 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
 
       {/* FILTER BAR */}
       <SegmentedGlassStrip
-        ariaLabel="Filter dealers and buyers"
+        ariaLabel={hi ? 'डीलर और खरीदार फ़िल्टर' : 'Filter dealers and buyers'}
         items={[
           { id: 'all', label: copy.all },
           { id: 'get', label: copy.receivable },
@@ -411,52 +417,52 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
                   </div>
                 </div>
 
-                {/* Quick Actions Row */}
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--glass-border)]">
-                  <button
-                    type="button"
-                    onPointerDown={(e) => haptics.pointerTap(e)}
-                    onClick={(e) => {
-                      haptics.clickFallbackTap(e.detail);
-                      onSelectAccount(acc);
-                    }}
-                    className="min-h-[32px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-bold text-[var(--ink)]"
-                  >
-                    {hi ? 'पर्ची खोलें' : 'Open Ledger'}
-                  </button>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {acc.phone && (
-                      <button
-                        type="button"
-                        onPointerDown={(e) => haptics.pointerTap(e)}
-                        onClick={(e) => {
-                          haptics.clickFallbackTap(e.detail);
-                          void openExternalNativeUrl(`tel:${acc.phone}`);
-                        }}
-                        aria-label={`${copy.call} ${acc.name}`}
-                        className="min-w-[32px] min-h-[32px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center"
-                      >
-                        <Phone className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    {acc.balance !== 0 && (
-                      <button
-                        type="button"
-                        onPointerDown={(e) => haptics.pointerTap(e)}
-                        onClick={(e) => {
-                          haptics.clickFallbackTap(e.detail);
-                          void openExternalNativeUrl(whatsappUrl);
-                        }}
-                        aria-label={`${copy.remind} ${acc.name}`}
-                        className="min-h-[32px] px-2.5 rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)] text-[11px] font-bold inline-flex items-center gap-1"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        <span>{copy.remind}</span>
-                      </button>
-                    )}
+                  {/* Quick Actions Row */}
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--glass-border)]">
+                    <button
+                      type="button"
+                      onPointerDown={(e) => haptics.pointerTap(e)}
+                      onClick={(e) => {
+                        haptics.clickFallbackTap(e.detail);
+                        onSelectAccount(acc);
+                      }}
+                      className="min-h-[32px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-bold text-[var(--ink)]"
+                    >
+                      {hi ? 'खाता खोलें' : 'Open Ledger'}
+                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {acc.phone && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => haptics.pointerTap(e)}
+                          onClick={(e) => {
+                            haptics.clickFallbackTap(e.detail);
+                            void openExternalNativeUrl(`tel:${acc.phone}`);
+                          }}
+                          aria-label={`${copy.call} ${acc.name}`}
+                          className="min-w-[32px] min-h-[32px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {acc.balance !== 0 && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => haptics.pointerTap(e)}
+                          onClick={(e) => {
+                            haptics.clickFallbackTap(e.detail);
+                            void openExternalNativeUrl(whatsappUrl);
+                          }}
+                          aria-label={`${copy.remind} ${acc.name}`}
+                          className="min-h-[32px] px-2.5 rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)] text-[11px] font-bold inline-flex items-center gap-1"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>{copy.remind}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
               </SmoothListItem>
             );
           })}
@@ -469,6 +475,16 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
         onClose={() => !saving && setShowAddSheet(false)}
         title={hi ? 'डीलर / खरीदार जोड़ें' : 'Add Dealer or Buyer'}
         initialDetent="peek"
+        footer={
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleCreate()}
+            className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-sm disabled:opacity-60 active:scale-95 transition"
+          >
+            {saving ? '...' : copy.save}
+          </button>
+        }
       >
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-2">
@@ -508,7 +524,7 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
                 partyKind === 'supplier'
                   ? hi
                     ? 'उदा. शर्मा कृषि केंद्र'
-                    : 'e.g. Sharma Krishi Kendra'
+                    : 'e.g. Sharma Agri Store'
                   : hi
                     ? 'उदा. पटेल ग्रेन ट्रेडर्स'
                     : 'e.g. Patel Grain Traders'
@@ -519,7 +535,7 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
 
           <div>
             <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1.5">
-              {hi ? 'मोबाइल' : 'Mobile (Optional)'}
+              {hi ? 'मोबाइल (वैकल्पिक)' : 'Mobile (Optional)'}
             </label>
             <input
               type="tel"
@@ -531,15 +547,6 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
           </div>
 
           {formError && <p className="text-xs font-bold text-[var(--credit-red)]">{formError}</p>}
-
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void handleCreate()}
-            className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-sm disabled:opacity-60 active:scale-95 transition"
-          >
-            {saving ? '...' : copy.save}
-          </button>
         </div>
       </DetentSheetOverlay>
     </div>

@@ -24,6 +24,7 @@ import type {
   ActiveOperator,
   ActivityActionType,
   ActivityLog,
+  LanguageCode,
   StaffMember,
   StaffRole,
 } from '@/lib/types';
@@ -34,6 +35,7 @@ import { SNAPPY_SPRING } from './motion/SpatialMotionEngine';
 
 interface StaffAuditViewProps {
   uid: string;
+  language?: LanguageCode;
   staffMembers: StaffMember[];
   activityLogs: ActivityLog[];
   activeOperator: ActiveOperator;
@@ -54,6 +56,7 @@ const SEG_SPRING = SNAPPY_SPRING;
 
 export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
   uid,
+  language = 'en',
   staffMembers,
   activityLogs,
   activeOperator,
@@ -62,6 +65,7 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
   onDeleteStaff,
   onBack,
 }) => {
+  const hi = language === 'hi';
   const prefersReducedMotion = useReducedMotion();
   const [actionFilter, setActionFilter] = useState<'all' | ActivityActionType>('all');
   const [actorFilter, setActorFilter] = useState<string>('all');
@@ -81,6 +85,13 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
 
   useBackStack(showAddStaff && !saving, () => setShowAddStaff(false));
   useBackStack(Boolean(pendingSwitch), () => setPendingSwitch(null));
+
+  const roleLabel = (r: StaffRole | string) => {
+    if (r === 'owner') return hi ? 'मालिक' : 'Owner';
+    if (r === 'munim') return hi ? 'प्रबंधक' : 'Manager';
+    if (r === 'cashier') return hi ? 'कैशियर' : 'Cashier';
+    return r;
+  };
 
   const actorOptions = useMemo(() => {
     const names = new Set<string>(['Shop Owner']);
@@ -126,15 +137,15 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
   const handleSaveStaff = async () => {
     setFormError('');
     if (!name.trim()) {
-      setFormError('Enter staff member name.');
+      setFormError(hi ? 'स्टाफ का नाम लिखें।' : 'Enter staff member name.');
       return;
     }
     if (phone && !isValidIndianMobile(phone)) {
-      setFormError('Enter a valid 10-digit Indian mobile number.');
+      setFormError(hi ? 'सही 10 अंकों का मोबाइल नंबर लिखें।' : 'Enter a valid 10-digit Indian mobile number.');
       return;
     }
     if (pin && pin.length !== 4) {
-      setFormError('Staff PIN must be 4 digits (or leave empty for no PIN).');
+      setFormError(hi ? 'स्टाफ पिन 4 अंकों का होना चाहिए (या खाली छोड़ें)।' : 'Staff PIN must be 4 digits (or leave empty for no PIN).');
       return;
     }
     setSaving(true);
@@ -151,7 +162,7 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
       haptics.success();
       setShowAddStaff(false);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to save staff member.');
+      setFormError(err instanceof Error ? err.message : (hi ? 'स्टाफ सेव नहीं हो सका।' : 'Failed to save staff member.'));
     } finally {
       setSaving(false);
     }
@@ -160,7 +171,7 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
   const handleSelectOperator = (staff: StaffMember | null) => {
     haptics.tap();
     if (!staff) {
-      onSwitchOperator({ staffId: 'owner', name: 'Shop Owner', role: 'owner' });
+      onSwitchOperator({ staffId: 'owner', name: hi ? 'मालिक' : 'Shop Owner', role: 'owner' });
       return;
     }
     if (!staff.active) return;
@@ -178,7 +189,7 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
     setSwitchPinError('');
     const ok = await verifyStoredPin(switchPinInput, pendingSwitch.pinHash, uid);
     if (!ok) {
-      setSwitchPinError('Incorrect 4-digit PIN.');
+      setSwitchPinError(hi ? '4 अंकों का पिन गलत है।' : 'Incorrect 4-digit PIN.');
       return;
     }
     haptics.success();
@@ -198,7 +209,7 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
             <button
               type="button"
               onClick={onBack}
-              aria-label="Back to Ledger"
+              aria-label={hi ? 'वापस जाएं' : 'Back to Ledger'}
               className="min-w-[44px] min-h-[44px] rounded-full liquid-glass flex items-center justify-center active:scale-95 transition shrink-0"
             >
               <ArrowLeft className="w-5 h-5 text-[var(--ink)]" />
@@ -206,10 +217,10 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
           )}
           <div className="min-w-0">
             <h2 className="font-display text-2xl font-extrabold tracking-tight text-[var(--ink)]">
-              Staff &amp; Activity Logs
+              {hi ? 'स्टाफ व गतिविधि लॉग' : 'Staff & Activity Logs'}
             </h2>
             <p className="text-xs font-medium text-[var(--ink-muted)] leading-snug">
-              Operator accountability stamped on every record
+              {hi ? 'हर रिकॉर्ड के साथ ऑपरेटर का नाम जुड़ा रहेगा' : 'Operator accountability stamped on every record'}
             </p>
           </div>
         </div>
@@ -220,7 +231,7 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
           className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 tactile-key-primary active:scale-95 transition"
         >
           <Plus className="w-4 h-4" />
-          <span>Add Staff</span>
+          <span>{hi ? 'स्टाफ जोड़ें' : 'Add Staff'}</span>
         </button>
       </div>
 
@@ -231,10 +242,10 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
           <div className="flex items-center justify-between gap-2 px-1">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)] flex items-center gap-1.5">
               <UserCheck className="w-4 h-4 text-[var(--ink)]" />
-              <span>Active Operator</span>
+              <span>{hi ? 'सक्रिय ऑपरेटर' : 'Active Operator'}</span>
             </p>
             <span className="text-xs font-semibold text-[var(--ink)]">
-              {activeOperator.name} ({activeOperator.role === 'munim' ? 'manager' : activeOperator.role})
+              {activeOperator.name} ({roleLabel(activeOperator.role)})
             </span>
           </div>
 
@@ -248,12 +259,12 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
             >
               <div className="flex items-center gap-3 min-w-0">
                 <span className="w-10 h-10 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-sm flex items-center justify-center shrink-0">
-                  O
+                  {hi ? 'मा' : 'O'}
                 </span>
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[var(--ink)]">Shop Owner</p>
+                  <p className="text-sm font-semibold text-[var(--ink)]">{hi ? 'मालिक' : 'Shop Owner'}</p>
                   <p className="text-[11px] font-medium text-[var(--ink-muted)]">
-                    Owner · Full access
+                    {hi ? 'मालिक · पूरा नियंत्रण' : 'Owner · Full access'}
                   </p>
                 </div>
               </div>
@@ -294,8 +305,8 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
                           )}
                         </p>
                         <p className="text-[11px] font-medium text-[var(--ink-muted)] capitalize">
-                          {stf.role === 'munim' ? 'Manager' : stf.role}
-                          {!stf.active ? ' · Paused' : ''}
+                          {roleLabel(stf.role)}
+                          {!stf.active ? (hi ? ' · रुका हुआ' : ' · Paused') : ''}
                         </p>
                       </div>
                     </button>
@@ -306,7 +317,7 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
                         onClick={() => openEditStaff(stf)}
                         className="min-h-[44px] px-3 rounded-full text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
                       >
-                        Edit
+                        {hi ? 'बदलें' : 'Edit'}
                       </button>
                       <button
                         type="button"
@@ -319,14 +330,14 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
                             setArmedDeleteId(stf.id);
                           }
                         }}
-                        aria-label={`Remove ${stf.name}`}
+                        aria-label={hi ? `${stf.name} को हटाएं` : `Remove ${stf.name}`}
                         className={`min-w-[44px] min-h-[44px] px-2.5 rounded-full text-xs font-semibold flex items-center justify-center active:scale-95 transition ${
                           armed
                             ? 'bg-[var(--credit-red)] text-white shadow-sm'
                             : 'text-[var(--ink-muted)] hover:text-[var(--credit-red)] hover:bg-[var(--credit-tint)]'
                         }`}
                       >
-                        {armed ? 'Delete?' : <Trash2 className="w-3.5 h-3.5" />}
+                        {armed ? (hi ? 'हटाएं?' : 'Delete?') : <Trash2 className="w-3.5 h-3.5" />}
                       </button>
                     </div>
                   </motion.div>
@@ -343,19 +354,21 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
               <span className="w-8 h-8 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center">
                 <History className="w-4 h-4" />
               </span>
-              <span className="font-tabular">Audit Trail ({filteredLogs.length})</span>
+              <span className="font-tabular">
+                {hi ? `गतिविधि रिकॉर्ड (${filteredLogs.length})` : `Audit Trail (${filteredLogs.length})`}
+              </span>
             </h3>
 
             <select
-              aria-label="Filter logs by staff"
+              aria-label={hi ? 'कर्मचारी अनुसार फ़िल्टर' : 'Filter logs by staff'}
               value={actorFilter}
               onChange={(e) => setActorFilter(e.target.value)}
               className="min-h-[40px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-xs font-semibold text-[var(--ink)] outline-none"
             >
-              <option value="all">All Operators</option>
+              <option value="all">{hi ? 'सभी ऑपरेटर' : 'All Operators'}</option>
               {actorOptions.map((nameOpt) => (
                 <option key={nameOpt} value={nameOpt}>
-                  {nameOpt}
+                  {nameOpt === 'Shop Owner' && hi ? 'मालिक' : nameOpt}
                 </option>
               ))}
             </select>
@@ -364,12 +377,12 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
           <div className="relative flex items-center gap-1 overflow-x-auto no-scrollbar rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1">
             {(
               [
-                { id: 'all', label: 'All' },
-                { id: 'ledger', label: 'Ledger' },
-                { id: 'bill', label: 'Bills' },
-                { id: 'galla', label: 'Cash' },
-                { id: 'stock', label: 'Stock' },
-                { id: 'staff', label: 'Staff' },
+                { id: 'all', label: hi ? 'सभी' : 'All' },
+                { id: 'ledger', label: hi ? 'खाताबही' : 'Ledger' },
+                { id: 'bill', label: hi ? 'बिल' : 'Bills' },
+                { id: 'galla', label: hi ? 'नकद' : 'Cash' },
+                { id: 'stock', label: hi ? 'स्टॉक' : 'Stock' },
+                { id: 'staff', label: hi ? 'स्टाफ' : 'Staff' },
               ] as const
             ).map((f) => {
               const active = actionFilter === f.id;
@@ -404,10 +417,12 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
                 <Users className="w-5 h-5" />
               </div>
               <p className="text-sm font-bold text-[var(--ink)]">
-                No activity logs recorded yet
+                {hi ? 'अभी कोई गतिविधि दर्ज नहीं है' : 'No activity logs recorded yet'}
               </p>
               <p className="text-xs text-[var(--ink-muted)]">
-                Add a ledger entry, bill, stock change, or switch operator to create an audit trail.
+                {hi
+                  ? 'खाता प्रविष्टि, बिल, स्टॉक या ऑपरेटर बदलने पर यहां रिकॉर्ड बनेगा।'
+                  : 'Add a ledger entry, bill, stock change, or switch operator to create an audit trail.'}
               </p>
             </div>
           ) : (
@@ -420,7 +435,7 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
                   <div className="min-w-0 space-y-0.5">
                     <p className="font-semibold text-[var(--ink)] leading-snug">{log.summary}</p>
                     <p className="text-[11px] text-[var(--ink-muted)] leading-snug">
-                      {log.actorName} · {log.actorRole === 'munim' ? 'Manager' : log.actorRole} ·{' '}
+                      {log.actorName === 'Shop Owner' && hi ? 'मालिक' : log.actorName} · {roleLabel(log.actorRole)} ·{' '}
                       {log.actionType.toUpperCase()}
                       {log.targetName ? ` · ${log.targetName}` : ''}
                       {typeof log.createdAt === 'string'
@@ -446,33 +461,37 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
         onClose={() => {
           if (!saving) setShowAddStaff(false);
         }}
-        title={editingStaff ? `Edit ${editingStaff.name}` : 'Add Team Member'}
-        subtitle="Role & optional 4-digit PIN"
+        title={
+          editingStaff
+            ? hi ? `${editingStaff.name} में बदलाव` : `Edit ${editingStaff.name}`
+            : hi ? 'नया साथी जोड़ें' : 'Add Team Member'
+        }
+        subtitle={hi ? 'पद व 4 अंकों का पिन' : 'Role & optional 4-digit PIN'}
         initialDetent="peek"
       >
         <div className="space-y-4">
           <div className="space-y-3">
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Full Name
+                {hi ? 'पूरा नाम' : 'Full Name'}
               </label>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Ramesh Kumar"
+                placeholder={hi ? 'रमेश कुमार' : 'Ramesh Kumar'}
                 className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
               />
             </div>
 
             <div>
-              <span className="block text-xs font-bold text-[var(--ink-muted)] mb-1">Role</span>
+              <span className="block text-xs font-bold text-[var(--ink-muted)] mb-1">{hi ? 'पद' : 'Role'}</span>
               <div className="grid grid-cols-3 gap-2">
                 {(
                   [
-                    { id: 'munim', label: 'Manager' },
-                    { id: 'cashier', label: 'Cashier' },
-                    { id: 'owner', label: 'Owner' },
+                    { id: 'munim', label: hi ? 'प्रबंधक' : 'Manager' },
+                    { id: 'cashier', label: hi ? 'कैशियर' : 'Cashier' },
+                    { id: 'owner', label: hi ? 'मालिक' : 'Owner' },
                   ] as const
                 ).map((r) => (
                   <button
@@ -493,7 +512,7 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
 
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Mobile Number (Optional)
+                {hi ? 'मोबाइल नंबर (वैकल्पिक)' : 'Mobile Number (Optional)'}
               </label>
               <input
                 type="tel"
@@ -507,7 +526,7 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
 
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                4-Digit Operator PIN (Optional)
+                {hi ? '4 अंकों का ऑपरेटर पिन (वैकल्पिक)' : '4-Digit Operator PIN (Optional)'}
               </label>
               <input
                 type="password"
@@ -515,7 +534,11 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
                 maxLength={4}
                 value={pin}
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                placeholder={editingStaff?.pinHash ? 'Enter 4 digits to update PIN' : 'e.g. 4321'}
+                placeholder={
+                  editingStaff?.pinHash
+                    ? hi ? 'पिन बदलने हेतु 4 अंक लिखें' : 'Enter 4 digits to update PIN'
+                    : hi ? 'उदा. 4321' : 'e.g. 4321'
+                }
                 className="w-full min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-tabular font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
               />
             </div>
@@ -529,7 +552,11 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
             onClick={handleSaveStaff}
             className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm tactile-key-primary disabled:opacity-60 active:scale-95 transition"
           >
-            {saving ? 'Saving...' : editingStaff ? 'Update Staff' : 'Save Staff Member'}
+            {saving
+              ? hi ? 'सहेज रहे हैं...' : 'Saving...'
+              : editingStaff
+                ? hi ? 'स्टाफ अपडेट करें' : 'Update Staff'
+                : hi ? 'स्टाफ सदस्य जोड़ें' : 'Save Staff Member'}
           </button>
         </div>
       </DetentSheetOverlay>
@@ -538,8 +565,12 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
       <DetentSheetOverlay
         open={Boolean(pendingSwitch)}
         onClose={() => setPendingSwitch(null)}
-        title={`Enter PIN for ${pendingSwitch?.name || 'Operator'}`}
-        subtitle="4-digit counter verification"
+        title={
+          hi
+            ? `${pendingSwitch?.name || 'ऑपरेटर'} का पिन दर्ज करें`
+            : `Enter PIN for ${pendingSwitch?.name || 'Operator'}`
+        }
+        subtitle={hi ? '4 अंकों की सुरक्षा पुष्टि' : '4-digit counter verification'}
         initialDetent="peek"
         allowDetentToggle={false}
       >
@@ -565,14 +596,14 @@ export const StaffAuditView: React.FC<StaffAuditViewProps> = ({
               onClick={handleVerifySwitchPin}
               className="min-h-[46px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-extrabold tactile-key-primary active:scale-95 transition"
             >
-              Switch Counter
+              {hi ? 'काउंटर बदलें' : 'Switch Counter'}
             </button>
             <button
               type="button"
               onClick={() => setPendingSwitch(null)}
               className="min-h-[46px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-bold text-[var(--ink)] active:scale-95 transition"
             >
-              Cancel
+              {hi ? 'रद्द करें' : 'Cancel'}
             </button>
           </div>
         </div>

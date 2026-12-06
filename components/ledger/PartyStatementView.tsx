@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
+  blockNonNumericKeys,
   buildReminderMessage,
   buildTieredReminderMessage,
   buildSmsUrl,
@@ -47,6 +48,7 @@ import {
   buildWhatsAppUrl,
   compressImageToDataUrl,
   formatDateHeading,
+  formatExactINR,
   formatINR,
   formatTimeOnly,
   getAppCopy,
@@ -54,6 +56,7 @@ import {
   getLocalDateKey,
   getUIStrings,
   isValidIndianMobile,
+  sanitizeAmountInput,
 } from '@/lib/i18n';
 import {
   getPersonaCapabilities,
@@ -571,19 +574,27 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
     };
     const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!SR) {
-      setCalcError('Live voice dictation is unavailable on this WebView. Please type the note.');
+      setCalcError(
+        copy.isHindi
+          ? 'इस डिवाइस पर वॉयस टाइपिंग उपलब्ध नहीं है। कृपया लिखकर दर्ज करें।'
+          : 'Live voice dictation is unavailable on this device. Please type the note.'
+      );
       return;
     }
     try {
       const rec = new SR();
-      rec.lang = 'hi-IN';
+      rec.lang = copy.isHindi ? 'hi-IN' : 'en-IN';
       rec.onresult = (ev) => {
         const spoken = ev.results?.[0]?.[0]?.transcript || '';
         if (spoken) setCalcNote((prev) => (prev ? `${prev} ${spoken}` : spoken));
       };
       rec.start();
     } catch {
-      setCalcError('Could not start voice dictation. Please type the note.');
+      setCalcError(
+        copy.isHindi
+          ? 'वॉयस टाइपिंग शुरू नहीं हो सकी। कृपया लिखकर दर्ज करें।'
+          : 'Could not start voice dictation. Please type the note.'
+      );
     }
   };
 
@@ -594,7 +605,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       const dataUrl = await compressImageToDataUrl(file);
       setCalcBillImage(dataUrl);
     } catch {
-      setCalcError('Could not process photo. Try a smaller image.');
+      setCalcError(
+        copy.isHindi
+          ? 'फ़ोटो लोड नहीं हो सकी। कृपया छोटी फ़ोटो चुनें।'
+          : 'Could not process photo. Try a smaller image.'
+      );
     }
   };
 
@@ -610,6 +625,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       transactions,
       openingBalance: openingBalance || 0,
       fyLabel: fyLabel || 'All Time',
+      hi: copy.isHindi,
     });
     const slug = account.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'party';
     const res = await saveAndShareDocument({
@@ -617,12 +633,14 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       content: htmlContent,
       isBase64: false,
       mimeType: 'text/html',
-      title: `${account.name} Interactive Statement`,
-      text: `Self-contained HTML statement for ${account.name}`,
+      title: copy.isHindi ? `${account.name} का डिजिटल खाता विवरण` : `${account.name} Interactive Statement`,
+      text: copy.isHindi ? `${account.name} का खाता विवरण` : `Self-contained HTML statement for ${account.name}`,
     });
     dispatchIslandToast({
       kind: res.success ? 'added' : 'error',
-      title: res.success ? 'Interactive HTML Statement saved' : (res.error || 'Failed to save HTML'),
+      title: res.success
+        ? (copy.isHindi ? 'HTML खाता विवरण सहेजा गया' : 'Interactive HTML Statement saved')
+        : (res.error || (copy.isHindi ? 'HTML सहेजने में विफल' : 'Failed to save HTML')),
     });
   };
 
@@ -784,10 +802,10 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 {account.name}
               </h2>
               <p className="text-[11px] font-semibold text-[var(--brand-accent)] truncate">
-                View Profile
+                {copy.isHindi ? 'प्रोफ़ाइल देखें' : 'View Profile'}
                 {account.tag && account.tag !== 'regular' ? ` · ${account.tag.toUpperCase()}` : ''}
-                {account.creditLimit ? ` · Limit ₹${account.creditLimit.toLocaleString('en-IN')}` : ''}
-                {account.promiseDate ? ` · Promise ${account.promiseDate}` : ''}
+                {account.creditLimit ? ` · ${copy.isHindi ? 'सीमा' : 'Limit'} ${formatExactINR(account.creditLimit)}` : ''}
+                {account.promiseDate ? ` · ${copy.isHindi ? 'वादा' : 'Promise'} ${account.promiseDate}` : ''}
               </p>
             </button>
           </div>
@@ -806,8 +824,8 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   setVyaajDays(String(estDays));
                   setShowVyaajModal(true);
                 }}
-                aria-label="Interest Calculator"
-                title="Calculate Monthly Vyaaj (Interest)"
+                aria-label={copy.isHindi ? 'ब्याज कैलकुलेटर' : 'Interest Calculator'}
+                title={copy.isHindi ? 'मासिक ब्याज कैलकुलेटर' : 'Calculate Monthly Interest'}
                 className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
               >
                 <Calculator className="w-4 h-4" />
@@ -821,12 +839,15 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   business,
                   account,
                   transactions,
-                  fyLabel: fyLabel || 'All Time',
+                  fyLabel: fyLabel || (copy.isHindi ? 'सभी वर्ष' : 'All Time'),
                   openingBalance: openingBalance || 0,
                   generatedDate: getLocalDateKey(),
                 });
                 if (!pdfBase64) {
-                  dispatchIslandToast({ kind: 'error', title: 'Could not create PDF' });
+                  dispatchIslandToast({
+                    kind: 'error',
+                    title: copy.isHindi ? 'PDF नहीं बन सका' : 'Could not create PDF',
+                  });
                   return;
                 }
                 const slug = account.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'party';
@@ -835,18 +856,20 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   content: pdfBase64,
                   isBase64: true,
                   mimeType: 'application/pdf',
-                  title: `${account.name} Statement`,
-                  text: `Ledger statement for ${account.name} (${fyLabel || 'All Time'})`,
+                  title: copy.isHindi ? `${account.name} का खाता विवरण` : `${account.name} Statement`,
+                  text: copy.isHindi
+                    ? `${account.name} का खाता लेज़र (${fyLabel || 'सभी वर्ष'})`
+                    : `Ledger statement for ${account.name} (${fyLabel || 'All Time'})`,
                 });
                 dispatchIslandToast({
                   kind: res.success ? 'added' : 'error',
                   title: res.success
-                    ? 'Standard PDF statement saved'
-                    : res.error || 'Could not export PDF statement',
+                    ? (copy.isHindi ? 'PDF खाता विवरण सहेजा गया' : 'Standard PDF statement saved')
+                    : res.error || (copy.isHindi ? 'PDF निर्यात करने में विफल' : 'Could not export PDF statement'),
                 });
               }}
-              aria-label="Download PDF Statement"
-              title="Download Standard A4 PDF Statement"
+              aria-label={copy.isHindi ? 'PDF स्टेटमेंट डाउनलोड करें' : 'Download PDF Statement'}
+              title={copy.isHindi ? 'A4 PDF स्टेटमेंट डाउनलोड करें' : 'Download Standard A4 PDF Statement'}
               className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
             >
               <FileText className="w-4 h-4" />
@@ -854,8 +877,8 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             <button
               type="button"
               onClick={() => void handlePrintThermalPartyStatement()}
-              aria-label="Print 58mm Thermal Slip"
-              title="Print 58mm Thermal Slip via Bluetooth"
+              aria-label={copy.isHindi ? '58mm थर्मल रसीद प्रिंट करें' : 'Print 58mm Thermal Slip'}
+              title={copy.isHindi ? 'ब्लूटूथ से 58mm थर्मल रसीद प्रिंट करें' : 'Print 58mm Thermal Slip via Bluetooth'}
               className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
             >
               <Printer className="w-4 h-4" />
@@ -863,8 +886,8 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             <button
               type="button"
               onClick={() => void handleExportReadOnlyHtml()}
-              aria-label="Export Interactive HTML Statement"
-              title="Export Standalone Interactive HTML Statement"
+              aria-label={copy.isHindi ? 'डिजिटल HTML स्टेटमेंट निर्यात करें' : 'Export Interactive HTML Statement'}
+              title={copy.isHindi ? 'इंटरएक्टिव HTML स्टेटमेंट निर्यात करें' : 'Export Standalone Interactive HTML Statement'}
               className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
             >
               <Globe className="w-4 h-4" />
@@ -873,8 +896,8 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               <button
                 type="button"
                 onClick={() => void handleExportLegalDemandNotice()}
-                aria-label="15-Day Statutory Legal Demand Notice"
-                title="15-Day Statutory Legal Demand Notice PDF"
+                aria-label={copy.isHindi ? '15-दिन कानूनी नोटिस' : '15-Day Statutory Legal Demand Notice'}
+                title={copy.isHindi ? '15-दिन कानूनी मांग नोटिस PDF' : '15-Day Statutory Legal Demand Notice PDF'}
                 className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--credit-red)] hover:bg-[var(--credit-tint)] active:scale-95 transition"
               >
                 <Scale className="w-4 h-4" />
@@ -890,6 +913,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   balance: account.balance,
                   workspaceName: workspaceDisplayName,
                   upiId: business.upiId,
+                  hi: copy.isHindi,
                 });
                 const ok = await copyTextNatively(text);
                 if (ok) {
@@ -897,8 +921,8 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   setTimeout(() => setSummaryCopied(false), 2000);
                 }
               }}
-              aria-label="Copy Statement Summary"
-              title="Copy Party Summary"
+              aria-label={copy.isHindi ? 'खाता सारांश कॉपी करें' : 'Copy Statement Summary'}
+              title={copy.isHindi ? 'खाता सारांश कॉपी करें' : 'Copy Party Summary'}
               className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
             >
               {summaryCopied ? (
@@ -913,7 +937,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 haptics.tap();
                 setSearchOpen((v) => !v);
               }}
-              aria-label="Search entries"
+              aria-label={copy.isHindi ? 'लेन-देन खोजें' : 'Search entries'}
               className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
             >
               <Search className="w-4 h-4" />
@@ -931,11 +955,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                     haptics.tap();
                     onOpenParchiScanner();
                   }}
-                  aria-label="Scan Receipt"
+                  aria-label={copy.isHindi ? 'रसीद स्कैन' : 'Scan Receipt'}
                   className="min-h-[32px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 hover:bg-[var(--brand-tint)] active:scale-95 transition"
                 >
                   <Camera className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
-                  <span>Scan Receipt</span>
+                  <span>{copy.isHindi ? 'रसीद स्कैन' : 'Scan Receipt'}</span>
                 </button>
               )}
               {onToggleHideBalance && (
@@ -945,11 +969,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                     haptics.tap();
                     onToggleHideBalance();
                   }}
-                  aria-label={hideBalance ? 'Show balances' : 'Hide balances'}
+                  aria-label={hideBalance ? (copy.isHindi ? 'रकम दिखाएं' : 'Show balances') : (copy.isHindi ? 'रकम छिपाएं' : 'Hide balances')}
                   className="min-h-[32px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 hover:bg-[var(--brand-tint)] active:scale-95 transition"
                 >
                   {hideBalance ? <EyeOff className="w-3.5 h-3.5 text-[var(--ink-muted)]" /> : <Eye className="w-3.5 h-3.5 text-[var(--ink-muted)]" />}
-                  <span>{hideBalance ? 'Show ₹' : 'Hide ₹'}</span>
+                  <span>{hideBalance ? (copy.isHindi ? 'रकम दिखाएं' : 'Show ₹') : (copy.isHindi ? 'रकम छिपाएं' : 'Hide ₹')}</span>
                 </button>
               )}
             </div>
@@ -969,11 +993,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 className="min-h-[32px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold text-[var(--ink)] inline-flex items-center gap-1 hover:bg-[var(--brand-tint)] active:scale-95 transition"
               >
                 <Calculator className="w-3 h-3 text-[var(--ink-muted)]" />
-                <span>
-                  {capabilities.focus === 'personal' || capabilities.focus === 'mandi'
-                    ? 'Interest'
-                    : 'Vyaaj'}
-                </span>
+                <span>{copy.isHindi ? 'ब्याज' : 'Interest'}</span>
               </button>
             )}
           </div>
@@ -986,7 +1006,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
           <span className="flex items-center gap-1.5">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>
-              Credit Limit of ₹{account.creditLimit.toLocaleString('en-IN')} Exceeded by ₹{(account.balance - account.creditLimit).toLocaleString('en-IN')}!
+              Credit Limit of {formatExactINR(account.creditLimit)} Exceeded by {formatExactINR(account.balance - account.creditLimit)}!
             </span>
           </span>
         </div>
@@ -1509,7 +1529,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
         onClose={() => {
           if (!profileSaving) setShowProfileDrawer(false);
         }}
-        title="Party Profile"
+        title={copy.isHindi ? 'पार्टी प्रोफ़ाइल' : 'Party Profile'}
         subtitle={account.name}
         initialDetent="full"
       >
@@ -1517,7 +1537,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
           <div className="space-y-3">
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Name
+                {copy.isHindi ? 'नाम' : 'Name'}
               </label>
               <input
                 type="text"
@@ -1528,7 +1548,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             </div>
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Mobile Number
+                {copy.isHindi ? 'मोबाइल नंबर' : 'Mobile Number'}
               </label>
               <input
                 type="tel"
@@ -1545,7 +1565,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Due Date
+                  {copy.isHindi ? 'अंतिम तिथि' : 'Due Date'}
                 </label>
                 <input
                   type="date"
@@ -1555,13 +1575,13 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 />
                 <div className="flex items-center gap-1 mt-1.5 overflow-x-auto no-scrollbar">
                   {[
-                    { label: 'Today', days: 0 },
+                    { label: copy.isHindi ? 'आज' : 'Today', days: 0 },
                     { label: '+7d', days: 7 },
                     { label: '+15d', days: 15 },
                     { label: '+30d', days: 30 },
                   ].map((preset) => (
                     <button
-                      key={preset.label}
+                      key={preset.days}
                       type="button"
                       onClick={() => {
                         haptics.tap();
@@ -1581,14 +1601,14 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                       }}
                       className="min-h-[26px] px-1.5 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
                     >
-                      Clear
+                      {copy.isHindi ? 'हटाएं' : 'Clear'}
                     </button>
                   )}
                 </div>
               </div>
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Promise-to-Pay Date
+                  {copy.isHindi ? 'भुगतान वादा तिथि' : 'Promise-to-Pay Date'}
                 </label>
                 <input
                   type="date"
@@ -1598,12 +1618,12 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 />
                 <div className="flex items-center gap-1 mt-1.5 overflow-x-auto no-scrollbar">
                   {[
-                    { label: 'Today', days: 0 },
+                    { label: copy.isHindi ? 'आज' : 'Today', days: 0 },
                     { label: '+7d', days: 7 },
                     { label: '+15d', days: 15 },
                   ].map((preset) => (
                     <button
-                      key={preset.label}
+                      key={preset.days}
                       type="button"
                       onClick={() => {
                         haptics.tap();
@@ -1623,7 +1643,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                       }}
                       className="min-h-[26px] px-1.5 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
                     >
-                      Clear
+                      {copy.isHindi ? 'हटाएं' : 'Clear'}
                     </button>
                   )}
                 </div>
@@ -1631,29 +1651,31 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             </div>
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Credit Limit (₹ Optional)
+                {copy.isHindi ? 'उधार सीमा (₹ वैकल्पिक)' : 'Credit Limit (₹ Optional)'}
               </label>
               <input
                 type="number"
                 min="0"
+                inputMode="decimal"
+                onKeyDown={blockNonNumericKeys}
                 value={editCreditLimit}
-                onChange={(e) => setEditCreditLimit(e.target.value)}
-                placeholder="e.g. 5000 (0 = No Limit)"
+                onChange={(e) => setEditCreditLimit(sanitizeAmountInput(e.target.value, 10, 0))}
+                placeholder={copy.isHindi ? 'उदा. 5000 (0 = असीमित)' : 'e.g. 5000 (0 = No Limit)'}
                 className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-base font-bold font-tabular text-[var(--ink)] outline-none"
               />
             </div>
 
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1.5">
-                Party Tag
+                {copy.isHindi ? 'पार्टी टैग' : 'Party Tag'}
               </label>
               <div className="grid grid-cols-4 gap-1.5">
                 {(
                   [
-                    { id: 'regular', label: 'Regular' },
-                    { id: 'vip', label: 'VIP' },
-                    { id: 'slow', label: 'Slow' },
-                    { id: 'blocked', label: 'Blocked' },
+                    { id: 'regular', label: copy.isHindi ? 'नियमित' : 'Regular' },
+                    { id: 'vip', label: copy.isHindi ? 'वीआईपी' : 'VIP' },
+                    { id: 'slow', label: copy.isHindi ? 'धीमा' : 'Slow' },
+                    { id: 'blocked', label: copy.isHindi ? 'रोका गया' : 'Blocked' },
                   ] as const
                 ).map((tg) => (
                   <button
@@ -1686,7 +1708,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             onClick={async () => {
               setProfileError('');
               if (editPhone && !isValidIndianMobile(editPhone)) {
-                setProfileError('Enter a valid 10-digit Indian mobile number.');
+                setProfileError(
+                  copy.isHindi
+                    ? 'मान्य 10 अंकों का मोबाइल नंबर दर्ज करें।'
+                    : 'Enter a valid 10-digit Indian mobile number.'
+                );
                 return;
               }
               setProfileSaving(true);
@@ -1702,7 +1728,9 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 setShowProfileDrawer(false);
               } catch (err) {
                 setProfileError(
-                  err instanceof Error ? err.message : 'Failed to save party profile.'
+                  err instanceof Error
+                    ? err.message
+                    : (copy.isHindi ? 'पार्टी प्रोफ़ाइल सहेजने में विफल।' : 'Failed to save party profile.')
                 );
               } finally {
                 setProfileSaving(false);
@@ -1710,14 +1738,14 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             }}
             className="w-full min-h-[48px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold disabled:opacity-60 shadow-md active:scale-95 transition"
           >
-            {profileSaving ? 'Saving...' : 'Save Changes'}
+            {profileSaving ? (copy.isHindi ? 'सहेज रहे हैं...' : 'Saving...') : (copy.isHindi ? 'बदलाव सहेजें' : 'Save Changes')}
           </button>
 
           {onMergeAccount && allAccounts.filter((a) => a.id !== account.id).length > 0 && (
             <div className="pt-2 border-t border-[var(--glass-border)] space-y-2">
               <p className="text-xs font-bold text-[var(--ink-muted)] flex items-center gap-1.5">
                 <Merge className="w-3.5 h-3.5" />
-                <span>Merge Duplicate Party</span>
+                <span>{copy.isHindi ? 'दोहरी पार्टी का मिलान करें' : 'Merge Duplicate Party'}</span>
               </p>
               <div className="flex gap-2">
                 <select
@@ -1725,7 +1753,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   onChange={(e) => setMergeTargetId(e.target.value)}
                   className="flex-1 min-h-[44px] rounded-xl bg-[var(--app-bg)] px-3 text-base font-bold text-[var(--ink)] outline-none"
                 >
-                  <option value="">Select destination party...</option>
+                  <option value="">{copy.isHindi ? 'मुख्य पार्टी चुनें...' : 'Select destination party...'}</option>
                   {allAccounts
                     .filter((a) => a.id !== account.id)
                     .map((other) => (
@@ -1747,7 +1775,9 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                       setShowProfileDrawer(false);
                     } catch (err) {
                       setProfileError(
-                        err instanceof Error ? err.message : 'Failed to merge parties.'
+                        err instanceof Error
+                          ? err.message
+                          : (copy.isHindi ? 'पार्टियों का मिलान करने में विफल।' : 'Failed to merge parties.')
                       );
                     } finally {
                       setMergeBusy(false);
@@ -1755,7 +1785,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   }}
                   className="min-h-[44px] px-3.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-extrabold text-[var(--ink)] disabled:opacity-40 active:scale-95 transition"
                 >
-                  {mergeBusy ? 'Merging...' : 'Merge'}
+                  {mergeBusy ? (copy.isHindi ? 'मिलान हो रहा है...' : 'Merging...') : (copy.isHindi ? 'मिलान करें' : 'Merge')}
                 </button>
               </div>
             </div>
@@ -1768,12 +1798,14 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 onClick={() => setConfirmDeleteCustomer(true)}
                 className="w-full min-h-[44px] rounded-2xl text-sm font-bold text-[var(--credit-red)] hover:bg-[var(--credit-tint)] active:scale-95 transition"
               >
-                Delete Party &amp; Ledger
+                {copy.isHindi ? 'पार्टी और खाता हटाएं' : 'Delete Party & Ledger'}
               </button>
             ) : (
               <div className="space-y-2">
                 <p className="text-xs font-bold text-[var(--credit-red)] text-center">
-                  Permanently delete {account.name} and all entries?
+                  {copy.isHindi
+                    ? `क्या ${account.name} और सभी प्रविष्टियां स्थायी रूप से हटाएं?`
+                    : `Permanently delete ${account.name} and all entries?`}
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -1786,21 +1818,23 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                         await onDeleteAccount();
                       } catch (err) {
                         setProfileError(
-                          err instanceof Error ? err.message : 'Failed to delete party.'
+                          err instanceof Error
+                            ? err.message
+                            : (copy.isHindi ? 'पार्टी हटाने में विफल।' : 'Failed to delete party.')
                         );
                         setProfileSaving(false);
                       }
                     }}
                     className="min-h-[44px] rounded-2xl bg-[var(--credit-red)] text-white text-sm font-bold disabled:opacity-60 active:scale-95 transition"
                   >
-                    {profileSaving ? 'Deleting...' : 'Yes, Delete'}
+                    {profileSaving ? (copy.isHindi ? 'हटा रहे हैं...' : 'Deleting...') : (copy.isHindi ? 'हां, हटाएं' : 'Yes, Delete')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteCustomer(false)}
                     className="min-h-[44px] rounded-2xl bg-[var(--app-bg)] text-sm font-bold text-[var(--ink)] active:scale-95 transition"
                   >
-                    Cancel
+                    {copy.isHindi ? 'रद्द करें' : 'Cancel'}
                   </button>
                 </div>
               </div>
@@ -1813,7 +1847,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       <DetentSheetOverlay
         open={showQrModal}
         onClose={() => setShowQrModal(false)}
-        title="Collect via UPI QR"
+        title={copy.isHindi ? 'UPI QR से भुगतान लें' : 'Collect via UPI QR'}
         subtitle={account.name}
         initialDetent="peek"
         allowDetentToggle={false}
@@ -1822,13 +1856,13 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
           <p className="text-xs text-[var(--ink-muted)]">
             {business.upiId
               ? `UPI ID: ${business.upiId}`
-              : 'Set your real UPI ID in Settings for live payments'}
+              : (copy.isHindi ? 'सेटिंग्स में अपना UPI ID दर्ज करें' : 'Set your real UPI ID in Settings for live payments')}
           </p>
           <div className="mx-auto w-fit p-4 bg-white rounded-3xl shadow-md">
             <QRCodeSVG value={upiUri} size={180} />
           </div>
           <p className="font-display text-xl font-extrabold font-tabular text-[var(--brand-accent)]">
-            {account.balance > 0 ? formatINR(account.balance) : 'Any Amount'}
+            {account.balance > 0 ? formatINR(account.balance) : (copy.isHindi ? 'कोई भी राशि' : 'Any Amount')}
           </p>
           <button
             type="button"
@@ -1911,12 +1945,12 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               />
               <div className="flex items-center gap-1 mt-1.5 overflow-x-auto no-scrollbar">
                 {[
-                  { label: 'Today', days: 0 },
+                  { label: copy.isHindi ? 'आज' : 'Today', days: 0 },
                   { label: '+7d', days: 7 },
                   { label: '+15d', days: 15 },
                 ].map((preset) => (
                   <button
-                    key={preset.label}
+                    key={preset.days}
                     type="button"
                     onClick={() => {
                       haptics.tap();
@@ -1936,20 +1970,20 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                     }}
                     className="min-h-[26px] px-1.5 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
                   >
-                    Clear
+                    {copy.isHindi ? 'हटाएं' : 'Clear'}
                   </button>
                 )}
               </div>
             </div>
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Promise Note (Optional)
+                {copy.isHindi ? 'वादा नोट (वैकल्पिक)' : 'Promise Note (Optional)'}
               </label>
               <input
                 type="text"
                 value={editPromiseNote}
                 onChange={(e) => setEditPromiseNote(e.target.value)}
-                placeholder="e.g. Kal shaam ko UPI karega"
+                placeholder={copy.isHindi ? 'उदा. कल शाम को भुगतान करेंगे' : 'e.g. Will pay tomorrow evening'}
                 className="w-full min-h-[46px] rounded-2xl bg-[var(--app-bg)] px-3.5 text-base text-[var(--ink)]"
               />
             </div>
@@ -1970,14 +2004,18 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   });
                   setShowDueModal(false);
                 } catch (err) {
-                  setDueError(err instanceof Error ? err.message : 'Failed to save dates.');
+                  setDueError(
+                    err instanceof Error
+                      ? err.message
+                      : (copy.isHindi ? 'तारीख सहेजने में विफल।' : 'Failed to save dates.')
+                  );
                 } finally {
                   setDueSaving(false);
                 }
               }}
               className="min-h-[46px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-bold disabled:opacity-60 active:scale-95 transition"
             >
-              {dueSaving ? 'Saving...' : 'Save Dates'}
+              {dueSaving ? (copy.isHindi ? 'सहेज रहे हैं...' : 'Saving...') : (copy.isHindi ? 'तारीख सहेजें' : 'Save Dates')}
             </button>
             <button
               type="button"
@@ -1985,19 +2023,19 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               onClick={() => setShowDueModal(false)}
               className="min-h-[46px] rounded-2xl bg-[var(--app-bg)] text-[var(--ink)] font-bold active:scale-95 transition"
             >
-              Cancel
+              {copy.isHindi ? 'रद्द करें' : 'Cancel'}
             </button>
           </div>
         </div>
       </DetentSheetOverlay>
 
-      {/* Vyaaj (Monthly Simple Interest) Calculator Detent Sheet */}
+      {/* Interest Calculator Detent Sheet */}
       <DetentSheetOverlay
         open={showVyaajModal}
         onClose={() => {
           if (!vyaajPosting) setShowVyaajModal(false);
         }}
-        title="Vyaaj (Interest) Calculator"
+        title={copy.isHindi ? 'ब्याज कैलकुलेटर' : 'Interest Calculator'}
         subtitle={account.name}
         initialDetent="peek"
       >
@@ -2013,17 +2051,21 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
             <div className="space-y-4 pb-safe">
               <div className="rounded-2xl bg-[var(--app-bg)] p-3.5 space-y-1.5 font-tabular">
                 <div className="flex justify-between text-xs text-[var(--ink-muted)]">
-                  <span>Principal Due</span>
+                  <span>{copy.isHindi ? 'मूलधन बकाया' : 'Principal Due'}</span>
                   <span className="font-bold text-[var(--ink)]">{formatINR(res.principal)}</span>
                 </div>
                 <div className="flex justify-between text-xs text-[var(--ink-muted)]">
-                  <span>Interest ({res.monthsElapsed} mo @ {res.monthlyRatePct}%/mo)</span>
+                  <span>
+                    {copy.isHindi
+                      ? `ब्याज (${res.monthsElapsed} माह @ ${res.monthlyRatePct}%/माह)`
+                      : `Interest (${res.monthsElapsed} mo @ ${res.monthlyRatePct}%/mo)`}
+                  </span>
                   <span className="font-bold text-[var(--credit-red)]">
                     +{formatINR(res.interestAmount)}
                   </span>
                 </div>
                 <div className="flex justify-between text-base font-extrabold border-t border-[var(--glass-border)] pt-1.5">
-                  <span>Total Payable</span>
+                  <span>{copy.isHindi ? 'कुल देय' : 'Total Payable'}</span>
                   <span className="text-[var(--ink)]">{formatINR(res.totalPayable)}</span>
                 </div>
               </div>
@@ -2031,7 +2073,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    Monthly Rate (% / mo)
+                    {copy.isHindi ? 'मासिक दर (% / माह)' : 'Monthly Rate (% / mo)'}
                   </label>
                   <input
                     type="number"
@@ -2045,7 +2087,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    Elapsed Days
+                    {copy.isHindi ? 'बीते दिन' : 'Elapsed Days'}
                   </label>
                   <input
                     type="number"
@@ -2088,7 +2130,9 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                     await onAddTransaction({
                       direction: 'given',
                       amount: res.interestAmount,
-                      note: `Vyaaj (${res.monthlyRatePct}%/mo × ${res.daysElapsed}d)`,
+                      note: copy.isHindi
+                        ? `ब्याज (${res.monthlyRatePct}%/माह × ${res.daysElapsed} दिन)`
+                        : `Interest (${res.monthlyRatePct}%/mo × ${res.daysElapsed}d)`,
                       billDate: new Date().toISOString(),
                       billImage: '',
                     });
@@ -2101,8 +2145,10 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 className="w-full min-h-[48px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm disabled:opacity-50 active:scale-95 transition"
               >
                 {vyaajPosting
-                  ? 'Posting...'
-                  : `Post ${formatINR(res.interestAmount)} Interest as Credit`}
+                  ? (copy.isHindi ? 'जोड़ रहे हैं...' : 'Posting...')
+                  : (copy.isHindi
+                      ? `${formatINR(res.interestAmount)} ब्याज खाते में जोड़ें`
+                      : `Post ${formatINR(res.interestAmount)} Interest as Credit`)}
               </button>
             </div>
           );
@@ -2146,7 +2192,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                               setCalcInputFocused(false);
                               setCalcDirection(null);
                             }}
-                            aria-label="Back to ledger"
+                            aria-label={copy.isHindi ? 'खाते पर वापस' : 'Back to ledger'}
                             className="min-w-[44px] min-h-[44px] rounded-full ios-liquid-glass-regular flex items-center justify-center shrink-0 active:scale-[0.965] transition"
                           >
                             <ArrowLeft className="w-5 h-5" strokeWidth={1.6} />
@@ -2156,7 +2202,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                           </div>
                           <div className="min-w-0">
                             <h2 className="font-display text-base font-extrabold text-[var(--ink)] leading-tight truncate">
-                              {editingTx ? `Edit · ${account.name}` : account.name}
+                              {editingTx ? `${copy.isHindi ? 'संशोधन' : 'Edit'} · ${account.name}` : account.name}
                             </h2>
                             <p
                               className={`text-xs font-bold font-tabular truncate ${
@@ -2165,8 +2211,10 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                                   : 'text-[var(--debit-green)]'
                               }`}
                             >
-                              {calcDirection === 'given' ? 'You Gave' : 'You Got'} ·{' '}
-                              {hideBalance ? '₹••••' : formatINR(absBal)} {balLabel}
+                              {calcDirection === 'given'
+                                ? (copy.isHindi ? 'दिए' : 'You Gave')
+                                : (copy.isHindi ? 'मिले' : 'You Got')}{' '}
+                              · {hideBalance ? '₹••••' : formatINR(absBal)} {balLabel}
                             </p>
                           </div>
                         </div>
@@ -2188,7 +2236,9 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                                     : 'liquid-glass text-[var(--ink)]'
                                 }`}
                               >
-                                {d === 'given' ? 'You Gave' : 'You Got'}
+                                {d === 'given'
+                                  ? (copy.isHindi ? 'दिए' : 'You Gave')
+                                  : (copy.isHindi ? 'मिले' : 'You Got')}
                               </button>
                             ))}
                           </div>
@@ -2220,8 +2270,9 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                           <p className="inline-flex items-center gap-1.5 text-xs font-bold font-tabular text-[var(--alert-amber)] bg-[var(--alert-tint)] rounded-2xl px-3.5 py-1.5 shadow-xs">
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                             <span>
-                              Limit {formatINR(calcLimitWarning.limit)} exceeded by{' '}
-                              {formatINR(calcLimitWarning.excess)}
+                              {copy.isHindi
+                                ? `सीमा ${formatINR(calcLimitWarning.limit)} से ${formatINR(calcLimitWarning.excess)} अधिक`
+                                : `Limit ${formatINR(calcLimitWarning.limit)} exceeded by ${formatINR(calcLimitWarning.excess)}`}
                             </span>
                           </p>
                         )}
@@ -2232,7 +2283,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                             calcNumericAmount,
                             editingTx
                           );
-                          const projLabel = formatProjectedBalanceLabel(proj);
+                          const projLabel = formatProjectedBalanceLabel(proj, copy.isHindi);
                           return (
                             <div className="flex items-center justify-center pt-0.5">
                               <span
@@ -2244,7 +2295,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                                       : 'bg-[var(--debit-tint)] text-[var(--debit-green)]'
                                 }`}
                               >
-                                <span>Projected:</span>
+                                <span>{copy.isHindi ? 'अनुमानित:' : 'Projected:'}</span>
                                 <span className="font-extrabold">{projLabel.label}</span>
                               </span>
                             </div>
@@ -2263,14 +2314,14 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                               onFocus={() => setCalcInputFocused(true)}
                               onBlur={() => setCalcInputFocused(false)}
                               onChange={(e) => setCalcNote(e.target.value)}
-                              placeholder="Add note (optional)"
+                              placeholder={copy.isHindi ? 'विवरण जोड़ें (वैकल्पिक)' : 'Add note (optional)'}
                               className="w-full bg-transparent text-base font-medium text-[var(--ink)] outline-none pr-8"
                             />
                             {calcNote && (
                               <button
                                 type="button"
                                 onClick={() => setCalcNote('')}
-                                aria-label="Clear note"
+                                aria-label={copy.isHindi ? 'नोट हटाएं' : 'Clear note'}
                                 className="absolute right-0 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] flex items-center justify-center hover:text-[var(--ink)]"
                               >
                                 <X className="w-3.5 h-3.5" />
@@ -2280,7 +2331,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                           <button
                             type="button"
                             onClick={handleDictateNote}
-                            aria-label="Speak note"
+                            aria-label={copy.isHindi ? 'बोलकर नोट दर्ज करें' : 'Speak note'}
                             className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--brand-accent)] hover:bg-[var(--brand-tint)] active:scale-95 transition shrink-0"
                           >
                             <Mic className="w-4 h-4" />
@@ -2291,7 +2342,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                           <label className="flex items-center justify-between gap-2 rounded-2xl liquid-glass px-3.5 min-h-[46px] text-xs font-bold text-[var(--ink)] cursor-pointer min-w-0">
                             <span className="inline-flex items-center gap-1.5 shrink-0">
                               <Calendar className="w-4 h-4 text-[var(--brand-accent)]" />
-                              <span>Date</span>
+                              <span>{copy.isHindi ? 'तारीख' : 'Date'}</span>
                             </span>
                             <input
                               type="date"
@@ -2310,7 +2361,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                           >
                             <span className="inline-flex items-center gap-1.5">
                               <Camera className="w-4 h-4 text-[var(--brand-accent)]" />
-                              <span>{calcBillImage ? 'Photo Added ✓' : 'Add Photo'}</span>
+                              <span>{calcBillImage ? (copy.isHindi ? 'फ़ोटो जोड़ी गई ✓' : 'Photo Added ✓') : (copy.isHindi ? 'फ़ोटो जोड़ें' : 'Add Photo')}</span>
                             </span>
                             <span className="text-[var(--brand-accent)] text-base leading-none">+</span>
                           </button>
@@ -2326,13 +2377,13 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                         {!editingTx && capabilities.showGalla && (
                           <div className="flex items-center justify-between gap-2 rounded-2xl liquid-glass px-3.5 py-2">
                             <span className="text-[11px] font-bold text-[var(--ink-muted)]">
-                              Sync to Cashbook
+                              {copy.isHindi ? 'रोकड़ बही में सिंक करें' : 'Sync to Cashbook'}
                             </span>
                             <div className="flex items-center gap-1.5">
                               {(
                                 [
-                                  { id: null, label: 'Off' },
-                                  { id: 'cash', label: 'Cash' },
+                                  { id: null, label: copy.isHindi ? 'बंद' : 'Off' },
+                                  { id: 'cash', label: copy.isHindi ? 'नकद' : 'Cash' },
                                   { id: 'upi', label: 'UPI' },
                                 ] as const
                               ).map((opt) => (
@@ -2366,11 +2417,9 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                             className="rounded-2xl bg-[var(--alert-tint)] px-3.5 py-2.5 flex items-center justify-between gap-2"
                           >
                             <p className="text-xs font-semibold text-[var(--alert-amber)] leading-snug">
-                              Similar {formatINR(calcDuplicateWarn.amount)} entry recorded{' '}
-                              {calcDuplicateWarn.minutesAgo === 0
-                                ? 'just now'
-                                : `${calcDuplicateWarn.minutesAgo}m ago`}
-                              . Save again?
+                              {copy.isHindi
+                                ? `${formatINR(calcDuplicateWarn.amount)} की ऐसी ही प्रविष्टि ${calcDuplicateWarn.minutesAgo === 0 ? 'अभी' : `${calcDuplicateWarn.minutesAgo} मि. पहले`} दर्ज हुई थी। क्या फिर से सहेजना है?`
+                                : `Similar ${formatINR(calcDuplicateWarn.amount)} entry recorded ${calcDuplicateWarn.minutesAgo === 0 ? 'just now' : `${calcDuplicateWarn.minutesAgo}m ago`}. Save again?`}
                             </p>
                             <button
                               type="button"
@@ -2378,7 +2427,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                               onClick={() => void handleConfirmCalc(true)}
                               className="min-h-[36px] px-3 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold shrink-0 active:scale-95 transition"
                             >
-                              Save Anyway
+                              {copy.isHindi ? 'फिर भी सहेजें' : 'Save Anyway'}
                             </button>
                           </div>
                         )}
@@ -2395,7 +2444,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                               className="min-h-[52px] px-4 rounded-2xl liquid-glass text-sm font-bold text-[var(--ink)] inline-flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition"
                             >
                               <FileText className="w-4 h-4 text-[var(--brand-accent)]" />
-                              <span>Create Bill</span>
+                              <span>{copy.isHindi ? 'बिल बनाएं' : 'Create Bill'}</span>
                             </button>
                           )}
                           <button
@@ -2408,7 +2457,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                             className="flex-1 min-h-[52px] rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] disabled:opacity-60 text-[var(--brand-fg)] font-extrabold text-base flex items-center justify-center gap-2 tactile-key-primary active:scale-95 transition"
                           >
                             <Check className="w-5 h-5" />
-                            <span>{calcSaving ? 'Saving...' : 'Confirm'}</span>
+                            <span>{calcSaving ? (copy.isHindi ? 'सहेज रहे हैं...' : 'Saving...') : (copy.isHindi ? 'पुष्टि करें' : 'Confirm')}</span>
                           </button>
                         </div>
                       </div>
@@ -2476,7 +2525,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                           }}
                           className="mt-2 w-full min-h-[42px] rounded-2xl liquid-glass text-xs font-bold text-[var(--brand-accent)] shrink-0"
                         >
-                          Done typing · Show ₹ Keypad
+                          {copy.isHindi ? 'टाइपिंग पूरी हुई · ₹ कीपैड दिखाएं' : 'Done typing · Show ₹ Keypad'}
                         </button>
                       )}
                     </motion.div>
@@ -2547,14 +2596,14 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                       {/* Tier Selector */}
                       <div className="space-y-1.5">
                         <label className="block text-xs font-bold text-[var(--ink-muted)]">
-                          Tone / शिष्टाचार स्तर
+                          {copy.isHindi ? 'तकादा लहजा' : 'Reminder Tone'}
                         </label>
                         <div className="grid grid-cols-3 gap-1.5">
                           {(
                             [
-                              { id: 'friendly', label: 'Friendly' },
-                              { id: 'gentle', label: 'Gentle' },
-                              { id: 'firm', label: 'Firm' },
+                              { id: 'friendly', label: copy.isHindi ? 'विनम्र' : 'Friendly' },
+                              { id: 'gentle', label: copy.isHindi ? 'सामान्य' : 'Gentle' },
+                              { id: 'firm', label: copy.isHindi ? 'सख्त' : 'Firm' },
                             ] as const
                           ).map((tier) => (
                             <button
@@ -2566,8 +2615,8 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                               }}
                               className={`min-h-[40px] px-2 rounded-xl text-[11px] font-bold transition border ${
                                 reminderTier === tier.id
-                                  ? 'bg-[var(--brand)] text-[var(--brand-fg)] border-transparent'
-                                  : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] border-[var(--glass-border)]'
+                                    ? 'bg-[var(--brand)] text-[var(--brand-fg)] border-transparent'
+                                    : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] border-[var(--glass-border)]'
                               }`}
                             >
                               {tier.label}
@@ -2579,7 +2628,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                       {/* Two-Way Confirmation Toggle */}
                       <label className="flex items-center justify-between p-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] cursor-pointer text-xs">
                         <span className="font-semibold text-[var(--ink)]">
-                          Two-Way Confirmation (दोतरफा पुष्टि लिंक)
+                          {copy.isHindi ? 'दोतरफा पुष्टि लिंक शामिल करें' : 'Include Two-Way Confirmation Link'}
                         </span>
                         <input
                           type="checkbox"
@@ -2634,7 +2683,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                                 className="min-h-[46px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition"
                               >
                                 <Smartphone className="w-4 h-4" />
-                                <span>Offline SMS</span>
+                                <span>{copy.isHindi ? 'ऑफ़लाइन SMS' : 'Offline SMS'}</span>
                               </button>
                             </div>
                           </div>

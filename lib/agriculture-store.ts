@@ -1,3 +1,5 @@
+import { formatExactINR } from './i18n';
+
 export type AgriAreaUnit = 'Bigha' | 'Acre' | 'Hectare';
 
 export type AgriCropStage =
@@ -271,9 +273,94 @@ export const AGRI_REMINDER_META: Record<
   { label: string; defaultDays: number }
 > = {
   spray: { label: 'Next Spray', defaultDays: 15 },
-  irrigation: { label: 'Next Sinchai (Irrigation)', defaultDays: 12 },
-  fertilizer: { label: 'Next Top-Dress Khad', defaultDays: 20 },
+  irrigation: { label: 'Next Irrigation', defaultDays: 12 },
+  fertilizer: { label: 'Next Fertilizer', defaultDays: 20 },
 };
+
+const HI_CROP_NAMES: Record<string, string> = {
+  wheat: 'गेहूं',
+  soybean: 'सोयाबीन',
+  cotton: 'कपास',
+  gram: 'चना',
+  chana: 'चना',
+  maize: 'मक्का',
+  mustard: 'सरसों',
+  onion: 'प्याज',
+  sugarcane: 'गन्ना',
+  rice: 'धान',
+  paddy: 'धान',
+  potato: 'आलू',
+  garlic: 'लहसुन',
+  groundnut: 'मूंगफली',
+  'general farm & maintenance': 'सामान्य खेती व रखरखाव',
+};
+
+export function getLocalizedCropName(name: string, hi: boolean): string {
+  if (!hi) return name;
+  const trimmed = String(name || '').trim();
+  const mapped = HI_CROP_NAMES[trimmed.toLowerCase()];
+  return mapped || trimmed;
+}
+
+export function getLocalizedSeasonTag(tag: string | undefined, hi: boolean): string {
+  const clean = String(tag || '').trim();
+  if (!hi || !clean) return clean;
+  return clean
+    .replace(/^Rabi/i, 'रबी')
+    .replace(/^Kharif/i, 'खरीफ')
+    .replace(/^Zaid/i, 'जायद')
+    .replace(/^Annual$/i, 'वार्षिक');
+}
+
+export function getLocalizedAreaUnit(unit: AgriAreaUnit, hi: boolean): string {
+  if (!hi) return unit;
+  if (unit === 'Bigha') return 'बीघा';
+  if (unit === 'Acre') return 'एकड़';
+  return 'हेक्टेयर';
+}
+
+export function getLocalizedSaleUnit(unit: AgriSaleUnit, hi: boolean): string {
+  if (!hi) return unit;
+  if (unit === 'Quintal') return 'क्विंटल';
+  if (unit === 'Kg') return 'किलो';
+  return 'बोरा';
+}
+
+export function getLocalizedCropStages(hi: boolean): Array<{ id: AgriCropStage; label: string }> {
+  if (!hi) return AGRI_CROP_STAGES;
+  return [
+    { id: 'sowing', label: 'बुवाई' },
+    { id: 'growing', label: 'बढ़वार' },
+    { id: 'flowering', label: 'फूल अवस्था' },
+    { id: 'harvesting', label: 'कटाई' },
+    { id: 'sold', label: 'बिक्री पूर्ण' },
+  ];
+}
+
+export function getLocalizedCategoryMeta(
+  hi: boolean
+): Record<AgriExpenseCategory, { label: string; shortLabel: string }> {
+  if (!hi) return AGRI_CATEGORY_META;
+  return {
+    fertilizer: { label: 'खाद / यूरिया', shortLabel: 'खाद' },
+    pesticide: { label: 'दवाई / छिड़काव', shortLabel: 'दवाई' },
+    seeds: { label: 'बीज', shortLabel: 'बीज' },
+    tractor: { label: 'ट्रैक्टर / डीजल', shortLabel: 'ट्रैक्टर' },
+    labour: { label: 'मजदूरी', shortLabel: 'मजदूरी' },
+    other: { label: 'औजार व मरम्मत', shortLabel: 'अन्य' },
+  };
+}
+
+export function getLocalizedReminderMeta(
+  hi: boolean
+): Record<AgriReminderType, { label: string; defaultDays: number }> {
+  if (!hi) return AGRI_REMINDER_META;
+  return {
+    spray: { label: 'अगला छिड़काव', defaultDays: 15 },
+    irrigation: { label: 'अगली सिंचाई', defaultDays: 12 },
+    fertilizer: { label: 'अगली खाद', defaultDays: 20 },
+  };
+}
 
 export const AGRI_STORAGE_KEY_V1 = 'ucred_agri_state_v1';
 export const AGRI_STORAGE_KEY = 'ucred_agri_state_v2';
@@ -287,6 +374,7 @@ function makeId(prefix: string): string {
 function roundMoney(value: number): number {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
+  if (Math.abs(n) >= 1e13) return Math.round(n);
   return Math.round(n * 100) / 100;
 }
 
@@ -313,12 +401,13 @@ export function addDaysIso(isoDate: string, days: number): string {
   return `${yy}-${mm}-${dd}`;
 }
 
-export function formatAgriShortDate(isoDate: string): string {
+export function formatAgriShortDate(isoDate: string, hi = false): string {
   const clean = String(isoDate || '').trim().slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean || 'Today';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean || (hi ? 'आज' : 'Today');
   const [y, m, d] = clean.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
-  return dt.toLocaleDateString('en-IN', {
+  const locale = hi ? 'hi-IN' : 'en-IN';
+  return dt.toLocaleDateString(locale, {
     day: 'numeric',
     month: 'short',
     timeZone: 'UTC',
@@ -2109,29 +2198,46 @@ export function buildWorkerWhatsAppSlip(
   worker: AgriWorker,
   summary: WorkerSummary,
   entries: AgriWorkerEntry[],
-  farmName = 'Farm Work Summary'
+  farmName = 'Farm Work Summary',
+  hi = false
 ): string {
-  const lines: string[] = [
-    `*${farmName} — Worker Hisaab Parchi*`,
-    `Worker: *${worker.name}*`,
-    `Daily Rate: ₹${worker.dailyRate.toLocaleString('en-IN')}/day`,
-    '',
-    `Total Work Earned (${summary.totalDaysWorked} Days): ₹${summary.totalWorkEarned.toLocaleString('en-IN')}`,
-    `Wages Paid / Settled: ₹${summary.totalWagesSettled.toLocaleString('en-IN')}`,
-    `Unpaid Wages (Baaki): ₹${summary.unpaidWages.toLocaleString('en-IN')}`,
-  ];
+  const lines: string[] = hi
+    ? [
+        `*${farmName} — मजदूर हिसाब पर्ची*`,
+        `मजदूर: *${worker.name}*`,
+        `दैनिक दर: ${formatExactINR(worker.dailyRate)}/दिन`,
+        '',
+        `कुल काम (${summary.totalDaysWorked} दिन): ${formatExactINR(summary.totalWorkEarned)}`,
+        `दिया / चुकता: ${formatExactINR(summary.totalWagesSettled)}`,
+        `बाकी मजदूरी: ${formatExactINR(summary.unpaidWages)}`,
+      ]
+    : [
+        `*${farmName} — Worker Ledger Slip*`,
+        `Worker: *${worker.name}*`,
+        `Daily Rate: ${formatExactINR(worker.dailyRate)}/day`,
+        '',
+        `Total Work Earned (${summary.totalDaysWorked} Days): ${formatExactINR(summary.totalWorkEarned)}`,
+        `Wages Paid / Settled: ${formatExactINR(summary.totalWagesSettled)}`,
+        `Unpaid Wages: ${formatExactINR(summary.unpaidWages)}`,
+      ];
 
   if (summary.activeAdvance > 0) {
     lines.push(
-      `Active Advance (Baaki): ₹${summary.activeAdvance.toLocaleString('en-IN')}`
+      hi
+        ? `बाकी अग्रिम: ${formatExactINR(summary.activeAdvance)}`
+        : `Active Advance: ${formatExactINR(summary.activeAdvance)}`
     );
   }
 
   if (summary.cropBreakdown.length > 0) {
     lines.push('');
-    lines.push('*Crop-Wise Summary:*');
+    lines.push(hi ? '*फसल के अनुसार ब्योरा:*' : '*Crop-Wise Summary:*');
     for (const c of summary.cropBreakdown) {
-      lines.push(`• ${c.cropName}: ${c.days} Days · ₹${c.amount.toLocaleString('en-IN')}`);
+      lines.push(
+        hi
+          ? `• ${getLocalizedCropName(c.cropName, true)}: ${c.days} दिन · ${formatExactINR(c.amount)}`
+          : `• ${c.cropName}: ${c.days} Days · ${formatExactINR(c.amount)}`
+      );
     }
   }
 
@@ -2142,17 +2248,24 @@ export function buildWorkerWhatsAppSlip(
 
   if (recent.length > 0) {
     lines.push('');
-    lines.push('*Recent Entries:*');
+    lines.push(hi ? '*हाल की एंट्री:*' : '*Recent Entries:*');
     for (const e of recent) {
-      const label =
-        e.type === 'work'
+      const label = hi
+        ? e.type === 'work'
+          ? `${getLocalizedCropName(e.cropName || 'काम', true)} (${e.daysWorked || 1} दिन)`
+          : e.type === 'advance'
+            ? `अग्रिम (${e.note || 'नकद'})`
+            : e.settleTarget === 'combined'
+              ? `हिसाब चुकता (नकद ${formatExactINR(e.netCashPayout ?? e.amount)})`
+              : `चुकता (${e.settleTarget === 'advance' ? 'अग्रिम' : 'मजदूरी'})`
+        : e.type === 'work'
           ? `${e.cropName || 'Work'} (${e.daysWorked || 1}d)`
           : e.type === 'advance'
             ? `Advance (${e.note || 'Cash'})`
             : e.settleTarget === 'combined'
-              ? `Hisaab Settled (Cash ₹${(e.netCashPayout ?? e.amount).toLocaleString('en-IN')})`
+              ? `Account Settled (Cash ${formatExactINR(e.netCashPayout ?? e.amount)})`
               : `Settled (${e.settleTarget === 'advance' ? 'Advance' : 'Wages'})`;
-      lines.push(`• ${formatAgriShortDate(e.date)} — ${label}: ₹${e.amount.toLocaleString('en-IN')}`);
+      lines.push(`• ${formatAgriShortDate(e.date)} — ${label}: ${formatExactINR(e.amount)}`);
     }
   }
 
@@ -2162,9 +2275,10 @@ export function buildWorkerWhatsAppSlip(
 export function buildBataidarHisaabSlip(
   crop: AgriCrop,
   summary: CropSummary,
-  farmName = 'Farm Ledger'
+  farmName = 'Farm Ledger',
+  hi = false
 ): string {
-  const partnerName = crop.partnerSplit?.partnerName || 'Bataidar Partner';
+  const partnerName = crop.partnerSplit?.partnerName || (hi ? 'साझेदार' : 'Share Partner');
   const model = crop.partnerSplit?.model || 'full_share';
   const ownerPct = crop.partnerSplit?.ownerPct ?? 50;
   const partnerPct = crop.partnerSplit?.partnerPct ?? 50;
@@ -2177,29 +2291,50 @@ export function buildBataidarHisaabSlip(
   const partnerSoldShare = roundMoney(summary.totalSold - summary.ownerSoldShare);
 
   const fmtSigned = (v: number) =>
-    `${v < 0 ? '-₹' : '₹'}${Math.abs(v).toLocaleString('en-IN')}${v < 0 ? ' (Nuksaan / Loss)' : ''}`;
+    `${v < 0 ? '-' : ''}${formatExactINR(Math.abs(v))}${v < 0 ? (hi ? ' (नुकसान)' : ' (Loss)') : ''}`;
 
-  const lines = [
-    `*${farmName} — Bataidari Hisaab Parchi*`,
-    `Crop: *${crop.name}* (${crop.area} ${crop.areaUnit}${crop.seasonTag ? ` · ${crop.seasonTag}` : ''})`,
-    `Partner: *${partnerName}* (${ownerPct}% Owner / ${partnerPct}% Partner)`,
-    `Model: ${model === 'harvest_only' ? 'Harvest-Only Share (Owner bears 100% expense)' : 'Full Share (Expenses & Harvest split)'}`,
-    '',
-    `Total Input Cost: ₹${summary.totalSpent.toLocaleString('en-IN')}`,
-    `• Owner Expense: ₹${summary.ownerSpentShare.toLocaleString('en-IN')}`,
-    `• ${partnerName} Expense: ₹${partnerSpentShare.toLocaleString('en-IN')}`,
-    `Total Harvest Sold: ₹${summary.totalSold.toLocaleString('en-IN')}`,
-    `• Owner Harvest: ₹${summary.ownerSoldShare.toLocaleString('en-IN')}`,
-    `• ${partnerName} Harvest: ₹${partnerSoldShare.toLocaleString('en-IN')}`,
-    `Crop Net: ${summary.netProfit >= 0 ? '+' : '-'}₹${Math.abs(summary.netProfit).toLocaleString('en-IN')}`,
-    '',
-    `My Net Share (${ownerPct}%): ${fmtSigned(ownerNet)}`,
-    `${partnerName} Share (${partnerPct}%): ${fmtSigned(partnerNet)}`,
-  ];
+  const cropTitle = getLocalizedCropName(crop.name, hi);
+  const lines = hi
+    ? [
+        `*${farmName} — बंटाई हिसाब पर्ची*`,
+        `फसल: *${cropTitle}* (${crop.area} ${getLocalizedAreaUnit(crop.areaUnit, true)}${crop.seasonTag ? ` · ${getLocalizedSeasonTag(crop.seasonTag, true)}` : ''})`,
+        `साझेदार: *${partnerName}* (${ownerPct}% मालिक / ${partnerPct}% साझेदार)`,
+        `तरीका: ${model === 'harvest_only' ? 'केवल उपज में हिस्सा (पूरा खर्च मालिक का)' : 'बराबर साझेदारी (खर्च और उपज दोनों में हिस्सा)'}`,
+        '',
+        `कुल लागत खर्च: ${formatExactINR(summary.totalSpent)}`,
+        `• मालिक का खर्च: ${formatExactINR(summary.ownerSpentShare)}`,
+        `• ${partnerName} का खर्च: ${formatExactINR(partnerSpentShare)}`,
+        `कुल उपज बिक्री: ${formatExactINR(summary.totalSold)}`,
+        `• मालिक का हिस्सा: ${formatExactINR(summary.ownerSoldShare)}`,
+        `• ${partnerName} का हिस्सा: ${formatExactINR(partnerSoldShare)}`,
+        `कुल फसल नतीजा: ${summary.netProfit >= 0 ? '+' : '-'}${formatExactINR(Math.abs(summary.netProfit))}`,
+        '',
+        `मेरा हिस्सा (${ownerPct}%): ${fmtSigned(ownerNet)}`,
+        `${partnerName} का हिस्सा (${partnerPct}%): ${fmtSigned(partnerNet)}`,
+      ]
+    : [
+        `*${farmName} — Crop Share Settlement Slip*`,
+        `Crop: *${crop.name}* (${crop.area} ${crop.areaUnit}${crop.seasonTag ? ` · ${crop.seasonTag}` : ''})`,
+        `Partner: *${partnerName}* (${ownerPct}% Owner / ${partnerPct}% Partner)`,
+        `Model: ${model === 'harvest_only' ? 'Harvest-Only Share (Owner bears 100% expense)' : 'Full Share (Expenses & Harvest split)'}`,
+        '',
+        `Total Input Cost: ${formatExactINR(summary.totalSpent)}`,
+        `• Owner Expense: ${formatExactINR(summary.ownerSpentShare)}`,
+        `• ${partnerName} Expense: ${formatExactINR(partnerSpentShare)}`,
+        `Total Harvest Sold: ${formatExactINR(summary.totalSold)}`,
+        `• Owner Harvest: ${formatExactINR(summary.ownerSoldShare)}`,
+        `• ${partnerName} Harvest: ${formatExactINR(partnerSoldShare)}`,
+        `Crop Net: ${summary.netProfit >= 0 ? '+' : '-'}${formatExactINR(Math.abs(summary.netProfit))}`,
+        '',
+        `My Net Share (${ownerPct}%): ${fmtSigned(ownerNet)}`,
+        `${partnerName} Share (${partnerPct}%): ${fmtSigned(partnerNet)}`,
+      ];
 
   if (summary.retainedQty > 0) {
     lines.push(
-      `Kept for Home/Seed: ${summary.retainedQty} ${summary.retainedUnitLabel} (Not in cash sales)`
+      hi
+        ? `घर व बीज के लिए रखा: ${summary.retainedQty} ${summary.retainedUnitLabel} (नकद बिक्री में शामिल नहीं)`
+        : `Kept for Home/Seed: ${summary.retainedQty} ${summary.retainedUnitLabel} (Not in cash sales)`
     );
   }
 
@@ -2209,29 +2344,51 @@ export function buildBataidarHisaabSlip(
 export function buildCropProfitWhatsAppSlip(
   crop: AgriCrop,
   summary: CropSummary,
-  farmName = 'Farm Ledger'
+  farmName = 'Farm Ledger',
+  hi = false
 ): string {
-  const lines = [
-    `*${farmName} — Crop Parchi*`,
-    `Crop: *${crop.name}* (${crop.area > 0 ? `${crop.area} ${crop.areaUnit}` : 'General'})`,
-    ...(crop.seasonTag ? [`Season: ${crop.seasonTag}`] : []),
-    '',
-    `Total Spent: ₹${summary.totalSpent.toLocaleString('en-IN')}`,
-    `• Fertilizer: ₹${summary.categoryTotals.fertilizer.toLocaleString('en-IN')}`,
-    `• Seeds: ₹${summary.categoryTotals.seeds.toLocaleString('en-IN')}`,
-    `• Pesticide: ₹${summary.categoryTotals.pesticide.toLocaleString('en-IN')}`,
-    `• Tractor/Diesel: ₹${summary.categoryTotals.tractor.toLocaleString('en-IN')}`,
-    `• Labour: ₹${summary.categoryTotals.labour.toLocaleString('en-IN')}`,
-    ...(summary.categoryTotals.other > 0
-      ? [`• Repairs/Other: ₹${summary.categoryTotals.other.toLocaleString('en-IN')}`]
-      : []),
-    '',
-    `Total Harvest Sold: ₹${summary.totalSold.toLocaleString('en-IN')}`,
-    `Net Profit: ${summary.netProfit >= 0 ? '+' : '-'}₹${Math.abs(summary.netProfit).toLocaleString('en-IN')}`,
-  ];
+  const lines = hi
+    ? [
+        `*${farmName} — फसल पर्ची*`,
+        `फसल: *${getLocalizedCropName(crop.name, true)}* (${crop.area > 0 ? `${crop.area} ${getLocalizedAreaUnit(crop.areaUnit, true)}` : 'सामान्य'})`,
+        ...(crop.seasonTag ? [`मौसम: ${getLocalizedSeasonTag(crop.seasonTag, true)}`] : []),
+        '',
+        `कुल खर्च: ${formatExactINR(summary.totalSpent)}`,
+        `• खाद: ${formatExactINR(summary.categoryTotals.fertilizer)}`,
+        `• बीज: ${formatExactINR(summary.categoryTotals.seeds)}`,
+        `• दवाई: ${formatExactINR(summary.categoryTotals.pesticide)}`,
+        `• ट्रैक्टर/डीजल: ${formatExactINR(summary.categoryTotals.tractor)}`,
+        `• मजदूरी: ${formatExactINR(summary.categoryTotals.labour)}`,
+        ...(summary.categoryTotals.other > 0
+          ? [`• मरम्मत/अन्य: ${formatExactINR(summary.categoryTotals.other)}`]
+          : []),
+        '',
+        `कुल बिक्री: ${formatExactINR(summary.totalSold)}`,
+        `शुद्ध लाभ: ${summary.netProfit >= 0 ? '+' : '-'}${formatExactINR(Math.abs(summary.netProfit))}`,
+      ]
+    : [
+        `*${farmName} — Crop Slip*`,
+        `Crop: *${crop.name}* (${crop.area > 0 ? `${crop.area} ${crop.areaUnit}` : 'General'})`,
+        ...(crop.seasonTag ? [`Season: ${crop.seasonTag}`] : []),
+        '',
+        `Total Spent: ${formatExactINR(summary.totalSpent)}`,
+        `• Fertilizer: ${formatExactINR(summary.categoryTotals.fertilizer)}`,
+        `• Seeds: ${formatExactINR(summary.categoryTotals.seeds)}`,
+        `• Pesticide: ${formatExactINR(summary.categoryTotals.pesticide)}`,
+        `• Tractor/Diesel: ${formatExactINR(summary.categoryTotals.tractor)}`,
+        `• Labour: ${formatExactINR(summary.categoryTotals.labour)}`,
+        ...(summary.categoryTotals.other > 0
+          ? [`• Repairs/Other: ${formatExactINR(summary.categoryTotals.other)}`]
+          : []),
+        '',
+        `Total Harvest Sold: ${formatExactINR(summary.totalSold)}`,
+        `Net Profit: ${summary.netProfit >= 0 ? '+' : '-'}${formatExactINR(Math.abs(summary.netProfit))}`,
+      ];
   if (crop.partnerSplit?.enabled && summary.ownerProfitShare !== null) {
     lines.push(
-      `My Bataidari Share (${crop.partnerSplit.ownerPct}%): ₹${summary.ownerProfitShare.toLocaleString('en-IN')}`
+      hi
+        ? `मेरा बंटाई हिस्सा (${crop.partnerSplit.ownerPct}%): ${formatExactINR(summary.ownerProfitShare)}`
+        : `My Crop Share (${crop.partnerSplit.ownerPct}%): ${formatExactINR(summary.ownerProfitShare)}`
     );
   }
   return lines.join('\n');

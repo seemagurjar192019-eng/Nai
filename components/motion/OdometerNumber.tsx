@@ -60,14 +60,15 @@ export const OdometerNumber: React.FC<OdometerNumberProps> = ({
   compact = false,
 }) => {
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const safeVal = Number.isFinite(value) ? value : 0;
   const formattedText = hidden
     ? '₹••••'
-    : compact || Math.abs(value) >= 10000000
-      ? `${prefix}${formatINRCompact(value)}`
-      : `${prefix}${formatINR(value)}`;
+    : compact || Math.abs(safeVal) >= 10000000
+      ? `${prefix}${formatINRCompact(safeVal)}`
+      : `${prefix}${formatINR(safeVal)}`;
   const chars = formattedText.split('');
 
-  if (prefersReducedMotion || chars.length > 8) {
+  if (prefersReducedMotion || chars.length > 8 || formattedText.includes('e')) {
     return (
       <span className={`inline-block font-tabular whitespace-nowrap ${className}`}>
         {formattedText}

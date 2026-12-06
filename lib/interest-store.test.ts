@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyCascadingPaymentToLoansList,
+  buildPartyPassbookEntries,
   calculateLoanMetrics,
   capitalizeInterestBahiBadli,
   clearInterestLoansForTests,
@@ -12,6 +13,7 @@ import {
   createInterestLoan,
   filterLoansByFinancialYear,
   formatSaikdaRate,
+  groupLoansByPerson,
   loadInterestLoans,
   reviseLoanRate,
   type InterestLoan,
@@ -262,5 +264,82 @@ describe('Byaj Khata Compounding, Saikda & Borrow/Lend Separation', () => {
       fy25.map((l) => l.id),
       ['old_open', 'old_closed']
     );
+  });
+
+  it('keeps Lent vs Borrowed daily interest rates strictly separated in All hero and person groups', () => {
+    const lent = makeLoan({
+      id: 'l_g',
+      personName: 'Ramesh',
+      direction: 'given',
+      principal: 30000,
+      currentPrincipal: 30000,
+      ratePct: 3, // 30/day
+      ratePeriod: 'month',
+      startDate: '2026-05-01',
+    });
+    const borrowed = makeLoan({
+      id: 'l_t',
+      personName: 'Ramesh',
+      direction: 'taken',
+      principal: 15000,
+      currentPrincipal: 15000,
+      ratePct: 2, // 10/day
+      ratePeriod: 'month',
+      startDate: '2026-05-01',
+    });
+
+    const allHero = computeFilteredInterestHero([lent, borrowed], 'all', false, '2026-05-10');
+    assert.equal(allHero.givenDailyRate, 30);
+    assert.equal(allHero.takenDailyRate, 10);
+
+    const groups = groupLoansByPerson([lent, borrowed], '2026-05-10');
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].givenDailyRate, 30);
+    assert.equal(groups[0].takenDailyRate, 10);
+    assert.equal(groups[0].givenPrincipal, 30000);
+    assert.equal(groups[0].takenPrincipal, 15000);
+  });
+
+  it('builds chronological party passbook entries with accurate running balance and As-Of date filtering', () => {
+    const loan = makeLoan({
+      id: 'l_pb',
+      direction: 'given',
+      principal: 10000,
+      currentPrincipal: 15000,
+      startDate: '2026-01-01',
+      principalAdditions: [
+        {
+          id: 'add_1',
+          loanId: 'l_pb',
+          date: '2026-02-01',
+          amount: 5000,
+          createdAt: '2026-02-01T00:00:00Z',
+        },
+      ],
+      payments: [
+        {
+          id: 'pay_1',
+          loanId: 'l_pb',
+          paymentDate: '2026-03-01',
+          amount: 4000,
+          allocation: 'principal-only',
+          interestDeducted: 0,
+          principalDeducted: 4000,
+          createdAt: '2026-03-01T00:00:00Z',
+        },
+      ],
+    });
+
+    const asOfFeb = buildPartyPassbookEntries([loan], '2026-02-15');
+    assert.equal(asOfFeb.length, 2);
+    assert.equal(asOfFeb[0].type, 'topup'); // newest first
+    assert.equal(asOfFeb[0].runningNetPrincipal, 15000);
+    assert.equal(asOfFeb[1].type, 'loan_start');
+    assert.equal(asOfFeb[1].runningNetPrincipal, 10000);
+
+    const asOfMar = buildPartyPassbookEntries([loan], '2026-03-10');
+    assert.equal(asOfMar.length, 3);
+    assert.equal(asOfMar[0].type, 'payment');
+    assert.equal(asOfMar[0].runningNetPrincipal, 11000);
   });
 });

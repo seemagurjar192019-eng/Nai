@@ -33,6 +33,7 @@ export interface DetentSheetOverlayProps {
   initialDetent?: SheetDetent;
   allowDetentToggle?: boolean;
   maxWidthClass?: string;
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -46,6 +47,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
   initialDetent = 'peek',
   allowDetentToggle = true,
   maxWidthClass = 'max-w-[460px]',
+  footer,
   children,
 }) => {
   const isClient = useSyncExternalStore(
@@ -54,7 +56,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
     () => false
   );
   const prefersReducedMotion = useReducedMotion();
-  const { isKeyboardOpen, viewportHeight } = useNativeViewport();
+  const { isKeyboardOpen, viewportHeight, safeTop, safeBottom } = useNativeViewport();
   const dragControls = useDragControls();
   const [manualDetent, setManualDetent] = useState<SheetDetent | null>(null);
   const dragY = useMotionValue(0);
@@ -96,16 +98,23 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
     return null;
   }
 
-  const sheetHeightClass = allowDetentToggle
-    ? detent === 'full'
-      ? 'h-[88dvh]'
-      : 'max-h-[82dvh]'
-    : 'max-h-[88dvh]';
+  // Never lock to rigid full height while soft keyboard is open so short/medium forms stay compact and scroll smoothly
+  const sheetHeightClass = isKeyboardOpen
+    ? 'h-auto max-h-[92dvh]'
+    : allowDetentToggle
+      ? detent === 'full'
+        ? 'max-h-[90dvh]'
+        : 'max-h-[82dvh]'
+      : 'max-h-[88dvh]';
 
   const keyboardAwareStyle =
     isKeyboardOpen && viewportHeight
-      ? { maxHeight: `${Math.max(280, viewportHeight - 18)}px` }
+      ? {
+          maxHeight: `${Math.max(240, viewportHeight - Math.max(0, safeTop) - 10)}px`,
+        }
       : undefined;
+
+  const closedFooterBottomPad = Math.max(24, safeBottom + 16);
 
   return createPortal(
     <AnimatePresence>
@@ -123,6 +132,11 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
 
           <div
             key="ios27-detent-container"
+            style={
+              isKeyboardOpen && viewportHeight
+                ? { height: `${viewportHeight}px`, bottom: 'auto' }
+                : undefined
+            }
             className="fixed inset-0 z-50 pointer-events-none flex items-end justify-center p-0 sm:p-4 sm:items-center select-none"
           >
             <motion.section
@@ -166,7 +180,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
               }}
               onClick={(e) => e.stopPropagation()}
               style={keyboardAwareStyle}
-              className={`pointer-events-auto w-full ${maxWidthClass} ${sheetHeightClass} rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet flex flex-col overflow-hidden pb-safe will-change-transform touch-auto select-auto`}
+              className={`pointer-events-auto w-full ${maxWidthClass} ${sheetHeightClass} rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet flex flex-col overflow-hidden will-change-transform touch-auto select-auto`}
             >
               <div
                 onPointerDown={(e) => dragControls.start(e)}
@@ -194,7 +208,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {allowDetentToggle && (
+                  {allowDetentToggle && !isKeyboardOpen && (
                     <motion.button
                       whileTap={{ scale: 0.965 }}
                       transition={SNAPPY_SPRING}
@@ -205,7 +219,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
                         setManualDetent(detent === 'full' ? 'peek' : 'full');
                       }}
                       aria-label={detent === 'full' ? 'Compact sheet size' : 'Expand sheet'}
-                      className="w-11 h-11 rounded-full ios-liquid-glass-clear text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center transition"
+                      className="w-10 h-10 rounded-full ios-liquid-glass-clear text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center transition"
                     >
                       {detent === 'full' ? (
                         <Minimize2 className="w-4 h-4" strokeWidth={1.6} />
@@ -224,16 +238,38 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
                       handleClose();
                     }}
                     aria-label={`Close ${title}`}
-                    className="w-11 h-11 rounded-full ios-liquid-glass-clear text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center transition"
+                    className="w-10 h-10 rounded-full ios-liquid-glass-clear text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center transition"
                   >
                     <X className="w-4 h-4" strokeWidth={1.6} />
                   </motion.button>
                 </div>
               </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto ios-bounce-scroll no-scrollbar px-5 pt-4 pb-10 scroll-pb-10">
+              <div
+                style={
+                  !footer
+                    ? {
+                        paddingBottom: isKeyboardOpen
+                          ? '18px'
+                          : `${closedFooterBottomPad + 8}px`,
+                      }
+                    : undefined
+                }
+                className="flex-1 min-h-0 overflow-y-auto ios-bounce-scroll no-scrollbar px-5 pt-3.5 pb-6 scroll-pb-24"
+              >
                 {children}
               </div>
+
+              {footer && (
+                <div
+                  style={{
+                    paddingBottom: isKeyboardOpen ? '12px' : `${closedFooterBottomPad}px`,
+                  }}
+                  className="shrink-0 px-5 pt-3 border-t border-[var(--glass-border)] bg-[var(--surface)]/85 backdrop-blur-xl"
+                >
+                  {footer}
+                </div>
+              )}
             </motion.section>
           </div>
         </>

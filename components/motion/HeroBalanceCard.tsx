@@ -11,7 +11,7 @@ import {
 } from 'framer-motion';
 import { ArrowDown, ArrowUp, Calendar, Eye, EyeOff, Volume2, Wallet } from 'lucide-react';
 import type { FilterAdaptiveHeroSummary } from '@/lib/fy-session';
-import { formatINRCompact, getAppCopy } from '@/lib/i18n';
+import { formatINR, formatINRCompact, getAppCopy } from '@/lib/i18n';
 import type { PersonaAdaptation, PersonaCapabilities } from '@/lib/persona';
 import type { LanguageCode } from '@/lib/types';
 import type { NetCashflowSummary } from '@/lib/ucred-intelligence';
@@ -24,6 +24,7 @@ export interface HeroBalanceCardProps {
   adaptiveHero?: FilterAdaptiveHeroSummary;
   fyLabel?: string;
   onCycleFy?: () => void;
+  onOpenFySelector?: () => void;
   openingBalanceSummary?: { receivable: number; payable: number; count: number } | null;
   partyCount: number;
   cashDrawerBalance?: number;
@@ -51,6 +52,7 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
   adaptiveHero,
   fyLabel,
   onCycleFy,
+  onOpenFySelector,
   openingBalanceSummary,
   partyCount,
   cashDrawerBalance,
@@ -160,14 +162,19 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
           ? 'grid-cols-2'
           : 'grid-cols-1';
 
-  const numDigits = Math.round(absNet).toString().length;
+  const displayedHeadlineText = hideBalance
+    ? '₹••••'
+    : absNet >= 10000000
+      ? formatINRCompact(absNet)
+      : formatINR(absNet);
+  const headlineChars = displayedHeadlineText.length;
   const balanceFontSize =
-    numDigits >= 9
-      ? 'text-[22px] sm:text-[28px]'
-      : numDigits >= 7
-        ? 'text-[26px] sm:text-[34px]'
-        : numDigits >= 6
-          ? 'text-[30px] sm:text-[38px]'
+    headlineChars >= 12
+      ? 'text-[22px] sm:text-[26px]'
+      : headlineChars >= 10
+        ? 'text-[24px] sm:text-[30px]'
+        : headlineChars >= 8
+          ? 'text-[28px] sm:text-[36px]'
           : 'text-[34px] sm:text-[44px]';
 
   const headlineColorClass =
@@ -235,9 +242,9 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
                 type="button"
                 onClick={() => {
                   haptics.tap();
-                  onCycleFy?.();
+                  (onOpenFySelector || onCycleFy)?.();
                 }}
-                aria-label="Switch financial year"
+                aria-label={copy.isHindi ? 'वित्तीय वर्ष बदलें' : 'Select financial year'}
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] active:scale-95 transition whitespace-nowrap"
               >
                 <Calendar className="w-2.5 h-2.5 text-[var(--ink-muted)] shrink-0" />
@@ -257,7 +264,15 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
               haptics.clickFallbackTap(e.detail);
               onToggleHideBalance();
             }}
-            aria-label={hideBalance ? 'Show balances' : 'Hide balances'}
+            aria-label={
+              hideBalance
+                ? copy.isHindi
+                  ? 'बैलेंस दिखाएं'
+                  : 'Show balances'
+                : copy.isHindi
+                  ? 'बैलेंस छुपाएं'
+                  : 'Hide balances'
+            }
             className="w-10 h-10 rounded-full ios-liquid-glass-clear flex items-center justify-center text-[var(--ink)] transition hover:bg-[var(--brand-tint)] will-change-transform"
           >
             {hideBalance ? (
@@ -328,7 +343,7 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
         {/* Opening Balance B/F Notice (Only when viewing a FY with carried-forward balances) */}
         {openingBalanceSummary && openingBalanceSummary.count > 0 && !hideBalance && (
           <p className="text-[10.5px] font-medium font-tabular text-[var(--ink-muted)] truncate">
-            {copy.isHindi ? 'पिछला बाकी (B/F):' : 'Carried B/F:'}{' '}
+            {copy.isHindi ? 'पिछला शेष:' : 'Carried B/F:'}{' '}
             {openingBalanceSummary.receivable > 0 && (
               <span className="text-[var(--debit-green)] font-semibold">
                 +{formatINRCompact(openingBalanceSummary.receivable)}

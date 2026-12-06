@@ -175,7 +175,7 @@ describe('Filter-Adaptive Hero & Single Source of Truth Pulse', () => {
     assert.equal(pulse.headerNetBalance, 75000);
     assert.equal(pulse.headerReceivable, 100000);
     assert.equal(pulse.headerPayable, 25000);
-    assert.equal(pulse.headerContextLabel, 'Byaj Net');
+    assert.equal(pulse.headerContextLabel, 'Interest Net');
     assert.equal(pulse.totalRecords, 9);
   });
 });

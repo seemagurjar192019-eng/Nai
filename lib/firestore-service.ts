@@ -21,7 +21,7 @@ import {
 import { accountInputSchema } from './design-system';
 import { encryptString, tryDecryptString, type VaultKeyEnvelope } from './e2ee';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { getLocalDateKey } from './i18n';
+import { formatExactINR, getLocalDateKey } from './i18n';
 import { validateSafeBackupJson } from './security';
 import type {
   AccountKind,
@@ -812,7 +812,7 @@ export async function addTransactionAtomic(params: {
   const txId = makeSafeId('tx');
   const noteSummary =
     clampStr(params.note, 160) ||
-    `${params.direction === 'given' ? 'Credit' : 'Payment'} ₹${cleanAmount.toLocaleString('en-IN')}`;
+    `${params.direction === 'given' ? 'Credit' : 'Payment'} ${formatExactINR(cleanAmount)}`;
 
   const shouldSyncGalla = Boolean(params.syncToGalla);
   const resolvedContext = params.personaContext || params.existingAccount?.personaContext;
@@ -981,7 +981,7 @@ export async function updateTransactionAtomic(params: {
     const latestIso = sorted[0]?.billDate || params.account.lastActivityAt;
     const lastNotePlain = sorted[0]
       ? clampStr(sorted[0].note, 160) ||
-        `${sorted[0].direction === 'given' ? 'Credit' : 'Payment'} ₹${sorted[0].amount.toLocaleString('en-IN')}`
+        `${sorted[0].direction === 'given' ? 'Credit' : 'Payment'} ${formatExactINR(sorted[0].amount)}`
       : 'No recent transactions';
 
     batch.update(doc(db, 'accounts', params.account.id), {
@@ -1040,7 +1040,7 @@ export async function restoreTransactionAtomic(params: {
     const latestIso = sorted[0]?.billDate || restored.billDate;
     const lastNotePlain =
       clampStr(sorted[0]?.note, 160) ||
-      `${sorted[0].direction === 'given' ? 'Credit' : 'Payment'} ₹${sorted[0].amount.toLocaleString('en-IN')}`;
+      `${sorted[0].direction === 'given' ? 'Credit' : 'Payment'} ${formatExactINR(sorted[0].amount)}`;
 
     batch.update(doc(db, 'accounts', params.account.id), {
       balance: nextBalance,
@@ -1080,7 +1080,7 @@ export async function deleteTransactionAtomic(params: {
       latestIso = sorted[0].billDate;
       lastNotePlain =
         clampStr(sorted[0].note, 160) ||
-        `${sorted[0].direction === 'given' ? 'Credit' : 'Payment'} ₹${sorted[0].amount.toLocaleString('en-IN')}`;
+        `${sorted[0].direction === 'given' ? 'Credit' : 'Payment'} ${formatExactINR(sorted[0].amount)}`;
     }
 
     batch.update(doc(db, 'accounts', params.account.id), {

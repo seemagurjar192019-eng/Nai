@@ -5,7 +5,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { useDrag } from '@use-gesture/react';
 import { ArrowDown, Check, MessageSquare, Plus } from 'lucide-react';
 import { formatINR } from '@/lib/i18n';
-import type { LedgerAccount, TxDirection } from '@/types';
+import type { LanguageCode, LedgerAccount, TxDirection } from '@/types';
 import { haptics } from '@/utils/haptics';
 import { OdometerNumber } from '../motion/OdometerNumber';
 import { SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
@@ -24,6 +24,7 @@ export interface PartyLedgerCardProps {
   dueLabel: string;
   advanceLabel: string;
   settledLabel: string;
+  language?: LanguageCode;
   onSelect: (acc: LedgerAccount) => void;
   onQuickAdd: (acc: LedgerAccount, presetDirection: TxDirection) => void;
   onSwipeRemind?: (acc: LedgerAccount) => void;
@@ -49,12 +50,14 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
   dueLabel,
   advanceLabel,
   settledLabel,
+  language = 'en',
   onSelect,
   onQuickAdd,
   onSwipeRemind,
   onInteractionStart,
   onInteractionEnd,
 }) => {
+  const isHi = language === 'hi';
   const prefersReducedMotion = useReducedMotion();
   const [dragX, setDragX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -117,24 +120,38 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
     account.creditLimit && account.creditLimit > 0 && account.balance > account.creditLimit
   );
   const baseDescriptionText = overLimit
-    ? `Over Limit · ${formatINR(account.creditLimit || 0)}`
+    ? isHi
+      ? `सीमा पार · ${formatINR(account.creditLimit || 0)}`
+      : `Over Limit · ${formatINR(account.creditLimit || 0)}`
     : account.lastNote && account.lastNote !== 'Added Today'
       ? account.lastNote
       : account.dueDate
-        ? `Due ${account.dueDate}`
+        ? isHi
+          ? `तारीख ${account.dueDate}`
+          : `Due ${account.dueDate}`
         : account.phone
           ? `+91 ${account.phone}`
-          : 'Tap for ledger';
+          : isHi
+            ? 'खाता खोलें'
+            : 'Tap for ledger';
 
   const tagLabel =
     account.tag === 'vip'
-      ? 'VIP'
+      ? isHi
+        ? 'खास'
+        : 'VIP'
       : account.tag === 'slow'
-        ? 'Slow Payer'
+        ? isHi
+          ? 'देरी से'
+          : 'Slow Payer'
         : account.tag === 'blocked'
-          ? 'Blocked'
+          ? isHi
+            ? 'रोका गया'
+            : 'Blocked'
           : account.tag === 'regular'
-            ? 'Regular'
+            ? isHi
+              ? 'नियमित'
+              : 'Regular'
             : '';
 
   const descriptionText = tagLabel ? `${tagLabel} · ${baseDescriptionText}` : baseDescriptionText;
@@ -162,7 +179,7 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
           className="min-h-[38px] px-3.5 rounded-full ios-liquid-glass-tinted-jama text-[var(--debit-green)] inline-flex items-center gap-1.5 text-xs font-semibold shadow-sm"
         >
           <ArrowDown className="w-3.5 h-3.5" strokeWidth={1.6} />
-          <span>Receive ₹</span>
+          <span>{isHi ? 'जमा ₹' : 'Receive ₹'}</span>
         </motion.span>
 
         <motion.span
@@ -174,7 +191,7 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
           className="min-h-[38px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] inline-flex items-center gap-1.5 text-xs font-semibold shadow-sm"
         >
           <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.6} />
-          <span>Remind</span>
+          <span>{isHi ? 'तकादा' : 'Remind'}</span>
         </motion.span>
       </div>
 
@@ -216,7 +233,7 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
             haptics.clickFallbackTap(e.detail);
             onSelect(account);
           }}
-          aria-label={`Open ${account.name} ledger`}
+          aria-label={isHi ? `${account.name} का खाता खोलें` : `Open ${account.name} ledger`}
           className="flex-1 min-w-0 flex items-center gap-3 text-left rounded-2xl focus:outline-none min-h-[44px]"
         >
           <span className="w-10 h-10 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-display text-sm font-semibold flex items-center justify-center shrink-0">
@@ -263,7 +280,7 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
               {!overLimit && account.balance === 0 && (
                 <Check className="w-2.5 h-2.5" strokeWidth={1.6} />
               )}
-              <span>{overLimit ? 'Limit' : statusText}</span>
+              <span>{overLimit ? (isHi ? 'सीमा' : 'Limit') : statusText}</span>
             </p>
           </div>
         </button>
@@ -281,7 +298,7 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
             haptics.clickFallbackTap(e.detail);
             onQuickAdd(account, 'given');
           }}
-          aria-label={`Quick entry for ${account.name}`}
+          aria-label={isHi ? `${account.name} में तुरंत एंट्री करें` : `Quick entry for ${account.name}`}
           className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 text-[var(--ink)] hover:bg-[var(--brand-tint)] transition-colors"
         >
           <span className="w-8 h-8 rounded-full ios-liquid-glass-clear flex items-center justify-center">

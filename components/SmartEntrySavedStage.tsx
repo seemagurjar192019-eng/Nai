@@ -3,9 +3,12 @@
 import React, { useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Check } from 'lucide-react';
+import { formatExactINR } from '@/lib/i18n';
 import { haptic } from '@/utils/haptics';
 import { OdometerNumber } from './motion/OdometerNumber';
 import { APPLE_EASE, BOUNCY_SPRING } from './motion/SpatialMotionEngine';
+
+import type { LanguageCode } from '@/lib/types';
 
 interface SmartEntrySavedStageProps {
   partyName: string;
@@ -13,6 +16,7 @@ interface SmartEntrySavedStageProps {
   newBalance: number;
   amount: number;
   direction: 'given' | 'received';
+  language?: LanguageCode;
 }
 
 export const SmartEntrySavedStage: React.FC<SmartEntrySavedStageProps> = ({
@@ -21,8 +25,10 @@ export const SmartEntrySavedStage: React.FC<SmartEntrySavedStageProps> = ({
   newBalance,
   amount,
   direction,
+  language = 'en',
 }) => {
   const isGiven = direction === 'given';
+  const isHi = language === 'hi';
 
   useEffect(() => {
     haptic.success();
@@ -65,17 +71,17 @@ export const SmartEntrySavedStage: React.FC<SmartEntrySavedStageProps> = ({
 
       <div className="space-y-1">
         <p className="text-xs font-extrabold text-[var(--debit-green)]">
-          Saved to {partyName}
+          {isHi ? `${partyName} में सेव हुआ` : `Saved to ${partyName}`}
         </p>
         <p className="font-display text-2xl font-extrabold font-tabular text-[var(--ink)]">
           <OdometerNumber
             value={Math.abs(newBalance)}
-            prefix={newBalance < 0 ? 'Adv ' : ''}
+            prefix={newBalance < 0 ? (isHi ? 'अग्रिम ' : 'Adv ') : ''}
           />
         </p>
         <p className="text-[11px] font-semibold text-[var(--ink-muted)] font-tabular">
-          {isGiven ? 'Credit +' : 'Received -'}₹{amount.toLocaleString('en-IN')} · Prev ₹
-          {Math.abs(previousBalance).toLocaleString('en-IN')}
+          {isGiven ? (isHi ? 'उधार +' : 'Credit +') : isHi ? 'जमा -' : 'Received -'}
+          {formatExactINR(amount)} · {isHi ? 'पिछला' : 'Prev'} {formatExactINR(Math.abs(previousBalance))}
         </p>
       </div>
     </motion.div>

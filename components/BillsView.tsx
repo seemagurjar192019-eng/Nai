@@ -41,6 +41,7 @@ import type {
   BillTemplateId,
   Business,
   CashbookMode,
+  LanguageCode,
   StockItem,
 } from '@/lib/types';
 
@@ -56,6 +57,7 @@ interface BillsViewProps {
   bills: BillDocument[];
   stockItems: StockItem[];
   business: Business;
+  language?: LanguageCode;
   prefillCustomer?: { name: string; phone: string } | null;
   externalDraft?: BillExternalDraft | null;
   onClearPrefill?: () => void;
@@ -95,6 +97,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
   bills,
   stockItems,
   business,
+  language = 'en',
   prefillCustomer,
   externalDraft,
   onClearPrefill,
@@ -103,6 +106,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
   onConvertQuote,
   onDeleteBill,
 }) => {
+  const hi = language === 'hi';
   const prefersReducedMotion = useReducedMotion();
   const [docTypeFilter, setDocTypeFilter] = useState<BillDocType>('bill');
   const [searchQuery, setSearchQuery] = useState('');
@@ -330,6 +334,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
       billDate: getLocalDateKey(new Date(previewBill.billDate)),
       paymentStatus: previewBill.paymentStatus,
       upiId: business.upiId,
+      language,
       items: previewBill.items,
     });
     const waUrl = buildWhatsAppUrl(previewBill.customerPhone, shareText);
@@ -344,7 +349,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
               className="min-h-[44px] px-4 rounded-full liquid-glass text-sm font-bold text-[var(--ink)] inline-flex items-center gap-1.5 active:scale-95 transition"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back</span>
+              <span>{hi ? 'वापस' : 'Back'}</span>
             </button>
             <div className="flex items-center gap-2">
               {previewBill.docType === 'quote' && (
@@ -355,7 +360,11 @@ export const BillsView: React.FC<BillsViewProps> = ({
                   className="min-h-[44px] px-3.5 rounded-full bg-[var(--alert-amber)] text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition"
                 >
                   <FileCheck className="w-4 h-4" />
-                  <span>{convertingId === previewBill.id ? 'Converting...' : 'Convert'}</span>
+                  <span>
+                    {convertingId === previewBill.id
+                      ? hi ? 'बदल रहे हैं...' : 'Converting...'
+                      : hi ? 'बिल बनाएं' : 'Convert'}
+                  </span>
                 </button>
               )}
               <button
@@ -367,7 +376,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 className="min-h-[44px] px-3.5 rounded-full bg-[var(--debit-green)] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm active:scale-95 transition"
               >
                 <MessageCircle className="w-4 h-4" />
-                <span>Share</span>
+                <span>{hi ? 'भेजें' : 'Share'}</span>
               </button>
               <button
                 type="button"
@@ -375,7 +384,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-sm font-bold inline-flex items-center gap-2 tactile-key-primary active:scale-95 transition"
               >
                 <Printer className="w-4 h-4" />
-                <span>Print 58mm</span>
+                <span>{hi ? '58mm प्रिंट' : 'Print 58mm'}</span>
               </button>
             </div>
           </div>
@@ -384,29 +393,30 @@ export const BillsView: React.FC<BillsViewProps> = ({
             <div className="text-center border-b border-dashed border-slate-400 pb-2 space-y-0.5">
               <p className="text-sm font-bold uppercase">{business.name}</p>
               {business.address && <p className="text-[11px]">{business.address}</p>}
-              {business.phone && <p className="text-[11px]">Tel: +91 {business.phone}</p>}
+              {business.phone && <p className="text-[11px]">{hi ? 'फोन:' : 'Tel:'} +91 {business.phone}</p>}
               {business.gstNumber && <p className="text-[11px]">GSTIN: {business.gstNumber}</p>}
             </div>
 
             <div className="border-b border-dashed border-slate-400 pb-2 space-y-0.5 text-[11px]">
               <div className="flex justify-between">
                 <span>
-                  {previewBill.docType === 'bill' ? 'BILL' : 'QUOTE'} #{previewBill.billNumber}
+                  {previewBill.docType === 'bill' ? (hi ? 'बिल' : 'BILL') : hi ? 'अनुमान' : 'QUOTE'} #{previewBill.billNumber}
                 </span>
-                <span>{new Date(previewBill.billDate).toLocaleDateString('en-IN')}</span>
+                <span>{new Date(previewBill.billDate).toLocaleDateString(hi ? 'hi-IN' : 'en-IN')}</span>
               </div>
-              <p>Party: {previewBill.customerName}</p>
+              <p>{hi ? 'ग्राहक:' : 'Party:'} {previewBill.customerName}</p>
               {previewBill.docType === 'bill' && previewBill.paymentStatus && (
                 <p>
-                  Status: {previewBill.paymentStatus === 'paid' ? 'PAID' : 'CREDIT (UNPAID)'}
+                  {hi ? 'स्थिति:' : 'Status:'}{' '}
+                  {previewBill.paymentStatus === 'paid' ? (hi ? 'चुकता' : 'PAID') : hi ? 'बाकी' : 'CREDIT (UNPAID)'}
                 </p>
               )}
             </div>
 
             <div className="space-y-1.5 border-b border-dashed border-slate-400 pb-2">
               <div className="flex justify-between font-bold border-b border-slate-300 pb-1">
-                <span>ITEM</span>
-                <span>QTY×RATE = AMT</span>
+                <span>{hi ? 'सामान' : 'ITEM'}</span>
+                <span>{hi ? 'मात्रा×दर = रकम' : 'QTY×RATE = AMT'}</span>
               </div>
               {previewBill.items.map((it, idx) => (
                 <div key={idx} className="space-y-0.5">
@@ -425,7 +435,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
 
             <div className="space-y-1 text-[11px] font-tabular">
               <div className="flex justify-between">
-                <span>SUBTOTAL</span>
+                <span>{hi ? 'उप-कुल' : 'SUBTOTAL'}</span>
                 <span>{formatINR(previewBill.subtotal)}</span>
               </div>
               {previewBill.totalGst > 0 ? (
@@ -447,12 +457,12 @@ export const BillsView: React.FC<BillsViewProps> = ({
               )}
               {Number(previewBill.discountAmount) > 0 && (
                 <div className="flex justify-between">
-                  <span>DISCOUNT</span>
+                  <span>{hi ? 'छूट' : 'DISCOUNT'}</span>
                   <span>-{formatINR(Number(previewBill.discountAmount))}</span>
                 </div>
               )}
               <div className="flex justify-between text-sm font-bold border-t border-dashed border-slate-400 pt-1">
-                <span>TOTAL</span>
+                <span>{hi ? 'कुल रकम' : 'TOTAL'}</span>
                 <span>{formatINR(previewBill.totalAmount)}</span>
               </div>
             </div>
@@ -460,15 +470,17 @@ export const BillsView: React.FC<BillsViewProps> = ({
             {business.upiId && (
               <div className="pt-2 border-t border-dashed border-slate-400 flex flex-col items-center gap-1">
                 <QRCodeSVG value={upi} size={88} />
-                <p className="text-[10px]">Scan &amp; Pay ({business.upiId})</p>
+                <p className="text-[10px]">{hi ? 'स्कैन कर भुगतान करें' : 'Scan & Pay'} ({business.upiId})</p>
               </div>
             )}
 
             <p className="text-center text-[10px] pt-1">
-              {previewBill.notes || 'Thank you for your business!'}
+              {previewBill.notes || (hi ? 'खरीदारी के लिए धन्यवाद!' : 'Thank you for your business!')}
             </p>
             <p className="text-center text-[9px] text-slate-500">
-              Retail estimate / computer-generated bill. Verify GSTIN before tax filing.
+              {hi
+                ? 'कंप्यूटर द्वारा निर्मित रसीद / अनुमान।'
+                : 'Retail estimate / computer-generated bill. Verify GSTIN before tax filing.'}
             </p>
           </div>
         </div>
@@ -484,7 +496,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
             className="min-h-[44px] px-4 rounded-full liquid-glass text-sm font-bold text-[var(--ink)] inline-flex items-center gap-1.5 active:scale-95 transition"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Back</span>
+            <span>{hi ? 'वापस' : 'Back'}</span>
           </button>
           <div className="flex items-center gap-2 flex-wrap">
             {previewBill.docType === 'quote' && (
@@ -496,7 +508,9 @@ export const BillsView: React.FC<BillsViewProps> = ({
               >
                 <FileCheck className="w-4 h-4" />
                 <span>
-                  {convertingId === previewBill.id ? 'Converting...' : 'Convert to Bill'}
+                  {convertingId === previewBill.id
+                    ? hi ? 'बदल रहे हैं...' : 'Converting...'
+                    : hi ? 'बिल में बदलें' : 'Convert to Bill'}
                 </span>
               </button>
             )}
@@ -517,7 +531,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
               className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-sm font-bold inline-flex items-center gap-2 tactile-key-primary active:scale-95 transition"
             >
               <Printer className="w-4 h-4" />
-              <span>Print / PDF</span>
+              <span>{hi ? 'प्रिंट / PDF' : 'Print / PDF'}</span>
             </button>
           </div>
         </div>
@@ -530,13 +544,15 @@ export const BillsView: React.FC<BillsViewProps> = ({
           >
             <div className="min-w-0">
               <p className="text-xs font-bold uppercase tracking-wider opacity-80">
-                {previewBill.docType === 'bill' ? 'Tax / Retail Bill' : 'Price Quote'}
+                {previewBill.docType === 'bill'
+                  ? hi ? 'टैक्स / खुदरा बिल' : 'Tax / Retail Bill'
+                  : hi ? 'कीमत अनुमान' : 'Price Quote'}
               </p>
               <h2 className="font-display text-xl font-extrabold break-words">{business.name}</h2>
               {business.gstNumber && (
                 <p className="text-xs opacity-90 break-all">GSTIN: {business.gstNumber}</p>
               )}
-              {business.phone && <p className="text-xs opacity-90">Phone: +91 {business.phone}</p>}
+              {business.phone && <p className="text-xs opacity-90">{hi ? 'फोन:' : 'Phone:'} +91 {business.phone}</p>}
             </div>
             <div className="text-left sm:text-right font-tabular shrink-0">
               <p className="text-sm font-extrabold">{previewBill.billNumber}</p>
@@ -549,7 +565,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                       : 'bg-red-100 text-red-800'
                   }`}
                 >
-                  {previewBill.paymentStatus === 'paid' ? 'Paid' : 'Credit / Unpaid'}
+                  {previewBill.paymentStatus === 'paid' ? (hi ? 'चुकता' : 'Paid') : hi ? 'बाकी' : 'Credit / Unpaid'}
                 </span>
               )}
             </div>
@@ -558,7 +574,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
           <div className="p-4 space-y-4">
             <div className="flex justify-between items-center gap-3 border-b border-slate-100 pb-3">
               <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase text-slate-500">Bill To</p>
+                <p className="text-[11px] font-bold uppercase text-slate-500">{hi ? 'ग्राहक' : 'Bill To'}</p>
                 <p className="text-base font-extrabold truncate">{previewBill.customerName}</p>
                 {previewBill.customerPhone && (
                   <p className="text-xs font-tabular text-slate-500">+91 {previewBill.customerPhone}</p>
@@ -575,11 +591,11 @@ export const BillsView: React.FC<BillsViewProps> = ({
               <table className="w-full text-xs text-left min-w-[280px]">
                 <thead>
                   <tr className="border-b border-slate-200 text-[10px] text-slate-500 uppercase">
-                    <th className="py-2 pr-2">Item</th>
-                    <th className="py-2 px-1 text-right">Qty</th>
-                    <th className="py-2 px-1 text-right">Rate</th>
+                    <th className="py-2 pr-2">{hi ? 'सामान' : 'Item'}</th>
+                    <th className="py-2 px-1 text-right">{hi ? 'मात्रा' : 'Qty'}</th>
+                    <th className="py-2 px-1 text-right">{hi ? 'दर' : 'Rate'}</th>
                     <th className="py-2 px-1 text-right">GST%</th>
-                    <th className="py-2 pl-1 text-right">Total</th>
+                    <th className="py-2 pl-1 text-right">{hi ? 'कुल' : 'Total'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-tabular">
@@ -601,7 +617,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
             <div className="border-t border-slate-200 pt-3 flex justify-end">
               <div className="w-full max-w-[240px] space-y-1 text-xs font-tabular">
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Subtotal</span>
+                  <span className="text-slate-500">{hi ? 'उप-कुल' : 'Subtotal'}</span>
                   <span>{formatINR(previewBill.subtotal)}</span>
                 </div>
                 {previewBill.totalGst > 0 ? (
@@ -617,18 +633,18 @@ export const BillsView: React.FC<BillsViewProps> = ({
                   </>
                 ) : (
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Total GST</span>
+                    <span className="text-slate-500">{hi ? 'कुल GST' : 'Total GST'}</span>
                     <span>{formatINR(previewBill.totalGst)}</span>
                   </div>
                 )}
                 {Number(previewBill.discountAmount) > 0 && (
                   <div className="flex justify-between text-emerald-700">
-                    <span>Discount</span>
+                    <span>{hi ? 'छूट' : 'Discount'}</span>
                     <span>-{formatINR(Number(previewBill.discountAmount))}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-base font-extrabold border-t border-slate-200 pt-1">
-                  <span>Grand Total</span>
+                  <span>{hi ? 'कुल रकम' : 'Grand Total'}</span>
                   <span className="text-[var(--brand)]">
                     {formatINR(previewBill.totalAmount)}
                   </span>
@@ -638,11 +654,12 @@ export const BillsView: React.FC<BillsViewProps> = ({
 
             <div className="border-t border-slate-100 pt-3 space-y-1">
               {previewBill.notes && (
-                <p className="text-xs text-slate-600">Note: {previewBill.notes}</p>
+                <p className="text-xs text-slate-600">{hi ? 'विवरण:' : 'Note:'} {previewBill.notes}</p>
               )}
               <p className="text-[10px] text-slate-400">
-                Computer-generated retail bill / estimate. Verify GSTIN and tax rates before official
-                GST filing.
+                {hi
+                  ? 'कंप्यूटर द्वारा निर्मित खुदरा बिल / अनुमान।'
+                  : 'Computer-generated retail bill / estimate. Verify GSTIN and tax rates before official GST filing.'}
               </p>
             </div>
           </div>
@@ -657,10 +674,12 @@ export const BillsView: React.FC<BillsViewProps> = ({
       <div className="flex items-center justify-between gap-2">
         <div>
           <h2 className="font-display text-2xl font-extrabold tracking-tight text-[var(--ink)]">
-            Bills &amp; Quotes
+            {hi ? 'बिल व अनुमान' : 'Bills & Quotes'}
           </h2>
           <p className="text-xs font-medium text-[var(--ink-muted)] mt-0.5">
-            GST invoices, estimates, and 58mm receipts
+            {hi
+              ? 'GST बिल, पक्के बिल, अनुमान व 58mm पर्ची'
+              : 'GST invoices, estimates, and 58mm receipts'}
           </p>
         </div>
         <button
@@ -672,7 +691,11 @@ export const BillsView: React.FC<BillsViewProps> = ({
           className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 tactile-key-primary active:scale-95 transition"
         >
           <Plus className="w-4 h-4" />
-          <span>New {docTypeFilter === 'bill' ? 'Bill' : 'Quote'}</span>
+          <span>
+            {hi
+              ? docTypeFilter === 'bill' ? 'नया बिल' : 'नया अनुमान'
+              : `New ${docTypeFilter === 'bill' ? 'Bill' : 'Quote'}`}
+          </span>
         </button>
       </div>
 
@@ -684,10 +707,12 @@ export const BillsView: React.FC<BillsViewProps> = ({
           </div>
           <div className="min-w-0">
             <h3 className="font-display text-sm font-extrabold text-[var(--ink)] leading-tight">
-              Voice Bill Builder
+              {hi ? 'बोलकर बिल बनाएं' : 'Voice Bill Builder'}
             </h3>
             <p className="text-xs text-[var(--ink-muted)] leading-snug mt-0.5 truncate">
-              Speak &quot;Verma 2 flour 480 and 1 oil 175 bill&quot;
+              {hi
+                ? 'बोलें "वर्मा 2 आटा 480 और 1 तेल 175 बिल"'
+                : 'Speak "Verma 2 flour 480 and 1 oil 175 bill"'}
             </p>
           </div>
         </div>
@@ -700,7 +725,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
           className="min-h-[40px] px-3.5 rounded-full ios-liquid-glass-regular text-[var(--ink)] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 active:scale-[0.965] transition"
         >
           <Mic className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
-          <span>Speak</span>
+          <span>{hi ? 'बोलें' : 'Speak'}</span>
         </button>
       </div>
 
@@ -728,7 +753,9 @@ export const BillsView: React.FC<BillsViewProps> = ({
                   className="absolute inset-0 rounded-full ios-liquid-glass-thick shadow-xs"
                 />
               )}
-              <span className="relative z-10">{tab === 'bill' ? 'Bills' : 'Quotes'}</span>
+              <span className="relative z-10">
+                {tab === 'bill' ? (hi ? 'बिल' : 'Bills') : hi ? 'अनुमान' : 'Quotes'}
+              </span>
             </button>
           );
         })}
@@ -742,7 +769,11 @@ export const BillsView: React.FC<BillsViewProps> = ({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={`Search ${docTypeFilter === 'bill' ? 'bills' : 'quotes'} by number, customer, or mobile...`}
+            placeholder={
+              hi
+                ? `${docTypeFilter === 'bill' ? 'बिल' : 'अनुमान'} नंबर, ग्राहक या मोबाइल से खोजें...`
+                : `Search ${docTypeFilter === 'bill' ? 'bills' : 'quotes'} by number, customer, or mobile...`
+            }
             className="w-full min-h-[46px] rounded-full ios-liquid-glass-regular pl-10 pr-4 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)] transition"
           />
         </div>
@@ -754,7 +785,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
           <button
             type="button"
             onClick={() => setDeductNotice('')}
-            aria-label="Dismiss notice"
+            aria-label={hi ? 'सूचना हटाएं' : 'Dismiss notice'}
             className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center active:scale-[0.965] transition"
           >
             <X className="w-4 h-4" strokeWidth={1.6} />
@@ -768,7 +799,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
           <button
             type="button"
             onClick={() => setListError('')}
-            aria-label="Dismiss error"
+            aria-label={hi ? 'त्रुटि हटाएं' : 'Dismiss error'}
             className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center"
           >
             <X className="w-4 h-4" />
@@ -780,7 +811,9 @@ export const BillsView: React.FC<BillsViewProps> = ({
       <div className="grid grid-cols-2 gap-3">
         <div className="rounded-[22px] ios27-ceramic-tile p-4">
           <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-            Total {docTypeFilter === 'bill' ? 'Sales' : 'Quotes'}
+            {hi
+              ? docTypeFilter === 'bill' ? 'कुल बिक्री' : 'कुल अनुमान'
+              : `Total ${docTypeFilter === 'bill' ? 'Sales' : 'Quotes'}`}
           </p>
           <p className="font-display text-xl font-extrabold font-tabular text-[var(--ink)] mt-1">
             {formatINR(totalSales)}
@@ -788,7 +821,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
         </div>
         <div className="rounded-[22px] ios27-ceramic-tile p-4">
           <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
-            Total GST
+            {hi ? 'कुल GST' : 'Total GST'}
           </p>
           <p className="font-display text-xl font-extrabold font-tabular text-[var(--ink)] mt-1">
             {formatINR(totalGst)}
@@ -804,8 +837,12 @@ export const BillsView: React.FC<BillsViewProps> = ({
           </div>
           <p className="font-display text-base font-bold text-[var(--ink)]">
             {searchQuery.trim()
-              ? `No ${docTypeFilter}s matched "${searchQuery.trim()}".`
-              : `Create your first itemized, GST, or 58mm ${docTypeFilter}`}
+              ? hi
+                ? `"${searchQuery.trim()}" से कोई ${docTypeFilter === 'bill' ? 'बिल' : 'अनुमान'} नहीं मिला।`
+                : `No ${docTypeFilter}s matched "${searchQuery.trim()}".`
+              : hi
+                ? `पहला ${docTypeFilter === 'bill' ? 'बिल' : 'अनुमान'} बनाएं`
+                : `Create your first itemized, GST, or 58mm ${docTypeFilter}`}
           </p>
           <button
             type="button"
@@ -813,7 +850,11 @@ export const BillsView: React.FC<BillsViewProps> = ({
             className="min-h-[44px] px-5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-sm font-semibold inline-flex items-center gap-1.5 tactile-key-primary active:scale-95 transition"
           >
             <Plus className="w-4 h-4" />
-            <span>Create {docTypeFilter === 'bill' ? 'Bill' : 'Quote'}</span>
+            <span>
+              {hi
+                ? docTypeFilter === 'bill' ? 'बिल बनाएं' : 'अनुमान बनाएं'
+                : `Create ${docTypeFilter === 'bill' ? 'Bill' : 'Quote'}`}
+            </span>
           </button>
         </div>
       ) : (
@@ -848,7 +889,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                         {b.billNumber} · {b.customerName}
                       </p>
                       <p className="text-[11px] font-medium text-[var(--ink-muted)] mt-0.5 leading-snug truncate">
-                        {b.items.length} item(s) · {formatDateTime(b.billDate)}
+                        {b.items.length} {hi ? 'सामान' : 'item(s)'} · {formatDateTime(b.billDate)}
                         {b.createdByName ? ` · ${b.createdByName}` : ''}
                       </p>
                     </div>
@@ -867,7 +908,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                               : 'text-[var(--debit-green)]'
                           }`}
                         >
-                          {isUnpaid ? 'Credit' : 'Paid'}
+                          {isUnpaid ? (hi ? 'बाकी' : 'Credit') : hi ? 'चुकता' : 'Paid'}
                         </span>
                       )}
                     </div>
@@ -876,8 +917,8 @@ export const BillsView: React.FC<BillsViewProps> = ({
                         type="button"
                         disabled={convertingId === b.id}
                         onClick={() => handleConvert(b)}
-                        title="Convert Quote to Bill"
-                        aria-label="Convert Quote to Bill"
+                        title={hi ? 'अनुमान को बिल में बदलें' : 'Convert Quote to Bill'}
+                        aria-label={hi ? 'अनुमान को बिल में बदलें' : 'Convert Quote to Bill'}
                         className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--alert-amber)] hover:bg-[var(--alert-tint)] active:scale-95 transition"
                       >
                         <FileCheck className="w-4 h-4" />
@@ -893,14 +934,14 @@ export const BillsView: React.FC<BillsViewProps> = ({
                           setArmedDeleteId(b.id);
                         }
                       }}
-                      aria-label={`Delete ${b.billNumber}`}
+                      aria-label={hi ? `${b.billNumber} हटाएं` : `Delete ${b.billNumber}`}
                       className={`min-w-[44px] min-h-[44px] px-2.5 rounded-full text-xs font-semibold flex items-center justify-center active:scale-95 transition ${
                         armed
                           ? 'bg-[var(--credit-red)] text-white shadow-sm'
                           : 'text-[var(--ink-muted)] hover:text-[var(--credit-red)] hover:bg-[var(--credit-tint)]'
                       }`}
                     >
-                      {armed ? 'Confirm?' : <Trash2 className="w-4 h-4" />}
+                      {armed ? (hi ? 'हटाएं?' : 'Confirm?') : <Trash2 className="w-4 h-4" />}
                     </button>
                   </div>
                 </motion.div>
@@ -919,11 +960,19 @@ export const BillsView: React.FC<BillsViewProps> = ({
             if (onClearPrefill) onClearPrefill();
           }
         }}
-        title={`New ${docTypeFilter === 'bill' ? 'Bill' : 'Quote'}`}
+        title={
+          hi
+            ? docTypeFilter === 'bill' ? 'नया बिल' : 'नया अनुमान'
+            : `New ${docTypeFilter === 'bill' ? 'Bill' : 'Quote'}`
+        }
         subtitle={
           docTypeFilter === 'bill'
-            ? 'Itemized invoice · Auto-deducts stock when linked'
-            : 'Customer price estimate'
+            ? hi
+              ? 'बिल विवरण · लिंक होने पर स्टॉक खुद घटेगा'
+              : 'Itemized invoice · Auto-deducts stock when linked'
+            : hi
+              ? 'ग्राहक हेतु कीमत अनुमान'
+              : 'Customer price estimate'
         }
         initialDetent="full"
       >
@@ -931,19 +980,19 @@ export const BillsView: React.FC<BillsViewProps> = ({
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Customer Name
+                {hi ? 'ग्राहक का नाम' : 'Customer Name'}
               </label>
               <input
                 type="text"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
-                placeholder="Customer name"
+                placeholder={hi ? 'ग्राहक का नाम' : 'Customer name'}
                 className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
               />
             </div>
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Mobile Number
+                {hi ? 'मोबाइल नंबर' : 'Mobile Number'}
               </label>
               <input
                 type="tel"
@@ -959,7 +1008,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-xs font-bold text-[var(--ink-muted)] uppercase">
-                Items {docTypeFilter === 'bill' ? '· Auto-deducts Stock' : ''}
+                {hi ? 'सामान' : 'Items'} {docTypeFilter === 'bill' ? (hi ? '· स्टॉक खुद घटेगा' : '· Auto-deducts Stock') : ''}
               </span>
               <button
                 type="button"
@@ -968,7 +1017,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 }
                 className="min-h-[36px] px-2.5 rounded-lg text-xs font-extrabold text-[var(--brand-accent)] bg-[var(--brand-tint)] active:scale-95 transition"
               >
-                + Add Item
+                {hi ? '+ सामान जोड़ें' : '+ Add Item'}
               </button>
             </div>
 
@@ -976,7 +1025,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
               <div className="flex items-center gap-2 rounded-xl bg-[var(--surface-subtle)] px-3 py-2.5">
                 <Package className="w-4 h-4 text-[var(--brand-accent)] shrink-0" />
                 <select
-                  aria-label="Pick item from stock"
+                  aria-label={hi ? 'स्टॉक से सामान चुनें' : 'Pick item from stock'}
                   defaultValue=""
                   onChange={(e) => {
                     const picked = stockItems.find((s) => s.id === e.target.value);
@@ -997,11 +1046,13 @@ export const BillsView: React.FC<BillsViewProps> = ({
                   className="flex-1 min-w-0 bg-transparent text-xs font-bold text-[var(--ink)] outline-none"
                 >
                   <option value="">
-                    + Add from Stock Inventory ({stockItems.length} items)...
+                    {hi
+                      ? `+ दुकान स्टॉक से चुनें (${stockItems.length} सामान)...`
+                      : `+ Add from Stock Inventory (${stockItems.length} items)...`}
                   </option>
                   {stockItems.map((stk) => (
                     <option key={stk.id} value={stk.id}>
-                      {stk.name} — ₹{stk.salePrice}/{stk.unit} ({stk.quantity} left)
+                      {stk.name} — ₹{stk.salePrice}/{stk.unit} ({stk.quantity} {hi ? 'शेष' : 'left'})
                     </option>
                   ))}
                 </select>
@@ -1022,14 +1073,14 @@ export const BillsView: React.FC<BillsViewProps> = ({
                       next[idx] = { ...it, name: e.target.value, stockItemId: undefined };
                       setItems(next);
                     }}
-                    placeholder="Item name"
+                    placeholder={hi ? 'सामान का नाम' : 'Item name'}
                     className="flex-1 min-w-0 min-h-[40px] rounded-xl bg-[var(--surface)] px-3 text-xs font-semibold text-[var(--ink)] outline-none shadow-xs"
                   />
                   {items.length > 1 && (
                     <button
                       type="button"
                       onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
-                      aria-label="Remove item"
+                      aria-label={hi ? 'सामान हटाएं' : 'Remove item'}
                       className="min-w-[40px] min-h-[40px] rounded-xl bg-[var(--surface)] text-[var(--credit-red)] flex items-center justify-center shrink-0 active:scale-95 transition"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1039,7 +1090,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                 <div className="grid grid-cols-3 gap-2">
                   <div className="min-w-0">
                     <span className="block text-[10px] font-bold text-[var(--ink-muted)] mb-0.5 px-1">
-                      Qty
+                      {hi ? 'मात्रा' : 'Qty'}
                     </span>
                     <input
                       type="number"
@@ -1056,7 +1107,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                   </div>
                   <div className="min-w-0">
                     <span className="block text-[10px] font-bold text-[var(--ink-muted)] mb-0.5 px-1">
-                      Rate ₹
+                      {hi ? 'दर ₹' : 'Rate ₹'}
                     </span>
                     <input
                       type="number"
@@ -1096,7 +1147,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Discount (₹)
+                {hi ? 'छूट (₹)' : 'Discount (₹)'}
               </label>
               <input
                 type="number"
@@ -1111,7 +1162,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
             {docTypeFilter === 'bill' && (
               <div>
                 <span className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Payment Mode
+                  {hi ? 'भुगतान प्रकार' : 'Payment Mode'}
                 </span>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
@@ -1123,7 +1174,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                         : 'bg-[var(--surface-subtle)] text-[var(--ink)]'
                     }`}
                   >
-                    Paid
+                    {hi ? 'चुकता' : 'Paid'}
                   </button>
                   <button
                     type="button"
@@ -1134,7 +1185,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
                         : 'bg-[var(--surface-subtle)] text-[var(--ink)]'
                     }`}
                   >
-                    Credit
+                    {hi ? 'बाकी' : 'Credit'}
                   </button>
                 </div>
               </div>
@@ -1144,13 +1195,13 @@ export const BillsView: React.FC<BillsViewProps> = ({
           {docTypeFilter === 'bill' && paymentStatus === 'paid' && (
             <div className="flex items-center justify-between gap-2 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 py-2">
               <span className="text-[11px] font-bold text-[var(--ink-muted)]">
-                Sync Paid Bill to Cashbook
+                {hi ? 'चुकता बिल कैशबुक में जोड़ें' : 'Sync Paid Bill to Cashbook'}
               </span>
               <div className="flex items-center gap-1">
                 {(
                   [
-                    { id: null, label: 'Off' },
-                    { id: 'cash', label: 'Cash' },
+                    { id: null, label: hi ? 'बंद' : 'Off' },
+                    { id: 'cash', label: hi ? 'नकद' : 'Cash' },
                     { id: 'upi', label: 'UPI' },
                   ] as const
                 ).map((opt) => (
@@ -1173,15 +1224,15 @@ export const BillsView: React.FC<BillsViewProps> = ({
 
           <div>
             <span className="block text-xs font-bold text-[var(--ink-muted)] mb-1.5">
-              Select Bill Template
+              {hi ? 'बिल प्रारूप चुनें' : 'Select Bill Template'}
             </span>
             <div className="grid grid-cols-2 gap-2">
               {(
                 [
-                  { id: 'gst-color', label: 'Coloured GST' },
-                  { id: 'modern', label: 'Modern' },
-                  { id: 'classic', label: 'Classic' },
-                  { id: 'thermal-58', label: '58mm Thermal' },
+                  { id: 'gst-color', label: hi ? 'रंगीन GST' : 'Coloured GST' },
+                  { id: 'modern', label: hi ? 'आधुनिक' : 'Modern' },
+                  { id: 'classic', label: hi ? 'सादा' : 'Classic' },
+                  { id: 'thermal-58', label: hi ? '58mm थर्मल' : '58mm Thermal' },
                 ] as const
               ).map((tpl) => (
                 <button
@@ -1201,7 +1252,9 @@ export const BillsView: React.FC<BillsViewProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">Notes</label>
+            <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+              {hi ? 'विवरण' : 'Notes'}
+            </label>
             <input
               type="text"
               value={notes}
@@ -1212,7 +1265,9 @@ export const BillsView: React.FC<BillsViewProps> = ({
 
           <div className="flex items-center justify-between pt-2">
             <div>
-              <p className="text-xs text-[var(--ink-muted)]">Grand Total (incl. GST)</p>
+              <p className="text-xs text-[var(--ink-muted)]">
+                {hi ? 'कुल रकम (GST सहित)' : 'Grand Total (incl. GST)'}
+              </p>
               <p className="font-display text-xl font-extrabold font-tabular text-[var(--ink)]">
                 {formatINR(grandTotal)}
               </p>
@@ -1223,7 +1278,7 @@ export const BillsView: React.FC<BillsViewProps> = ({
               onClick={handleCreate}
               className="min-h-[48px] px-5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-semibold text-sm tactile-key-primary disabled:opacity-60 active:scale-95 transition"
             >
-              {saving ? 'Saving...' : 'Save & Preview'}
+              {saving ? (hi ? 'सहेज रहे हैं...' : 'Saving...') : hi ? 'सहेजें व देखें' : 'Save & Preview'}
             </button>
           </div>
           {error && <p className="text-xs font-bold text-[var(--credit-red)]">{error}</p>}

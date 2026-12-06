@@ -22,7 +22,7 @@ import type {
   StockItem,
   TxDirection,
 } from './types';
-import { getLocalDateKey } from './i18n';
+import { formatExactINR, getLocalDateKey } from './i18n';
 import { DEFAULT_STARTER_PROFILE_NAME, isGenericProfileName } from './persona';
 import { decryptString, encryptString, isEncryptedEnvelope } from './e2ee';
 import { validateSafeBackupJson } from './security';
@@ -635,7 +635,7 @@ export function applyAddTransactionAtomic(
   const txId = makeGuestId('tx');
   const noteSummary =
     clampStr(params.note, 160) ||
-    `${params.direction === 'given' ? 'Credit' : 'Payment'} ₹${cleanAmount.toLocaleString('en-IN')}`;
+    `${params.direction === 'given' ? 'Credit' : 'Payment'} ${formatExactINR(cleanAmount)}`;
   const shouldSyncGalla = Boolean(params.syncToGalla);
 
   let nextAccounts: LedgerAccount[];
@@ -765,7 +765,7 @@ function recalculateAccountSummary(
   const latest = sorted[0];
   const lastNote =
     clampStr(latest.note, 160) ||
-    `${latest.direction === 'given' ? 'Credit' : 'Payment'} ₹${latest.amount.toLocaleString('en-IN')}`;
+    `${latest.direction === 'given' ? 'Credit' : 'Payment'} ${formatExactINR(latest.amount)}`;
   return {
     ...account,
     balance: nextBalance,

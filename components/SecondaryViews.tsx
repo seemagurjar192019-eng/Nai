@@ -1277,15 +1277,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <DetentSheetOverlay
         open={activeSheet === 'security'}
         onClose={() => setActiveSheet(null)}
-        title="App Lock"
-        subtitle={appLockPin ? 'Passcode Active' : 'Passcode Off'}
+        title={isHi ? 'ऐप लॉक' : 'App Lock'}
+        subtitle={
+          appLockPin
+            ? isHi
+              ? 'पिन चालू है'
+              : 'Passcode Active'
+            : isHi
+              ? 'पिन बंद है'
+              : 'Passcode Off'
+        }
         initialDetent="peek"
         allowDetentToggle={false}
       >
         <div className="space-y-4">
           <div className="space-y-2">
             <label className="block text-xs font-bold text-[var(--ink-muted)]">
-              4-Digit App Passcode
+              {isHi ? '4 अंकों का ऐप पिन' : '4-Digit App Passcode'}
             </label>
             <input
               type="password"
@@ -1293,7 +1301,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               maxLength={4}
               value={pinInput}
               onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
-              placeholder={appLockPin ? 'Enter new 4-digit PIN' : 'e.g. 1234'}
+              placeholder={
+                appLockPin
+                  ? isHi
+                    ? 'नया 4 अंकों का पिन लिखें'
+                    : 'Enter new 4-digit PIN'
+                  : isHi
+                    ? 'जैसे 1234'
+                    : 'e.g. 1234'
+              }
               className="w-full min-h-[50px] rounded-2xl bg-[var(--surface-subtle)] px-4 text-center text-base sm:text-2xl font-extrabold font-tabular tracking-wider sm:tracking-[0.3em] text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)] whitespace-nowrap overflow-hidden text-ellipsis"
             />
             <div className="flex gap-2">
@@ -1302,7 +1318,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 disabled={busyAction === 'pin'}
                 onClick={() => {
                   if (pinInput.length !== 4) {
-                    setSheetError('PIN must be exactly 4 digits.');
+                    setSheetError(
+                      isHi ? 'पिन ठीक 4 अंकों का होना चाहिए।' : 'PIN must be exactly 4 digits.'
+                    );
                     return;
                   }
                   void runSafely(
@@ -1311,13 +1329,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       await onSavePin(pinInput);
                       setPinInput('');
                     },
-                    '4-Digit PIN saved',
+                    isHi ? '4 अंकों का पिन सहेजा गया' : '4-Digit PIN saved',
                     true
                   );
                 }}
                 className="flex-1 min-h-[46px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm tactile-key-primary disabled:opacity-60"
               >
-                {busyAction === 'pin' ? 'Saving...' : appLockPin ? 'Update PIN' : 'Enable PIN'}
+                {busyAction === 'pin'
+                  ? isHi
+                    ? 'सहेजा जा रहा...'
+                    : 'Saving...'
+                  : appLockPin
+                    ? isHi
+                      ? 'पिन बदलें'
+                      : 'Update PIN'
+                    : isHi
+                      ? 'पिन चालू करें'
+                      : 'Enable PIN'}
               </button>
               {appLockPin && (
                 <button
@@ -1330,13 +1358,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         await onSavePin('');
                         setPinInput('');
                       },
-                      'App PIN disabled',
+                      isHi ? 'ऐप पिन बंद हो गया' : 'App PIN disabled',
                       true
                     )
                   }
                   className="min-h-[46px] px-4 rounded-2xl bg-[var(--credit-tint)] text-[var(--credit-red)] font-extrabold text-xs"
                 >
-                  Turn Off
+                  {isHi ? 'बंद करें' : 'Turn Off'}
                 </button>
               )}
             </div>
@@ -1347,19 +1375,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-2 text-xs font-bold text-[var(--ink)]">
                   <Timer className="w-3.5 h-3.5 text-[var(--ink)]" />
-                  <span>Idle Auto-Lock</span>
+                  <span>{isHi ? 'ऑटो लॉक समय' : 'Idle Auto-Lock'}</span>
                 </span>
                 <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
-                  {appLockPin ? autoLockLabel : 'Requires PIN'}
+                  {appLockPin ? autoLockLabel : isHi ? 'पिन जरूरी' : 'Requires PIN'}
                 </span>
               </div>
               <div className="grid grid-cols-4 gap-1.5 rounded-2xl liquid-glass p-1">
                 {(
                   [
-                    { sec: 0, label: 'Off' },
-                    { sec: 60, label: '1m' },
-                    { sec: 300, label: '5m' },
-                    { sec: 900, label: '15m' },
+                    { sec: 0, label: isHi ? 'बंद' : 'Off' },
+                    { sec: 60, label: isHi ? '1 मि' : '1m' },
+                    { sec: 300, label: isHi ? '5 मि' : '5m' },
+                    { sec: 900, label: isHi ? '15 मि' : '15m' },
                   ] as const
                 ).map((opt) => {
                   const selected = autoLockSeconds === opt.sec;
@@ -1371,7 +1399,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       onClick={(e) => {
                         haptics.clickFallbackSelect(e.detail);
                         onChangeAutoLockSeconds(opt.sec);
-                        flash(opt.sec === 0 ? 'Auto-lock off' : `Auto-lock ${opt.label}`);
+                        flash(
+                          opt.sec === 0
+                            ? isHi
+                              ? 'ऑटो लॉक बंद'
+                              : 'Auto-lock off'
+                            : isHi
+                              ? `ऑटो लॉक ${opt.label}`
+                              : `Auto-lock ${opt.label}`
+                        );
                       }}
                       className={`min-h-[44px] rounded-xl text-xs font-extrabold transition ${
                         selected
@@ -1397,7 +1433,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               const next = setScramblePinPadEnabled(!scramblePinPad);
               setScramblePinPadState(next);
               haptics.clickFallbackTap(e.detail);
-              flash(next ? 'Anti-peep keypad on' : 'Standard keypad');
+              flash(
+                next
+                  ? isHi
+                    ? 'सुरक्षित कीपैड चालू'
+                    : 'Anti-peep keypad on'
+                  : isHi
+                    ? 'सामान्य कीपैड'
+                    : 'Standard keypad'
+              );
             }}
             className="w-full pt-3 border-t border-[var(--surface-border)] flex items-center justify-between gap-3 text-left"
           >
@@ -1405,10 +1449,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <Shuffle className="w-4 h-4 text-[var(--ink)] shrink-0" />
               <span className="min-w-0">
                 <span className="block text-sm font-bold text-[var(--ink)]">
-                  Scrambled Keypad
+                  {isHi ? 'बदलने वाला कीपैड' : 'Scrambled Keypad'}
                 </span>
                 <span className="block text-[11px] text-[var(--ink-muted)]">
-                  Shuffle digits on lock screen to prevent shoulder surfing
+                  {isHi
+                    ? 'लॉक स्क्रीन पर अंक हर बार बदलकर दिखेंगे'
+                    : 'Shuffle digits on lock screen to prevent shoulder surfing'}
                 </span>
               </span>
             </span>
@@ -1430,7 +1476,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   async () => {
                     await onTogglePasskey(!passkeyEnabled);
                   },
-                  passkeyEnabled ? 'Biometric Passkey removed' : 'Biometric Passkey enabled'
+                  passkeyEnabled
+                    ? isHi
+                      ? 'बायोमेट्रिक लॉक हटाया गया'
+                      : 'Biometric Passkey removed'
+                    : isHi
+                      ? 'बायोमेट्रिक लॉक चालू'
+                      : 'Biometric Passkey enabled'
                 )
               }
               className="w-full pt-3 border-t border-[var(--surface-border)] flex items-center justify-between gap-3 text-left disabled:opacity-60"
@@ -1438,7 +1490,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span className="flex items-center gap-2.5 min-w-0">
                 <Fingerprint className="w-4 h-4 text-[var(--ink)] shrink-0" />
                 <span className="text-sm font-bold text-[var(--ink)]">
-                  Fingerprint / Face Unlock
+                  {isHi ? 'फिंगरप्रिंट / फेस अनलॉक' : 'Fingerprint / Face Unlock'}
                 </span>
               </span>
               <SpringSwitch checked={passkeyEnabled} />
@@ -1655,13 +1707,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <DetentSheetOverlay
         open={activeSheet === 'payments'}
         onClose={() => setActiveSheet(null)}
-        title="UPI QR & Mobile"
+        title={isHi ? 'UPI QR और मोबाइल' : 'UPI QR & Mobile'}
         subtitle={
-          isPersonal
-            ? 'Used on payment links and cards'
-            : isAgriculture
-              ? 'Used on farm buyer slips and payment links'
-              : 'Used on reminder slips and GST bills'
+          isHi
+            ? isPersonal
+              ? 'पेमेंट लिंक और कार्ड पर उपयोग होता है'
+              : isAgriculture
+                ? 'खरीदार पर्ची और पेमेंट लिंक पर उपयोग होता है'
+                : 'रिमाइंडर पर्ची और जीएसटी बिल पर उपयोग होता है'
+            : isPersonal
+              ? 'Used on payment links and cards'
+              : isAgriculture
+                ? 'Used on farm buyer slips and payment links'
+                : 'Used on reminder slips and GST bills'
         }
         initialDetent="peek"
         allowDetentToggle={false}
@@ -1669,7 +1727,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="space-y-4">
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-[var(--ink-muted)]">
-              {isPersonal ? 'Your Mobile Number' : isAgriculture ? 'Farmer Mobile Number' : 'Shop Mobile Number'}
+              {isHi
+                ? isPersonal
+                  ? 'आपका मोबाइल नंबर'
+                  : isAgriculture
+                    ? 'किसान मोबाइल नंबर'
+                    : 'दुकान मोबाइल नंबर'
+                : isPersonal
+                  ? 'Your Mobile Number'
+                  : isAgriculture
+                    ? 'Farmer Mobile Number'
+                    : 'Shop Mobile Number'}
             </label>
             <div className="flex gap-2 min-w-0">
               <input
@@ -1681,13 +1749,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     if (phoneInput && !isValidIndianMobile(phoneInput)) {
-                      setSheetError('Enter a valid 10-digit Indian mobile number.');
+                      setSheetError(
+                        isHi
+                          ? 'सही 10 अंकों का मोबाइल नंबर लिखें।'
+                          : 'Enter a valid 10-digit Indian mobile number.'
+                      );
                       return;
                     }
-                    void runSafely('mobile', () => onSaveMobile(phoneInput), 'Mobile number updated');
+                    void runSafely(
+                      'mobile',
+                      () => onSaveMobile(phoneInput),
+                      isHi ? 'मोबाइल नंबर अपडेट हुआ' : 'Mobile number updated'
+                    );
                   }
                 }}
-                placeholder="Enter 10-digit mobile"
+                placeholder={isHi ? '10 अंकों का मोबाइल नंबर लिखें' : 'Enter 10-digit mobile'}
                 className="flex-1 min-w-0 min-h-[46px] rounded-xl bg-[var(--surface-subtle)] px-3.5 text-sm font-bold font-tabular text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand-accent)]"
               />
               <button
@@ -1695,25 +1771,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 disabled={busyAction === 'mobile'}
                 onClick={() => {
                   if (phoneInput && !isValidIndianMobile(phoneInput)) {
-                    setSheetError('Enter a valid 10-digit Indian mobile number.');
+                    setSheetError(
+                      isHi
+                        ? 'सही 10 अंकों का मोबाइल नंबर लिखें।'
+                        : 'Enter a valid 10-digit Indian mobile number.'
+                    );
                     return;
                   }
                   void runSafely(
                     'mobile',
                     () => onSaveMobile(phoneInput),
-                    'Mobile number updated'
+                    isHi ? 'मोबाइल नंबर अपडेट हुआ' : 'Mobile number updated'
                   );
                 }}
                 className="min-h-[46px] px-4 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold shrink-0"
               >
-                Save
+                {copy.save}
               </button>
             </div>
           </div>
 
           <div className="space-y-1.5">
             <label className="block text-xs font-bold text-[var(--ink-muted)]">
-              {isPersonal || isAgriculture ? 'UPI ID (VPA)' : 'Shop UPI ID (VPA)'}
+              {isHi
+                ? 'UPI आईडी (VPA)'
+                : isPersonal || isAgriculture
+                  ? 'UPI ID (VPA)'
+                  : 'Shop UPI ID (VPA)'}
             </label>
             <div className="flex gap-2 min-w-0">
               <input
@@ -1725,10 +1809,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     e.preventDefault();
                     const clean = upiInput.trim();
                     if (!isValidUpiId(clean)) {
-                      setSheetError('Invalid UPI ID format. Example: shopname@okicici');
+                      setSheetError(
+                        isHi
+                          ? 'सही UPI आईडी लिखें (जैसे name@okicici)'
+                          : 'Invalid UPI ID format. Example: shopname@okicici'
+                      );
                       return;
                     }
-                    void runSafely('upi', () => onSaveUpiId(clean), 'UPI ID saved', true);
+                    void runSafely(
+                      'upi',
+                      () => onSaveUpiId(clean),
+                      isHi ? 'UPI आईडी सहेजी गई' : 'UPI ID saved',
+                      true
+                    );
                   }
                 }}
                 placeholder={isPersonal || isAgriculture ? 'yourname@okicici' : 'shopname@okicici'}
@@ -1740,15 +1833,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={() => {
                   const clean = upiInput.trim();
                   if (!isValidUpiId(clean)) {
-                    setSheetError('Invalid UPI ID format. Example: shopname@okicici');
+                    setSheetError(
+                      isHi
+                        ? 'सही UPI आईडी लिखें (जैसे name@okicici)'
+                        : 'Invalid UPI ID format. Example: shopname@okicici'
+                    );
                     return;
                   }
-                  void runSafely('upi', () => onSaveUpiId(clean), 'UPI ID saved', true);
+                  void runSafely(
+                    'upi',
+                    () => onSaveUpiId(clean),
+                    isHi ? 'UPI आईडी सहेजी गई' : 'UPI ID saved',
+                    true
+                  );
                 }}
                 className="min-h-[46px] px-4 rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1 shrink-0"
               >
                 <QrCode className="w-3.5 h-3.5" />
-                <span>Save UPI</span>
+                <span>{isHi ? 'UPI सहेजें' : 'Save UPI'}</span>
               </button>
             </div>
           </div>
@@ -1780,7 +1882,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 </div>
                 <p className="text-[11px] text-[var(--ink-muted)] leading-snug mt-0.5">
-                  Included automatically on WhatsApp reminders &amp; bills.
+                  {isHi
+                    ? 'व्हाट्सएप रिमाइंडर और बिल पर अपने आप जुड़ेगा।'
+                    : 'Included automatically on WhatsApp reminders & bills.'}
                 </p>
               </div>
             </div>
@@ -2149,7 +2253,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
   onSave,
   onDeleteBusiness,
 }) => {
-  void language;
+  const isHi = language === 'hi';
   const isDefaultStore = isGenericProfileName(business.name);
   const parsedFarmArea = parseFarmAreaFromCategory(business.category);
   const [name, setName] = useState(
@@ -2183,30 +2287,38 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
 
   const isNonRetail = isPersonal || isAgriculture;
   const cardDisplayName = isPersonal
-    ? name.trim() || 'Personal Profile'
+    ? name.trim() || (isHi ? 'निजी प्रोफ़ाइल' : 'Personal Profile')
     : isAgriculture
-      ? name.trim() || 'Farm Profile'
-      : name.trim() || 'My Shop';
+      ? name.trim() || (isHi ? 'खेत प्रोफ़ाइल' : 'Farm Profile')
+      : name.trim() || (isHi ? 'मेरी दुकान' : 'My Shop');
 
   const farmAreaDisplay = farmLandArea.trim()
-    ? `${farmLandArea.trim()} ${farmLandUnit}`
+    ? `${farmLandArea.trim()} ${farmLandUnit === 'Acre' ? (isHi ? 'एकड़' : 'Acre') : (isHi ? 'बीघा' : 'Bigha')}`
     : '';
 
   const handleSave = async () => {
     setFormError('');
     if (phone && !isValidIndianMobile(phone)) {
-      setFormError('Enter a valid 10-digit Indian mobile number.');
+      setFormError(
+        isHi ? 'सही 10 अंकों का मोबाइल नंबर डालें।' : 'Enter a valid 10-digit Indian mobile number.'
+      );
       return;
     }
     if (!isNonRetail && gstNumber && !isValidGstNumber(gstNumber)) {
-      setFormError('GSTIN must be 15 valid characters (e.g. 27AABCU9603R1ZM).');
+      setFormError(
+        isHi
+          ? 'जीएसटी नंबर 15 सही अक्षरों का होना चाहिए।'
+          : 'GSTIN must be 15 valid characters (e.g. 27AABCU9603R1ZM).'
+      );
       return;
     }
     if (upiId && !isValidUpiId(upiId)) {
       setFormError(
-        isNonRetail
-          ? 'Enter a valid UPI ID (e.g. yourname@okicici).'
-          : 'Enter a valid UPI ID (e.g. shopname@okicici).'
+        isHi
+          ? 'सही यूपीआई आईडी डालें (जैसे name@okicici)।'
+          : isNonRetail
+            ? 'Enter a valid UPI ID (e.g. yourname@okicici).'
+            : 'Enter a valid UPI ID (e.g. shopname@okicici).'
       );
       return;
     }
@@ -2240,7 +2352,13 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 2500);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to save profile.');
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : isHi
+            ? 'प्रोफ़ाइल सेव नहीं हो सकी।'
+            : 'Failed to save profile.'
+      );
     } finally {
       setSaving(false);
     }
@@ -2253,21 +2371,37 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
           <button
             type="button"
             onClick={onBack}
-            aria-label="Back to Settings"
+            aria-label={isHi ? 'सेटिंग में वापस' : 'Back to Settings'}
             className="w-11 h-11 rounded-full liquid-glass flex items-center justify-center text-[var(--ink)] active:scale-95 transition shrink-0"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div>
             <h1 className="font-display text-2xl font-extrabold tracking-tight text-[var(--ink)]">
-              {isPersonal ? 'Personal Profile' : isAgriculture ? 'Farm Profile' : 'Shop Profile'}
+              {isPersonal
+                ? isHi
+                  ? 'निजी प्रोफ़ाइल'
+                  : 'Personal Profile'
+                : isAgriculture
+                  ? isHi
+                    ? 'खेत प्रोफ़ाइल'
+                    : 'Farm Profile'
+                  : isHi
+                    ? 'दुकान प्रोफ़ाइल'
+                    : 'Shop Profile'}
             </h1>
             <p className="text-xs font-medium text-[var(--ink-muted)]">
               {isPersonal
-                ? 'Your personal details and UPI payment card'
+                ? isHi
+                  ? 'आपकी जानकारी और यूपीआई भुगतान कार्ड'
+                  : 'Your personal details and UPI payment card'
                 : isAgriculture
-                  ? 'Farmer name, village, land area and UPI details'
-                  : 'Store details, GSTIN, and visiting card'}
+                  ? isHi
+                    ? 'किसान का नाम, गांव, जमीन और यूपीआई विवरण'
+                    : 'Farmer name, village, land area and UPI details'
+                  : isHi
+                    ? 'दुकान की जानकारी, जीएसटी और विज़िटिंग कार्ड'
+                    : 'Store details, GSTIN, and visiting card'}
             </p>
           </div>
         </div>
@@ -2278,7 +2412,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
           className="min-h-[44px] px-4 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-semibold inline-flex items-center gap-1.5 active:scale-95 transition shrink-0"
         >
           <CreditCard className="w-4 h-4" />
-          <span>Share Card</span>
+          <span>{isHi ? 'कार्ड शेयर करें' : 'Share Card'}</span>
         </button>
       </div>
 
@@ -2294,7 +2428,15 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                 haptics.tap();
                 setPhotoSheetOpen(true);
               }}
-              aria-label={isPersonal ? 'Change profile photo' : 'Change store photo'}
+              aria-label={
+                isPersonal
+                  ? isHi
+                    ? 'प्रोफ़ाइल फोटो बदलें'
+                    : 'Change profile photo'
+                  : isHi
+                    ? 'फोटो बदलें'
+                    : 'Change store photo'
+              }
               className="relative shrink-0 rounded-full focus:outline-none focus:ring-2 focus:ring-white/70 will-change-transform"
             >
               <ProfileAvatar
@@ -2315,10 +2457,11 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
               <h2 className="font-display text-xl font-extrabold truncate">{cardDisplayName}</h2>
               <p className="text-xs opacity-90 truncate">
                 {isPersonal
-                  ? about.trim() || (language === 'hi' ? 'पर्सनल' : 'Personal')
+                  ? about.trim() || (isHi ? 'निजी' : 'Personal')
                   : isAgriculture
-                    ? [farmAreaDisplay, address.trim()].filter(Boolean).join(' · ') || 'Agriculture & Farming'
-                    : `${category || 'General Store'} · ${businessType || 'Retail'}`}
+                    ? [farmAreaDisplay, address.trim()].filter(Boolean).join(' · ') ||
+                      (isHi ? 'खेती' : 'Agriculture & Farming')
+                    : `${category || (isHi ? 'जनरल स्टोर' : 'General Store')} · ${businessType || (isHi ? 'रिटेल' : 'Retail')}`}
               </p>
               <button
                 type="button"
@@ -2328,7 +2471,13 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                 }}
                 className="mt-1 text-[11px] font-bold underline underline-offset-2 opacity-90 hover:opacity-100"
               >
-                {logoImage ? 'Change Photo' : 'Add Custom Photo'}
+                {logoImage
+                  ? isHi
+                    ? 'फोटो बदलें'
+                    : 'Change Photo'
+                  : isHi
+                    ? 'फोटो जोड़ें'
+                    : 'Add Custom Photo'}
               </button>
             </div>
           </div>
@@ -2341,9 +2490,21 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
           )}
         </div>
         <div className="text-xs space-y-1 opacity-95 pt-2">
-          {phone && <p className="font-tabular">Mobile: +91 {phone}</p>}
-          {!isNonRetail && gstNumber && <p className="font-tabular">GSTIN: {gstNumber}</p>}
-          {upiId && <p className="font-tabular">UPI: {upiId}</p>}
+          {phone && (
+            <p className="font-tabular">
+              {isHi ? 'मोबाइल:' : 'Mobile:'} +91 {phone}
+            </p>
+          )}
+          {!isNonRetail && gstNumber && (
+            <p className="font-tabular">
+              {isHi ? 'जीएसटी:' : 'GSTIN:'} {gstNumber}
+            </p>
+          )}
+          {upiId && (
+            <p className="font-tabular">
+              {isHi ? 'यूपीआई:' : 'UPI:'} {upiId}
+            </p>
+          )}
           {address && !isAgriculture && <p>{address}</p>}
           {isAgriculture && about && <p>{about}</p>}
         </div>
@@ -2354,7 +2515,17 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
             <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-              {isPersonal ? 'Full Name' : isAgriculture ? 'Farmer Name' : 'Business / Shop Name'}
+              {isPersonal
+                ? isHi
+                  ? 'पूरा नाम'
+                  : 'Full Name'
+                : isAgriculture
+                  ? isHi
+                    ? 'किसान का नाम'
+                    : 'Farmer Name'
+                  : isHi
+                    ? 'दुकान का नाम'
+                    : 'Business / Shop Name'}
             </label>
             <input
               type="text"
@@ -2362,31 +2533,37 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
               onChange={(e) => setName(e.target.value)}
               placeholder={
                 isPersonal
-                  ? 'Enter your full name'
+                  ? isHi
+                    ? 'अपना पूरा नाम लिखें'
+                    : 'Enter your full name'
                   : isAgriculture
-                    ? 'Enter farmer name'
-                    : 'Enter shop name'
+                    ? isHi
+                      ? 'किसान का नाम लिखें'
+                      : 'Enter farmer name'
+                    : isHi
+                      ? 'दुकान का नाम लिखें'
+                      : 'Enter shop name'
               }
               className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
             />
           </div>
           <div>
             <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-              Mobile Number
+              {isHi ? 'मोबाइल नंबर' : 'Mobile Number'}
             </label>
             <input
               type="tel"
               maxLength={14}
               value={phone}
               onChange={(e) => setPhone(normalizeIndianPhoneInput(e.target.value))}
-              placeholder="10-digit mobile number"
+              placeholder={isHi ? '10 अंकों का नंबर' : '10-digit mobile number'}
               className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-tabular font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
             />
           </div>
           {!isNonRetail && (
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                GST Number
+                {isHi ? 'जीएसटी नंबर' : 'GST Number'}
               </label>
               <input
                 type="text"
@@ -2414,7 +2591,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
           {isAgriculture && (
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Total Land Area
+                {isHi ? 'कुल जमीन' : 'Total Land Area'}
               </label>
               <div className="flex gap-2 min-w-0">
                 <input
@@ -2423,7 +2600,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                   step="0.5"
                   value={farmLandArea}
                   onChange={(e) => setFarmLandArea(e.target.value)}
-                  placeholder="e.g. 12"
+                  placeholder={isHi ? 'जैसे 12' : 'e.g. 12'}
                   className="flex-1 min-w-0 min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm font-tabular font-bold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
                 />
                 <div className="grid grid-cols-2 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-1 shrink-0">
@@ -2441,7 +2618,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                           : 'text-[var(--ink-muted)]'
                       }`}
                     >
-                      {unit}
+                      {unit === 'Acre' ? (isHi ? 'एकड़' : 'Acre') : (isHi ? 'बीघा' : 'Bigha')}
                     </button>
                   ))}
                 </div>
@@ -2451,7 +2628,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
 
           <div>
             <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-              UPI ID {isNonRetail ? '(for payment QR)' : ''}
+              {isHi ? 'यूपीआई आईडी' : 'UPI ID'} {isNonRetail ? (isHi ? '(क्यूआर के लिए)' : '(for payment QR)') : ''}
             </label>
             <input
               type="text"
@@ -2465,23 +2642,25 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
             <>
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Business Type
+                  {isHi ? 'व्यापार का प्रकार' : 'Business Type'}
                 </label>
                 <input
                   type="text"
                   value={businessType}
                   onChange={(e) => setBusinessType(e.target.value)}
-                  placeholder="Retailer / Wholesaler"
+                  placeholder={isHi ? 'खुदरा / थोक' : 'Retailer / Wholesaler'}
                   className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">Category</label>
+                <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                  {isHi ? 'श्रेणी' : 'Category'}
+                </label>
                 <input
                   type="text"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
-                  placeholder="Grocery / Medical / Hardware"
+                  placeholder={isHi ? 'किराना / मेडिकल / हार्डवेयर' : 'Grocery / Medical / Hardware'}
                   className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
                 />
               </div>
@@ -2492,10 +2671,16 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
         <div>
           <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
             {isPersonal
-              ? 'Address / City (Optional)'
+              ? isHi
+                ? 'पता / शहर (वैकल्पिक)'
+                : 'Address / City (Optional)'
               : isAgriculture
-                ? 'Village / City'
-                : 'Shop Address'}
+                ? isHi
+                  ? 'गांव / शहर'
+                  : 'Village / City'
+                : isHi
+                  ? 'दुकान का पता'
+                  : 'Shop Address'}
           </label>
           <input
             type="text"
@@ -2503,10 +2688,16 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
             onChange={(e) => setAddress(e.target.value)}
             placeholder={
               isPersonal
-                ? 'City or home area'
+                ? isHi
+                  ? 'शहर या मोहल्ला'
+                  : 'City or home area'
                 : isAgriculture
-                  ? 'Village, Tehsil or City'
-                  : 'Main Market Road'
+                  ? isHi
+                    ? 'गांव, तहसील या शहर'
+                    : 'Village, Tehsil or City'
+                  : isHi
+                    ? 'मुख्य बाजार रोड'
+                    : 'Main Market Road'
             }
             className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
           />
@@ -2515,7 +2706,9 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           {!isNonRetail && (
             <div>
-              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">Email</label>
+              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                {isHi ? 'ईमेल' : 'Email'}
+              </label>
               <input
                 type="email"
                 value={email}
@@ -2527,10 +2720,16 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
           <div className={isNonRetail ? 'sm:col-span-2' : ''}>
             <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
               {isPersonal
-                ? 'About / Note (Optional)'
+                ? isHi
+                  ? 'परिचय / नोट (वैकल्पिक)'
+                  : 'About / Note (Optional)'
                 : isAgriculture
-                  ? 'About Farm (Optional)'
-                  : 'About Shop'}
+                  ? isHi
+                    ? 'खेत के बारे में (वैकल्पिक)'
+                    : 'About Farm (Optional)'
+                  : isHi
+                    ? 'दुकान के बारे में'
+                    : 'About Shop'}
             </label>
             <input
               type="text"
@@ -2538,10 +2737,16 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
               onChange={(e) => setAbout(e.target.value)}
               placeholder={
                 isPersonal
-                  ? 'Short bio or payment note'
+                  ? isHi
+                    ? 'संक्षिप्त नोट या भुगतान विवरण'
+                    : 'Short bio or payment note'
                   : isAgriculture
-                    ? 'Main crops or farm note'
-                    : 'Fresh groceries & daily essentials'
+                    ? isHi
+                      ? 'मुख्य फसलें या खेत का नोट'
+                      : 'Main crops or farm note'
+                    : isHi
+                      ? 'किराना और रोज़मर्रा का सामान'
+                      : 'Fresh groceries & daily essentials'
               }
               className="w-full min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 text-sm text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
             />
@@ -2557,14 +2762,24 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
           className="w-full min-h-[48px] rounded-full bg-[var(--brand)] hover:bg-[var(--brand-hover)] text-[var(--brand-fg)] font-semibold text-sm tactile-key-primary disabled:opacity-60 active:scale-95 transition"
         >
           {saving
-            ? 'Saving Profile...'
+            ? isHi
+              ? 'सेव हो रहा है...'
+              : 'Saving Profile...'
             : savedToast
-              ? 'Saved ✓'
+              ? isHi
+                ? 'सेव हो गया ✓'
+                : 'Saved ✓'
               : isPersonal
-                ? 'Save Profile'
+                ? isHi
+                  ? 'प्रोफ़ाइल सेव करें'
+                  : 'Save Profile'
                 : isAgriculture
-                  ? 'Save Farm Profile'
-                  : 'Save Shop Profile'}
+                  ? isHi
+                    ? 'खेत प्रोफ़ाइल सेव करें'
+                    : 'Save Farm Profile'
+                  : isHi
+                    ? 'दुकान प्रोफ़ाइल सेव करें'
+                    : 'Save Shop Profile'}
         </button>
 
         {canDeleteBusiness && onDeleteBusiness && (
@@ -2575,16 +2790,20 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                 onClick={() => setConfirmDeleteBiz(true)}
                 className="w-full min-h-[44px] rounded-xl bg-[var(--credit-tint)] text-xs font-bold text-[var(--credit-red)] active:scale-95 transition"
               >
-                {isNonRetail
-                  ? `Delete Workspace (${cardDisplayName})`
-                  : `Delete This Business (${business.name})`}
+                {isHi
+                  ? `खाता हटाएं (${cardDisplayName})`
+                  : isNonRetail
+                    ? `Delete Workspace (${cardDisplayName})`
+                    : `Delete This Business (${business.name})`}
               </button>
             ) : (
               <div className="rounded-2xl bg-[var(--credit-tint)] p-3.5 space-y-2.5">
                 <p className="text-xs font-bold text-[var(--credit-red)] text-center">
-                  {isNonRetail
-                    ? `Delete ${cardDisplayName} and all its entries?`
-                    : `Delete ${business.name} and all its customers, bills & stock?`}
+                  {isHi
+                    ? `${cardDisplayName} और इसकी सभी एंट्री हटाएं?`
+                    : isNonRetail
+                      ? `Delete ${cardDisplayName} and all its entries?`
+                      : `Delete ${business.name} and all its customers, bills & stock?`}
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -2596,21 +2815,31 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                         await onDeleteBusiness();
                       } catch (err) {
                         setFormError(
-                          err instanceof Error ? err.message : 'Could not delete workspace.'
+                          err instanceof Error
+                            ? err.message
+                            : isHi
+                              ? 'खाता हटाया नहीं जा सका।'
+                              : 'Could not delete workspace.'
                         );
                         setDeletingBiz(false);
                       }
                     }}
                     className="min-h-[44px] rounded-xl bg-[var(--credit-red)] text-white text-xs font-bold shadow-sm"
                   >
-                    {deletingBiz ? 'Deleting...' : 'Yes, Delete'}
+                    {deletingBiz
+                      ? isHi
+                        ? 'हटाया जा रहा...'
+                        : 'Deleting...'
+                      : isHi
+                        ? 'हाँ, हटाएं'
+                        : 'Yes, Delete'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteBiz(false)}
                     className="min-h-[44px] rounded-xl bg-[var(--surface)] text-xs font-bold text-[var(--ink)]"
                   >
-                    Cancel
+                    {isHi ? 'रद्द करें' : 'Cancel'}
                   </button>
                 </div>
               </div>
@@ -2624,10 +2853,16 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
         onClose={() => setShowCardModal(false)}
         title={
           isPersonal
-            ? 'Personal Payment Card'
+            ? isHi
+              ? 'निजी भुगतान कार्ड'
+              : 'Personal Payment Card'
             : isAgriculture
-              ? 'Farmer Contact & UPI Card'
-              : 'Digital Visiting Card'
+              ? isHi
+                ? 'किसान संपर्क व यूपीआई कार्ड'
+                : 'Farmer Contact & UPI Card'
+              : isHi
+                ? 'डिजिटल विज़िटिंग कार्ड'
+                : 'Digital Visiting Card'
         }
         subtitle={cardDisplayName}
         initialDetent="peek"
@@ -2645,14 +2880,19 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                 <p className="font-display text-xl font-extrabold truncate">{cardDisplayName}</p>
                 <p className="text-xs opacity-90 truncate">
                   {isPersonal
-                    ? about || (language === 'hi' ? 'पर्सनल' : 'Personal')
+                    ? about || (isHi ? 'निजी' : 'Personal')
                     : isAgriculture
-                      ? [farmAreaDisplay, about].filter(Boolean).join(' · ') || 'Agriculture & Farming'
+                      ? [farmAreaDisplay, about].filter(Boolean).join(' · ') ||
+                        (isHi ? 'खेती' : 'Agriculture & Farming')
                       : about || category}
                 </p>
               </div>
             </div>
-            {phone && <p className="text-xs font-tabular">Mobile: +91 {phone}</p>}
+            {phone && (
+              <p className="text-xs font-tabular">
+                {isHi ? 'मोबाइल:' : 'Mobile:'} +91 {phone}
+              </p>
+            )}
             {address && <p className="text-xs">{address}</p>}
           </div>
           {upiId && (
@@ -2673,7 +2913,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                 className="mx-auto min-h-[34px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-bold text-[var(--ink)] inline-flex items-center gap-1.5 active:scale-95 transition"
               >
                 {upiCopied ? <Check className="w-3.5 h-3.5 text-[var(--debit-green)]" /> : <Copy className="w-3.5 h-3.5" />}
-                <span className="font-tabular">{upiCopied ? 'UPI Copied' : upiId}</span>
+                <span className="font-tabular">{upiCopied ? (isHi ? 'यूपीआई कॉपी हुआ' : 'UPI Copied') : upiId}</span>
               </button>
             </div>
           )}
@@ -2685,18 +2925,18 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                 `https://wa.me/?text=${encodeURIComponent(
                   isPersonal || isAgriculture
                     ? `${cardDisplayName}${farmAreaDisplay ? ` (${farmAreaDisplay})` : ''}${
-                        phone ? ` · Mobile +91 ${phone}` : ''
-                      }${address ? ` · ${address}` : ''}${upiId ? ` · Pay via UPI: ${upiId}` : ''}`
-                    : `Visit ${cardDisplayName}${phone ? ` · Call +91 ${phone}` : ''}${
+                        phone ? ` · ${isHi ? 'मोबाइल' : 'Mobile'} +91 ${phone}` : ''
+                      }${address ? ` · ${address}` : ''}${upiId ? ` · UPI: ${upiId}` : ''}`
+                    : `${cardDisplayName}${phone ? ` · +91 ${phone}` : ''}${
                         address ? ` · ${address}` : ''
-                      }${upiId ? ` · Pay UPI: ${upiId}` : ''}`
+                      }${upiId ? ` · UPI: ${upiId}` : ''}`
                 )}`
               );
             }}
             className="w-full min-h-[48px] rounded-2xl bg-[var(--brand)] hover:bg-[var(--brand-hover)] active:scale-95 text-[var(--brand-fg)] font-bold flex items-center justify-center gap-2 tactile-key-primary transition"
           >
             <Share2 className="w-4 h-4" />
-            <span>Share on WhatsApp</span>
+            <span>{isHi ? 'व्हाट्सऐप पर भेजें' : 'Share on WhatsApp'}</span>
           </button>
         </div>
       </DetentSheetOverlay>
@@ -2704,11 +2944,23 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
       <PhotoPickerSheet
         open={photoSheetOpen}
         onClose={() => setPhotoSheetOpen(false)}
-        title={isPersonal ? 'Profile Picture' : isAgriculture ? 'Farm Picture' : 'Store Picture'}
+        title={
+          isPersonal
+            ? isHi
+              ? 'प्रोफ़ाइल फोटो'
+              : 'Profile Picture'
+            : isAgriculture
+              ? isHi
+                ? 'खेत की फोटो'
+                : 'Farm Picture'
+              : isHi
+                ? 'दुकान की फोटो'
+                : 'Store Picture'
+        }
         subtitle={cardDisplayName}
         displayName={cardDisplayName}
         currentPhoto={logoImage}
-        isHindi={language === 'hi'}
+        isHindi={isHi}
         onSavePhoto={async (dataUrl) => {
           setLogoImage(dataUrl);
           await onSave({ logoImage: dataUrl });
@@ -3273,11 +3525,23 @@ export const HelpSupportView: React.FC<{
             <span>{isHi ? 'हर पेज के अनुसार आवाज़ कमांड' : 'Context-Aware Voice Examples'}</span>
           </div>
           <ul className="text-sm text-[var(--ink-muted)] space-y-2 list-disc list-inside leading-relaxed">
-            <li>&quot;Sharma 2000 udhaar&quot; → Records ₹2,000 Credit Given in Khata</li>
-            <li>&quot;Mohan se 500 mila&quot; → Records ₹500 Payment Received from Mohan</li>
-            <li>&quot;Vikram ko 50000 2% byaj par diya&quot; → Opens Byaj Khata @ 2% saikda</li>
-            <li>&quot;Gehu me 1500 khad dala&quot; → Logs ₹1,500 Fertilizer expense to Wheat</li>
-            <li>&quot;Ramesh ko 500 advance diya&quot; → Records ₹500 farm worker advance</li>
+            {isHi ? (
+              <>
+                <li>&quot;शर्मा 2000 उधार&quot; → खाते में ₹2,000 उधार दर्ज करता है</li>
+                <li>&quot;मोहन से 500 मिला&quot; → मोहन से ₹500 जमा दर्ज करता है</li>
+                <li>&quot;विक्रम को 50000 2% ब्याज पर दिया&quot; → 2% मासिक ब्याज खाता खोलता है</li>
+                <li>&quot;गेहूँ 1500 खाद&quot; → गेहूँ में ₹1,500 खाद खर्च दर्ज करता है</li>
+                <li>&quot;रमेश को 500 अग्रिम दिया&quot; → मजदूर को ₹500 अग्रिम दर्ज करता है</li>
+              </>
+            ) : (
+              <>
+                <li>&quot;Sharma 2000 credit&quot; → Records ₹2,000 Credit Given in Ledger</li>
+                <li>&quot;Mohan 500 received&quot; → Records ₹500 Payment Received from Mohan</li>
+                <li>&quot;Vikram 50000 2% monthly interest lent&quot; → Opens Interest Book @ 2%/mo</li>
+                <li>&quot;Wheat 1500 fertilizer&quot; → Logs ₹1,500 Fertilizer expense to Wheat</li>
+                <li>&quot;Ramesh 500 advance&quot; → Records ₹500 farm worker advance</li>
+              </>
+            )}
           </ul>
         </div>
 
@@ -3298,17 +3562,23 @@ export const HelpSupportView: React.FC<{
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-tabular">
               <div className="rounded-xl bg-[var(--surface-subtle)] px-3 py-2">
-                <p className="text-[10px] text-[var(--ink-muted)]">Total Records</p>
+                <p className="text-[10px] text-[var(--ink-muted)]">
+                  {isHi ? 'कुल रिकॉर्ड' : 'Total Records'}
+                </p>
                 <p className="font-bold text-[var(--ink)]">{diagnostics.totalRecords}</p>
               </div>
               <div className="rounded-xl bg-[var(--surface-subtle)] px-3 py-2">
-                <p className="text-[10px] text-[var(--ink-muted)]">Parties / Txns</p>
+                <p className="text-[10px] text-[var(--ink-muted)]">
+                  {isHi ? 'पार्टियाँ / लेनदेन' : 'Parties / Txns'}
+                </p>
                 <p className="font-bold text-[var(--ink)]">
                   {diagnostics.partiesCount} / {diagnostics.transactionsCount}
                 </p>
               </div>
               <div className="rounded-xl bg-[var(--surface-subtle)] px-3 py-2">
-                <p className="text-[10px] text-[var(--ink-muted)]">Byaj Loans / Crops</p>
+                <p className="text-[10px] text-[var(--ink-muted)]">
+                  {isHi ? 'ब्याज कर्ज / फसलें' : 'Interest Loans / Crops'}
+                </p>
                 <p className="font-bold text-[var(--ink)]">
                   {diagnostics.loansCount} / {diagnostics.cropsCount}
                 </p>
@@ -3365,7 +3635,7 @@ export const PinLockOverlay: React.FC<{
   onUnlock,
   onForgotPin,
 }) => {
-  void language;
+  const isHi = language === 'hi';
   const prefersReducedMotion = useReducedMotion();
   const [entered, setEntered] = useState('');
   const [error, setError] = useState('');
@@ -3415,12 +3685,20 @@ export const PinLockOverlay: React.FC<{
         haptics.tap();
         if (res.cooldownSeconds > 0) {
           setCooldownSec(res.cooldownSeconds);
-          setError(`Too many attempts. Locked for ${res.cooldownSeconds}s.`);
+          setError(
+            isHi
+              ? `बहुत अधिक गलत प्रयास। ${res.cooldownSeconds} सेकंड के लिए लॉक।`
+              : `Too many attempts. Locked for ${res.cooldownSeconds}s.`
+          );
         } else {
           setError(
             res.remainingBeforeLock > 0
-              ? `Incorrect PIN (${res.remainingBeforeLock} tries left).`
-              : 'Incorrect PIN.'
+              ? isHi
+                ? `गलत पिन (${res.remainingBeforeLock} प्रयास बाकी)।`
+                : `Incorrect PIN (${res.remainingBeforeLock} tries left).`
+              : isHi
+                ? 'गलत पिन।'
+                : 'Incorrect PIN.'
           );
         }
         setTimeout(() => setEntered(''), 260);
@@ -3450,10 +3728,16 @@ export const PinLockOverlay: React.FC<{
         </div>
         <div>
           <h1 className="font-display text-xl font-extrabold text-[var(--ink)]">
-            Enter 4-Digit App PIN
+            {isHi ? '4 अंकों का ऐप पिन डालें' : 'Enter 4-Digit App PIN'}
           </h1>
           <p className="text-xs text-[var(--ink-muted)] mt-1">
-            {scrambleEnabled ? 'Ucred Security Lock · Anti-Peep Keypad' : 'Ucred Security Lock'}
+            {isHi
+              ? scrambleEnabled
+                ? 'Ucred सुरक्षा लॉक · सुरक्षित कीपैड'
+                : 'Ucred सुरक्षा लॉक'
+              : scrambleEnabled
+                ? 'Ucred Security Lock · Anti-Peep Keypad'
+                : 'Ucred Security Lock'}
           </p>
         </div>
 
@@ -3472,7 +3756,11 @@ export const PinLockOverlay: React.FC<{
 
         {(error || cooldownSec > 0) && (
           <p className="text-xs font-bold text-[var(--credit-red)]">
-            {cooldownSec > 0 ? `Try again in ${cooldownSec}s` : error}
+            {cooldownSec > 0
+              ? isHi
+                ? `${cooldownSec} सेकंड बाद कोशिश करें`
+                : `Try again in ${cooldownSec}s`
+              : error}
           </p>
         )}
 
@@ -3508,14 +3796,20 @@ export const PinLockOverlay: React.FC<{
               try {
                 const ok = await onVerifyPasskey();
                 if (!ok) {
-                  setError('Biometric verification did not complete.');
+                  setError(
+                    isHi ? 'बायोमेट्रिक सत्यापन पूरा नहीं हुआ।' : 'Biometric verification did not complete.'
+                  );
                 } else {
                   resetPinGuard();
                   haptics.success();
                 }
               } catch (err) {
                 setError(
-                  err instanceof Error ? err.message : 'Biometric unlock was cancelled.'
+                  err instanceof Error
+                    ? err.message
+                    : isHi
+                      ? 'बायोमेट्रिक अनलॉक रद्द किया गया।'
+                      : 'Biometric unlock was cancelled.'
                 );
               } finally {
                 setPasskeyBusy(false);
@@ -3524,7 +3818,15 @@ export const PinLockOverlay: React.FC<{
             className="w-full min-h-[46px] rounded-2xl bg-[var(--brand-tint)] text-[var(--brand-accent)] text-xs font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-50 active:scale-95 transition"
           >
             <Fingerprint className="w-4 h-4" />
-            <span>{passkeyBusy ? 'Verifying Biometrics...' : 'Unlock with Passkey'}</span>
+            <span>
+              {passkeyBusy
+                ? isHi
+                  ? 'बायोमेट्रिक जांच जारी...'
+                  : 'Verifying Biometrics...'
+                : isHi
+                  ? 'पासकी से अनलॉक करें'
+                  : 'Unlock with Passkey'}
+            </span>
           </button>
         )}
 
@@ -3537,14 +3839,22 @@ export const PinLockOverlay: React.FC<{
             try {
               await onForgotPin();
             } catch (err) {
-              setError(err instanceof Error ? err.message : 'Verification failed.');
+              setError(
+                err instanceof Error ? err.message : isHi ? 'सत्यापन विफल।' : 'Verification failed.'
+              );
             } finally {
               setResetBusy(false);
             }
           }}
           className="min-h-[44px] px-2 text-xs font-bold text-[var(--brand-accent)] hover:underline disabled:opacity-50"
         >
-          {resetBusy ? 'Verifying session...' : 'Forgot PIN? Reset / Verify'}
+          {resetBusy
+            ? isHi
+              ? 'सत्र सत्यापित हो रहा है...'
+              : 'Verifying session...'
+            : isHi
+              ? 'पिन भूल गए? रीसेट / सत्यापित करें'
+              : 'Forgot PIN? Reset / Verify'}
         </button>
       </motion.div>
     </div>
