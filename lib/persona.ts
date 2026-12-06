@@ -1,4 +1,5 @@
 import type { LanguageCode } from './types';
+import { trackFunnelEvent } from './funnel';
 
 export type PersonaCategoryId = 'personal' | 'kirana' | 'mandi' | 'wholesale';
 export type PersonaStatus = 'active' | 'coming_soon';
@@ -186,6 +187,11 @@ export function savePersonaPrefs(prefs: PersonaPrefs): PersonaPrefs {
       // Ignore storage quota errors
     }
   }
+  // Funnel step 1: the user finished persona onboarding. Idempotent, so the
+  // many savePersonaPrefs call sites can all fire it safely.
+  if (normalized.onboarded) {
+    trackFunnelEvent('onboarding_done');
+  }
   return normalized;
 }
 
@@ -241,7 +247,7 @@ export function getPersonaAdaptation(
           ? 'बोलें "गेहूं में 1100 का यूरिया" या "रमेश 1 दिन मजदूरी 400"'
           : 'Say "4 bags urea 1100 for Wheat" or "Ramesh 1 day work 400"',
         voiceSamples: isHi
-          ? ['गेहूं में 1100 यूरिया', 'रमेश 1 दिन काम 400', 'रमेश को 500 पेशगी', '20 क्विंटल गेहूं 2400 में बेचा']
+          ? ['गेहूं में 1100 यूरिया', 'रमेश 1 दिन का काम 400', 'रमेश को 500 पेशगी', '20 क्विंटल गेहूं 2400 में बेचा']
           : [
               '4 bags urea 1100 for Wheat on credit from Sharma Krishi Kendra',
               'Ramesh 1 day work on Wheat 400',
@@ -433,4 +439,3 @@ export function calculateMandiAadatTotals(input: MandiAadatInput): MandiAadatCal
     formattedNote: parts.join(' · ') || 'Mandi Lot',
   };
 }
-

@@ -5,7 +5,7 @@ import {
   generateContentWithFallback,
   getGeminiServerClient,
 } from '@/lib/gemini-server';
-import { checkRateLimit, getClientIpFromHeaders } from '@/lib/rate-limit';
+import { checkRateLimitAsync, getClientIpFromHeaders } from '@/lib/rate-limit';
 import { verifyApiRequestBoundary } from '@/lib/security';
 
 export const runtime = 'nodejs';
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     }
 
     const clientIp = getClientIpFromHeaders(req.headers);
-    const minuteLimit = checkRateLimit(`voice:min:${clientIp}`, {
+    const minuteLimit = await checkRateLimitAsync(`voice:min:${clientIp}`, {
       windowMs: 60_000,
       maxRequests: 25,
     });
@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
         }
       );
     }
-    const hourLimit = checkRateLimit(`voice:hr:${clientIp}`, {
+    const hourLimit = await checkRateLimitAsync(`voice:hr:${clientIp}`, {
       windowMs: 3_600_000,
       maxRequests: 200,
     });
