@@ -756,7 +756,9 @@ function recalculateAccountSummary(
       lastNote: 'No recent transactions',
     };
   }
-  const sorted = [...accountTxs].sort((a, b) => b.billDate.localeCompare(a.billDate));
+  const sorted = [...accountTxs].sort((a, b) =>
+    (b.billDate || '').localeCompare(a.billDate || '')
+  );
   let nextBalance = 0;
   for (const item of sorted) {
     nextBalance += item.direction === 'given' ? item.amount : -item.amount;
@@ -849,10 +851,17 @@ export function applyDeleteTransactionAtomic(
   const nextAccounts = vault.accounts.map((a) =>
     a.id === params.account.id ? recalculateAccountSummary(a, forAccount) : a
   );
+  // A Galla/cashbook entry created alongside this transaction points back at it
+  // via linkedRefId. Leaving it behind would keep the cash balance inflated after
+  // the ledger entry is gone, so drop it in the same atomic step.
+  const nextCashbook = vault.cashbookEntries.filter(
+    (c) => c.linkedRefId !== params.tx.id
+  );
   return {
     ...vault,
     transactions: nextTransactions,
     accounts: nextAccounts,
+    cashbookEntries: nextCashbook,
   };
 }
 
@@ -1068,9 +1077,13 @@ export function applyConvertQuoteToBill(
   const bizStock = vault.stockItems.filter((s) => s.businessId === params.quote.businessId);
   const deductMap = new Map<string, number>();
   for (const line of params.quote.items) {
-    const matched = bizStock.find(
-      (s) => s.name.trim().toLowerCase() === line.name.trim().toLowerCase()
-    );
+    // Prefer the stable stockItemId (same rule as applySaveBillDocument) so a
+    // renamed item or two items sharing a name still deduct the right stock.
+    const matched = line.stockItemId
+      ? bizStock.find((s) => s.id === line.stockItemId)
+      : bizStock.find(
+          (s) => s.name.trim().toLowerCase() === line.name.trim().toLowerCase()
+        );
     if (matched) {
       deductMap.set(
         matched.id,
@@ -1112,9 +1125,44 @@ export function applyConvertQuoteToBill(
 }
 
 export function applyDeleteBillDocument(vault: GuestVaultState, billId: string): GuestVaultState {
+  const bill = vault.bills.find((b) => b.id === billId);
+  if (!bill) return vault;
+
+  // Deleting a bill must undo the stock it deducted when it was saved, otherwise
+  // the shop's inventory silently shrinks every time a bill is removed.
+  let nextStock = vault.stockItems;
+  if (bill.docType === 'bill' && bill.items.length > 0) {
+    const bizStock = vault.stockItems.filter((s) => s.businessId === bill.businessId);
+    const restoreMap = new Map<string, number>();
+    for (const line of bill.items) {
+      const matched = line.stockItemId
+        ? bizStock.find((s) => s.id === line.stockItemId)
+        : bizStock.find(
+            (s) => s.name.trim().toLowerCase() === line.name.trim().toLowerCase()
+          );
+      if (matched) {
+        restoreMap.set(
+          matched.id,
+          (restoreMap.get(matched.id) || 0) + Math.max(0, Number(line.qty) || 0)
+        );
+      }
+    }
+    if (restoreMap.size > 0) {
+      nextStock = vault.stockItems.map((item) => {
+        const backQty = restoreMap.get(item.id) || 0;
+        if (backQty <= 0) return item;
+        return {
+          ...item,
+          quantity: Math.round((item.quantity + backQty) * 100) / 100,
+        };
+      });
+    }
+  }
+
   return {
     ...vault,
     bills: vault.bills.filter((b) => b.id !== billId),
+    stockItems: nextStock,
   };
 }
 
