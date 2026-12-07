@@ -1,71 +1,85 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from 'react';
-import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   ArrowDownLeft,
   ArrowLeft,
   ArrowUpRight,
+  Bell,
+  Calculator,
   Calendar,
-  Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
-  Edit3,
-  FileSignature,
   FileText,
   Layers,
-  Pause,
+  Pencil,
   Percent,
   Phone,
-  Play,
   Plus,
-  Printer,
-  RefreshCw,
-  Scale,
+  RotateCcw,
+  Search,
   Share2,
-  ShieldCheck,
   Smartphone,
-  Trash2,
+  X,
 } from 'lucide-react';
 import {
+  addDaysToIso,
   addLoanPrincipal,
+  addMonthsToIso,
+  applyPartyGaveOrGotToLoansList,
+  buildPartyCalculationBreakdown,
   buildPartyPassbookEntries,
   calculateLoanMetrics,
   capitalizeInterestBahiBadli,
   computeFilteredInterestHero,
   computeInterestPortfolioSummary,
+  computeLiveSecondFractionAccrual,
   createInterestLoan,
   deleteInterestLoan,
   filterLoansByFinancialYear,
   formatCleanRateLabel,
+  formatSaikdaRate,
   generateInterestWhatsAppText,
+  generateNoDuesCertificateText,
   generatePersonCombinedWhatsAppText,
-  getCompoundFrequencyLabel,
+  getKhataTypeLabel,
   getMonthlyEquivalentRate,
+  getPortfolioDueReminders,
   getTodayIso,
   groupLoansByPerson,
   INTEREST_LOANS_EVENT,
   loadInterestLoans,
+  modifyPartyPassbookEntry,
+  previewModifyPartyPassbookEntry,
   recordCascadingPersonPayment,
   recordLoanPayment,
+  recordPartyGaveOrGotEntry,
+  reopenSettledLoan,
+  reverseLoanEvent,
+  reversePartyPassbookEntry,
   reviseLoanRate,
   settleLoanWithWaiver,
   togglePauseInterest,
+  updateInterestLoanDetails,
   type CompoundFrequency,
+  type DayCountConvention,
   type GirviCollateral,
   type InterestLoan,
   type InterestRatePeriod,
   type InterestType,
   type InterestWaiverCategory,
-  type LoanDirection,
+  type PartyPassbookEntry,
   type PassbookEventType,
   type PaymentAllocation,
+  type LoanDirection,
 } from '@/lib/interest-store';
 import { getFinancialYearRange, type FinancialYearId } from '@/lib/fy-session';
 import {
   buildInterestStatementPdfBase64,
   buildLegalDemandNoticePdfBase64,
+  buildNoDuesCertificatePdfBase64,
   buildPromissoryNotePdfBase64,
 } from '@/lib/pdf-statement';
 import {
@@ -74,13 +88,11 @@ import {
 } from '@/lib/thermal-printer';
 import { saveMediaDataUrlToIdb } from '@/lib/idb-vault';
 import {
-  blockNonNumericKeys,
   buildSmsUrl,
   formatExactINR,
   formatINR,
   getAppCopy,
   MAX_SAFE_MONEY_AMOUNT,
-  sanitizeAmountInput,
 } from '@/lib/i18n';
 import { saveAndShareDocument, shareTextNatively } from '@/lib/native-permissions';
 import { useBackStack } from '@/hooks/useBackStack';
@@ -91,15 +103,21 @@ import {
   dispatchIslandToast,
   useModalDepthRegistration,
 } from '@/src/components/LiquidGlassSystem';
-import { DetentSheetOverlay } from '../motion/DetentSheetOverlay';
 import { OdometerNumber } from '../motion/OdometerNumber';
 import { SmoothListContainer, SmoothListItem } from '../motion/SmoothListContainer';
 import { SwipeActionRow } from '../motion/SwipeActionRow';
+import { InterestCalculationSheet } from './InterestCalculationSheet';
+import {
+  InterestModals,
+  type EditRulesFormState,
+  type NewLoanFormState,
+} from './InterestModals';
 import type { LanguageCode, LedgerAccount } from '@/types';
 
 const emptySubscribe = () => () => {};
 
 export interface InterestViewProps {
+  businessId?: string;
   accounts: LedgerAccount[];
   language?: LanguageCode;
   activeFyId?: FinancialYearId;
@@ -111,10 +129,53 @@ export interface InterestViewProps {
   onOpenVoice?: () => void;
 }
 
-type FilterTab = 'all' | 'given' | 'taken' | 'overdue' | 'settled';
-type PassbookSubTab = 'passbook' | 'loans';
+type FilterTab = 'all' | 'given' | 'taken' | 'installment' | 'overdue' | 'settled';
+type SortMode = 'due_desc' | 'recent' | 'overdue_first' | 'rate_desc';
+
+const INITIAL_NEW_FORM = (): NewLoanFormState => ({
+  name: '',
+  phone: '',
+  direction: 'given',
+  khataType: 'simple',
+  rateInputMode: 'saikda_month',
+  principal: '',
+  ratePct: '2',
+  compoundFrequency: 'half-yearly',
+  dayCountConvention: 'calendar',
+  includeStartDay: false,
+  includeEndDay: false,
+  roundingMode: 'exact_paise',
+  minimumInterestDays: '',
+  reminderDayOfMonth: '',
+  installmentFrequency: 'monthly',
+  installmentCount: '6',
+  installmentAmount: '',
+  installmentStartDate: '',
+  hasCollateral: false,
+  collateralItemType: 'gold',
+  collateralDescription: '',
+  collateralWeightGrams: '',
+  collateralEstimatedValue: '',
+  collateralPhotoUri: '',
+  startDate: getTodayIso(),
+  dueDate: '',
+  note: '',
+});
+
+const INITIAL_EDIT_RULES = (): EditRulesFormState => ({
+  phone: '',
+  dueDate: '',
+  dayCountConvention: 'calendar',
+  includeStartDay: false,
+  includeEndDay: false,
+  roundingMode: 'exact_paise',
+  minimumInterestDays: '',
+  reminderDayOfMonth: '',
+  note: '',
+});
 
 export const InterestView: React.FC<InterestViewProps> = ({
+  businessId = 'default',
   accounts,
   language = 'en',
   activeFyId = 'all',
@@ -129,80 +190,100 @@ export const InterestView: React.FC<InterestViewProps> = ({
 
   const [loans, setLoans] = useState<InterestLoan[]>(() => loadInterestLoans());
   const [activeFilter, setActiveFilter] = useState<FilterTab>('all');
-  const [selectedPersonKey, setSelectedPersonKey] = useState<string | null>(null);
-  const [passbookSubTab, setPassbookSubTab] = useState<PassbookSubTab>('passbook');
-  const [passbookAsOfDate, setPassbookAsOfDate] = useState<string>(() => getTodayIso());
-  const [expandedSlicesLoanId, setExpandedSlicesLoanId] = useState<string | null>(null);
-  const [expandedToolsLoanId, setExpandedToolsLoanId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortMode, setSortMode] = useState<SortMode>('due_desc');
+  const [portfolioAsOfDate, setPortfolioAsOfDate] = useState<string>(() => getTodayIso());
+  const [showAllReminders, setShowAllReminders] = useState(false);
 
-  // Modals & Sheets
+  const [selectedPersonKey, setSelectedPersonKey] = useState<string | null>(null);
+  const [passbookAsOfDate, setPassbookAsOfDate] = useState<string>(() => getTodayIso());
+  const [includeReversedPassbook, setIncludeReversedPassbook] = useState(false);
+  const [showPortfolioAsOfBar, setShowPortfolioAsOfBar] = useState(false);
+  const [showPassbookAsOfBar, setShowPassbookAsOfBar] = useState(false);
+
+  // Modals & Dialogs
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showNewRules, setShowNewRules] = useState(false);
+  const [showEditRulesModal, setShowEditRulesModal] = useState(false);
   const [showPaymentSheet, setShowPaymentSheet] = useState(false);
   const [showWaterfallSheet, setShowWaterfallSheet] = useState(false);
   const [showAddPrincipalModal, setShowAddPrincipalModal] = useState(false);
   const [showReviseRateModal, setShowReviseRateModal] = useState(false);
   const [showPauseModal, setShowPauseModal] = useState(false);
   const [showSettleModal, setShowSettleModal] = useState(false);
+  const [showCalculationSheet, setShowCalculationSheet] = useState(false);
+  const [youGaveGotSide, setYouGaveGotSide] = useState<'gave' | 'got' | null>(null);
+  const [youGaveGotAmount, setYouGaveGotAmount] = useState('');
+  const [youGaveGotDate, setYouGaveGotDate] = useState(() => getTodayIso());
+  const [youGaveGotAllocation, setYouGaveGotAllocation] =
+    useState<PaymentAllocation>('interest-first');
+  const [youGaveGotRatePct, setYouGaveGotRatePct] = useState('2');
+  const [youGaveGotRatePeriod, setYouGaveGotRatePeriod] =
+    useState<InterestRatePeriod>('month');
+  const [youGaveGotDayConv, setYouGaveGotDayConv] =
+    useState<DayCountConvention>('mahajani_30');
+  const [youGaveGotNote, setYouGaveGotNote] = useState('');
+  const [editingPassbookEntry, setEditingPassbookEntry] = useState<PartyPassbookEntry | null>(null);
   const [deleteTargetLoan, setDeleteTargetLoan] = useState<InterestLoan | null>(null);
+  const [reverseTarget, setReverseTarget] = useState<{
+    entry: ReturnType<typeof buildPartyPassbookEntries>[number];
+  } | null>(null);
+  const [reverseReason, setReverseReason] = useState('');
+  const [reopenTargetLoan, setReopenTargetLoan] = useState<InterestLoan | null>(null);
 
   useBackStack(Boolean(selectedPersonKey), () => setSelectedPersonKey(null));
   useBackStack(showAddModal, () => setShowAddModal(false));
+  useBackStack(showEditRulesModal, () => setShowEditRulesModal(false));
   useBackStack(showPaymentSheet, () => setShowPaymentSheet(false));
   useBackStack(showWaterfallSheet, () => setShowWaterfallSheet(false));
   useBackStack(showAddPrincipalModal, () => setShowAddPrincipalModal(false));
   useBackStack(showReviseRateModal, () => setShowReviseRateModal(false));
   useBackStack(showPauseModal, () => setShowPauseModal(false));
   useBackStack(showSettleModal, () => setShowSettleModal(false));
+  useBackStack(showCalculationSheet, () => setShowCalculationSheet(false));
+  useBackStack(Boolean(youGaveGotSide), () => {
+    setYouGaveGotSide(null);
+    setEditingPassbookEntry(null);
+  });
   useBackStack(Boolean(deleteTargetLoan), () => setDeleteTargetLoan(null));
+  useBackStack(Boolean(reverseTarget), () => setReverseTarget(null));
+  useBackStack(Boolean(reopenTargetLoan), () => setReopenTargetLoan(null));
 
   const isClient = useSyncExternalStore(
     emptySubscribe,
     () => true,
     () => false
   );
-  useModalDepthRegistration(showPauseModal || Boolean(deleteTargetLoan));
+  useModalDepthRegistration(
+    showPauseModal ||
+      showCalculationSheet ||
+      Boolean(youGaveGotSide) ||
+      Boolean(deleteTargetLoan) ||
+      Boolean(reverseTarget) ||
+      Boolean(reopenTargetLoan)
+  );
 
   // Target loan ID for loan-level modals
   const [actionLoanId, setActionLoanId] = useState<string>('');
 
-  // Form states for Simplified New Loan
-  const [newName, setNewName] = useState('');
-  const [newPhone, setNewPhone] = useState('');
-  const [newDirection, setNewDirection] = useState<LoanDirection>('given');
-  const [newPrincipal, setNewPrincipal] = useState('');
-  const [newRatePct, setNewRatePct] = useState('2');
-  const [newRatePeriod, setNewRatePeriod] = useState<InterestRatePeriod>('month');
-  const [newInterestType, setNewInterestType] = useState<InterestType>('simple');
-  const [newCompoundFrequency, setNewCompoundFrequency] =
-    useState<CompoundFrequency>('half-yearly');
-  const [hasCollateral, setHasCollateral] = useState(false);
-  const [collateralItemType, setCollateralItemType] = useState('gold');
-  const [collateralDescription, setCollateralDescription] = useState('');
-  const [collateralWeightGrams, setCollateralWeightGrams] = useState('');
-  const [collateralEstimatedValue, setCollateralEstimatedValue] = useState('');
-  const [collateralPhotoUri, setCollateralPhotoUri] = useState('');
-  const [newStartDate, setNewStartDate] = useState(() => getTodayIso());
-  const [newDueDate, setNewDueDate] = useState('');
-  const [newNote, setNewNote] = useState('');
+  // Form states
+  const [newForm, setNewForm] = useState<NewLoanFormState>(INITIAL_NEW_FORM);
+  const [editRulesForm, setEditRulesForm] = useState<EditRulesFormState>(INITIAL_EDIT_RULES);
 
-  // Form states for Payment
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentAllocation, setPaymentAllocation] = useState<PaymentAllocation>('interest-first');
   const [paymentDate, setPaymentDate] = useState(() => getTodayIso());
   const [paymentNote, setPaymentNote] = useState('');
   const [paymentWaiveDust, setPaymentWaiveDust] = useState(false);
 
-  // Form states for Waterfall Payment
   const [waterfallAmount, setWaterfallAmount] = useState('');
   const [waterfallDate, setWaterfallDate] = useState(() => getTodayIso());
   const [waterfallNote, setWaterfallNote] = useState('');
 
-  // Form states for Add Principal
   const [additionAmount, setAdditionAmount] = useState('');
   const [additionDate, setAdditionDate] = useState(() => getTodayIso());
   const [additionNote, setAdditionNote] = useState('');
 
-  // Form states for Revise Rate
   const [revRatePct, setRevRatePct] = useState('2');
   const [revRatePeriod, setRevRatePeriod] = useState<InterestRatePeriod>('month');
   const [revInterestType, setRevInterestType] = useState<InterestType>('simple');
@@ -211,18 +292,16 @@ export const InterestView: React.FC<InterestViewProps> = ({
   const [revEffectiveDate, setRevEffectiveDate] = useState(() => getTodayIso());
   const [revNote, setRevNote] = useState('');
 
-  // Form states for Pause / Resume
   const [pauseDate, setPauseDate] = useState(() => getTodayIso());
 
-  // Form states for Settle & Waive Off
   const [settlePaidAmount, setSettlePaidAmount] = useState('');
   const [settleDate, setSettleDate] = useState(() => getTodayIso());
   const [settleNote, setSettleNote] = useState('');
   const [settleWaiverCategory, setSettleWaiverCategory] =
     useState<InterestWaiverCategory>('discount');
 
-  // Midnight rollover watcher
-  const [, setLiveTick] = useState(0);
+  // Subtle live tick watcher (5s tick for smooth subtle second-fraction display)
+  const [liveTickNow, setLiveTickNow] = useState<Date>(() => new Date());
 
   const refreshLoans = useCallback(() => {
     setLoans(loadInterestLoans());
@@ -231,14 +310,15 @@ export const InterestView: React.FC<InterestViewProps> = ({
   useEffect(() => {
     let lastDate = getTodayIso();
     const interval = setInterval(() => {
-      setLiveTick((t) => (t + 1) % 60);
+      setLiveTickNow(new Date());
       const curr = getTodayIso();
       if (curr !== lastDate) {
         lastDate = curr;
         setPassbookAsOfDate((prev) => (prev === lastDate ? curr : prev));
+        setPortfolioAsOfDate((prev) => (prev === lastDate ? curr : prev));
         refreshLoans();
       }
-    }, 30000);
+    }, 5000);
     return () => clearInterval(interval);
   }, [refreshLoans]);
 
@@ -254,37 +334,94 @@ export const InterestView: React.FC<InterestViewProps> = ({
 
   const todayIso = getTodayIso();
 
+  // Business-scoped loans (preserves legacy 'default' loans cleanly while isolating multi-business spaces)
+  const scopedLoans = useMemo(() => {
+    return loans.filter(
+      (l) => !l.businessId || l.businessId === businessId || l.businessId === 'default'
+    );
+  }, [loans, businessId]);
+
   const fyLoans = useMemo(() => {
-    if (!activeFyId || activeFyId === 'all') return loans;
+    if (!activeFyId || activeFyId === 'all') return scopedLoans;
     const range = getFinancialYearRange(activeFyId);
-    return range ? filterLoansByFinancialYear(loans, range.startIso, range.endIso) : loans;
-  }, [loans, activeFyId]);
+    return range ? filterLoansByFinancialYear(scopedLoans, range.startIso, range.endIso) : scopedLoans;
+  }, [scopedLoans, activeFyId]);
 
-  const portfolio = useMemo(() => computeInterestPortfolioSummary(fyLoans), [fyLoans]);
+  const portfolioEvalDate = portfolioAsOfDate || todayIso;
+  const isPortfolioSimulated = portfolioEvalDate !== todayIso;
 
-  const heroSummary = useMemo(
-    () => computeFilteredInterestHero(fyLoans, activeFilter, hi),
-    [fyLoans, activeFilter, hi]
+  const portfolio = useMemo(
+    () => computeInterestPortfolioSummary(fyLoans, portfolioEvalDate),
+    [fyLoans, portfolioEvalDate]
   );
 
-  const personGroups = useMemo(() => groupLoansByPerson(fyLoans), [fyLoans]);
+  const heroSummary = useMemo(
+    () => computeFilteredInterestHero(fyLoans, activeFilter, hi, portfolioEvalDate),
+    [fyLoans, activeFilter, hi, portfolioEvalDate]
+  );
+
+  const personGroups = useMemo(
+    () => groupLoansByPerson(fyLoans, portfolioEvalDate),
+    [fyLoans, portfolioEvalDate]
+  );
+
+  const dueReminders = useMemo(
+    () => getPortfolioDueReminders(fyLoans, portfolioEvalDate),
+    [fyLoans, portfolioEvalDate]
+  );
 
   const filteredGroups = useMemo(() => {
-    return personGroups.filter((group) => {
-      if (activeFilter === 'given') return group.givenDue > 0;
-      if (activeFilter === 'taken') return group.takenDue > 0;
-      if (activeFilter === 'overdue') return group.overdueCount > 0;
-      if (activeFilter === 'settled') return group.isAllSettled;
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = personGroups.filter((group) => {
+      if (activeFilter === 'given' && group.givenDue <= 0) return false;
+      if (activeFilter === 'taken' && group.takenDue <= 0) return false;
+      if (activeFilter === 'installment' && !group.hasInstallment) return false;
+      if (activeFilter === 'overdue' && group.overdueCount <= 0) return false;
+      if (activeFilter === 'settled' && !group.isAllSettled) return false;
+
+      if (q) {
+        const nameMatch = group.personName.toLowerCase().includes(q);
+        const phoneMatch = (group.personPhone || '').toLowerCase().includes(q);
+        const noteMatch = group.loans.some((x) => (x.loan.note || '').toLowerCase().includes(q));
+        if (!nameMatch && !phoneMatch && !noteMatch) return false;
+      }
       return true;
     });
-  }, [personGroups, activeFilter]);
+
+    return [...filtered].sort((a, b) => {
+      if (sortMode === 'overdue_first') {
+        if ((b.overdueCount > 0 ? 1 : 0) !== (a.overdueCount > 0 ? 1 : 0)) {
+          return (b.overdueCount > 0 ? 1 : 0) - (a.overdueCount > 0 ? 1 : 0);
+        }
+        return b.totalDue - a.totalDue;
+      }
+      if (sortMode === 'rate_desc') {
+        const topRate = (g: typeof a) =>
+          Math.max(
+            0,
+            ...g.loans.map((x) =>
+              getMonthlyEquivalentRate(x.metrics.activeRatePct, x.metrics.activeRatePeriod)
+            )
+          );
+        return topRate(b) - topRate(a);
+      }
+      if (sortMode === 'recent') {
+        const latest = (g: typeof a) =>
+          g.loans.reduce(
+            (max, x) => (x.loan.updatedAt > max ? x.loan.updatedAt : max),
+            ''
+          );
+        return latest(b).localeCompare(latest(a));
+      }
+      return b.totalDue - a.totalDue;
+    });
+  }, [personGroups, activeFilter, searchQuery, sortMode]);
 
   const selectedGroupBase = useMemo(() => {
     if (!selectedPersonKey) return null;
     return personGroups.find((g) => g.personKey === selectedPersonKey) || null;
   }, [personGroups, selectedPersonKey]);
 
-  // Simulated group evaluated dynamically at passbookAsOfDate for the Party Passbook
   const selectedGroup = useMemo(() => {
     if (!selectedGroupBase) return null;
     const targetDate = passbookAsOfDate || getTodayIso();
@@ -295,8 +432,15 @@ export const InterestView: React.FC<InterestViewProps> = ({
   const passbookEntries = useMemo(() => {
     if (!selectedGroup) return [];
     const rawLoans = selectedGroup.loans.map((item) => item.loan);
-    return buildPartyPassbookEntries(rawLoans, passbookAsOfDate || getTodayIso());
-  }, [selectedGroup, passbookAsOfDate]);
+    return buildPartyPassbookEntries(rawLoans, passbookAsOfDate || getTodayIso(), {
+      includeReversed: includeReversedPassbook,
+    });
+  }, [selectedGroup, passbookAsOfDate, includeReversedPassbook]);
+
+  const reversedEventsCount = useMemo(() => {
+    if (!selectedGroup) return 0;
+    return selectedGroup.loans.reduce((s, x) => s + (x.loan.reversedEvents?.length || 0), 0);
+  }, [selectedGroup]);
 
   const actionLoan = useMemo(() => {
     return loans.find((l) => l.id === actionLoanId) || null;
@@ -306,14 +450,15 @@ export const InterestView: React.FC<InterestViewProps> = ({
     return actionLoan ? calculateLoanMetrics(actionLoan, paymentDate || getTodayIso()) : null;
   }, [actionLoan, paymentDate]);
 
-  // Live preview of payment allocation split
   const paymentPreview = useMemo(() => {
     if (!actionLoan || !actionLoanMetrics) return null;
     const amt = Math.max(0, parseFloat(paymentAmount) || 0);
     let interestCut = 0;
     let principalCut = 0;
 
-    if (paymentAllocation === 'interest-first') {
+    if (actionLoanMetrics.khataType === 'no_interest') {
+      principalCut = Math.min(amt, actionLoanMetrics.currentPrincipal);
+    } else if (paymentAllocation === 'interest-first') {
       interestCut = Math.min(amt, actionLoanMetrics.netInterestDue);
       principalCut = Math.min(amt - interestCut, actionLoanMetrics.currentPrincipal);
     } else if (paymentAllocation === 'principal-only') {
@@ -333,41 +478,167 @@ export const InterestView: React.FC<InterestViewProps> = ({
     };
   }, [actionLoan, actionLoanMetrics, paymentAmount, paymentAllocation]);
 
+  const youGaveGotPreview = useMemo(() => {
+    if (!selectedGroup || !youGaveGotSide) return null;
+    const amt = Math.max(0, parseFloat(youGaveGotAmount) || 0);
+    if (amt <= 0) return null;
+    const bizId = selectedGroup.loans[0]?.loan.businessId || businessId;
+    const rawLoans = selectedGroup.loans.map((item) => item.loan);
+    const rateNum = Math.max(0, parseFloat(youGaveGotRatePct) || 0);
+    const refDate = passbookAsOfDate || getTodayIso();
+
+    if (editingPassbookEntry) {
+      const canEditRate =
+        editingPassbookEntry.type === 'loan_start' || editingPassbookEntry.entrySide === 'gave';
+      const editRes = previewModifyPartyPassbookEntry(rawLoans, editingPassbookEntry, {
+        amount: amt,
+        date: youGaveGotDate || getTodayIso(),
+        ratePct: canEditRate ? rateNum : undefined,
+        ratePeriod: canEditRate ? youGaveGotRatePeriod : undefined,
+        dayCountConvention: canEditRate ? youGaveGotDayConv : undefined,
+        note: youGaveGotNote.trim() || undefined,
+      });
+      if (!editRes.success) return null;
+      const projectedGroup = groupLoansByPerson(editRes.updatedLoans, refDate)[0];
+      const projectedNetBalance =
+        Math.round(((projectedGroup?.givenDue || 0) - (projectedGroup?.takenDue || 0)) * 100) / 100;
+      const prevNetSigned =
+        Math.round((selectedGroup.givenDue - selectedGroup.takenDue) * 100) / 100;
+      const willFlipDirection =
+        (prevNetSigned > 0.005 && projectedNetBalance < -0.005) ||
+        (prevNetSigned < -0.005 && projectedNetBalance > 0.005);
+      return {
+        accruedInterestAtDate: editRes.accruedInterestAtDate,
+        interestDeducted: editRes.totalInterestDeducted,
+        principalDeducted: editRes.totalPrincipalDeducted,
+        settledAmount: editRes.settledAmount,
+        surplusFlippedAmount: editRes.surplusFlippedAmount,
+        willFlipDirection,
+        projectedNetBalance,
+      };
+    }
+
+    const res = applyPartyGaveOrGotToLoansList(rawLoans, {
+      businessId: bizId,
+      personName: selectedGroup.personName,
+      personPhone: selectedGroup.personPhone,
+      entrySide: youGaveGotSide,
+      amount: amt,
+      date: youGaveGotDate || getTodayIso(),
+      allocation: youGaveGotAllocation,
+      ratePct: youGaveGotSide === 'gave' ? rateNum : undefined,
+      ratePeriod: youGaveGotRatePeriod,
+      dayCountConvention: youGaveGotDayConv,
+    });
+    const projectedGroup = groupLoansByPerson(res.nextLoans, refDate)[0];
+    const projectedNetBalance =
+      Math.round(((projectedGroup?.givenDue || 0) - (projectedGroup?.takenDue || 0)) * 100) / 100;
+    const willFlipDirection =
+      (youGaveGotSide === 'gave' && selectedGroup.takenDue > 0.005 && res.surplusFlippedAmount > 0.005) ||
+      (youGaveGotSide === 'got' && selectedGroup.givenDue > 0.005 && res.surplusFlippedAmount > 0.005);
+    return {
+      accruedInterestAtDate: res.accruedInterestAtDate,
+      interestDeducted: res.totalInterestDeducted,
+      principalDeducted: res.totalPrincipalDeducted,
+      settledAmount: res.settledAmount,
+      surplusFlippedAmount: res.surplusFlippedAmount,
+      willFlipDirection,
+      projectedNetBalance,
+    };
+  }, [
+    selectedGroup,
+    youGaveGotSide,
+    youGaveGotAmount,
+    youGaveGotDate,
+    youGaveGotAllocation,
+    youGaveGotRatePct,
+    youGaveGotRatePeriod,
+    youGaveGotDayConv,
+    youGaveGotNote,
+    editingPassbookEntry,
+    passbookAsOfDate,
+    businessId,
+  ]);
+
   const openPersonPassbook = (personKey: string) => {
     haptics.tap();
     setSelectedPersonKey(personKey);
-    setPassbookSubTab('passbook');
-    setPassbookAsOfDate(getTodayIso());
-    setExpandedSlicesLoanId(null);
-    setExpandedToolsLoanId(null);
+    setPassbookAsOfDate(portfolioAsOfDate || getTodayIso());
+    setShowPassbookAsOfBar(false);
+    setIncludeReversedPassbook(false);
+  };
+
+  const openYouGaveGotSheet = (side: 'gave' | 'got') => {
+    if (!selectedGroup) return;
+    haptics.tap();
+    const leadLoan = selectedGroup.loans[0]?.loan;
+    setEditingPassbookEntry(null);
+    setYouGaveGotSide(side);
+    setYouGaveGotAmount('');
+    setYouGaveGotDate(passbookAsOfDate || getTodayIso());
+    setYouGaveGotAllocation(
+      leadLoan?.khataType === 'no_interest' ? 'principal-only' : 'interest-first'
+    );
+    setYouGaveGotRatePct(leadLoan ? String(leadLoan.ratePct) : '2');
+    setYouGaveGotRatePeriod(leadLoan?.ratePeriod || 'month');
+    setYouGaveGotDayConv(leadLoan?.dayCountConvention || 'mahajani_30');
+    setYouGaveGotNote('');
+  };
+
+  const openEditPassbookEntry = (entry: PartyPassbookEntry) => {
+    if (!selectedGroup) return;
+    haptics.tap();
+    const leadLoan =
+      selectedGroup.loans.find((x) => x.loan.id === entry.loanId)?.loan || selectedGroup.loans[0]?.loan;
+    setEditingPassbookEntry(entry);
+    setYouGaveGotSide(entry.entrySide === 'got' ? 'got' : 'gave');
+    setYouGaveGotAmount(String(entry.amount));
+    setYouGaveGotDate(entry.date);
+    setYouGaveGotAllocation(
+      leadLoan?.khataType === 'no_interest' ? 'principal-only' : 'interest-first'
+    );
+    setYouGaveGotRatePct(
+      entry.ratePct !== undefined ? String(entry.ratePct) : leadLoan ? String(leadLoan.ratePct) : '2'
+    );
+    setYouGaveGotRatePeriod(entry.ratePeriod || leadLoan?.ratePeriod || 'month');
+    setYouGaveGotDayConv(entry.dayCountConvention || leadLoan?.dayCountConvention || 'mahajani_30');
+    setYouGaveGotNote(entry.note || '');
   };
 
   const openAddLoanModal = (prefillName = '', prefillPhone = '') => {
-    setNewName(prefillName);
-    setNewPhone(prefillPhone);
-    setNewDirection('given');
-    setNewPrincipal('');
-    setNewRatePct('2');
-    setNewRatePeriod('month');
-    setNewInterestType('simple');
-    setNewCompoundFrequency('half-yearly');
-    setHasCollateral(false);
-    setCollateralItemType('gold');
-    setCollateralDescription('');
-    setCollateralWeightGrams('');
-    setCollateralEstimatedValue('');
-    setCollateralPhotoUri('');
-    setNewStartDate(getTodayIso());
-    setNewDueDate('');
-    setNewNote('');
+    setNewForm({
+      ...INITIAL_NEW_FORM(),
+      name: prefillName,
+      phone: prefillPhone,
+    });
+    setShowNewRules(false);
     setShowAddModal(true);
   };
 
-  const openPaymentModal = (preferredLoanId?: string) => {
+  const openEditRulesModal = (loan: InterestLoan) => {
+    setActionLoanId(loan.id);
+    setEditRulesForm({
+      phone: loan.personPhone || '',
+      dueDate: loan.dueDate || '',
+      dayCountConvention: loan.dayCountConvention || 'calendar',
+      includeStartDay: Boolean(loan.includeStartDay),
+      includeEndDay: Boolean(loan.includeEndDay),
+      roundingMode: loan.roundingMode || 'exact_paise',
+      minimumInterestDays: loan.minimumInterestDays ? String(loan.minimumInterestDays) : '',
+      reminderDayOfMonth: loan.reminderDayOfMonth ? String(loan.reminderDayOfMonth) : '',
+      note: loan.note || '',
+    });
+    setShowEditRulesModal(true);
+  };
+
+  const openPaymentModal = (preferredLoanId?: string, prefillAmount?: number) => {
     const defaultId = preferredLoanId || selectedGroup?.highestRateLoanId || '';
+    const target = loans.find((l) => l.id === defaultId);
     setActionLoanId(defaultId);
-    setPaymentAmount('');
-    setPaymentAllocation('interest-first');
+    setPaymentAmount(prefillAmount && prefillAmount > 0 ? String(prefillAmount) : '');
+    setPaymentAllocation(
+      target?.khataType === 'no_interest' ? 'principal-only' : 'interest-first'
+    );
     setPaymentDate(getTodayIso());
     setPaymentNote('');
     setPaymentWaiveDust(false);
@@ -420,9 +691,11 @@ export const InterestView: React.FC<InterestViewProps> = ({
 
   const handleCreateLoan = (e: React.FormEvent) => {
     e.preventDefault();
-    const principalNum = parseFloat(newPrincipal);
-    const rateNum = parseFloat(newRatePct);
-    if (!newName.trim()) {
+    const principalNum = parseFloat(newForm.principal);
+    const isZeroInt = newForm.khataType === 'no_interest';
+    const rateNum = isZeroInt ? 0 : parseFloat(newForm.ratePct);
+
+    if (!newForm.name.trim()) {
       showToast(hi ? 'कृपया व्यक्ति का नाम लिखें' : 'Please enter a person name', 'error');
       return;
     }
@@ -430,41 +703,74 @@ export const InterestView: React.FC<InterestViewProps> = ({
       showToast(hi ? 'कृपया सही मूलधन राशि लिखें' : 'Please enter a valid principal amount', 'error');
       return;
     }
-    if (!Number.isFinite(rateNum) || rateNum < 0 || rateNum > 1000) {
+    if (!isZeroInt && (!Number.isFinite(rateNum) || rateNum < 0 || rateNum > 1000)) {
       showToast(hi ? 'कृपया सही ब्याज दर लिखें' : 'Please enter a valid interest rate', 'error');
       return;
     }
 
-    let collateral: GirviCollateral | undefined = undefined;
-    if (
-      hasCollateral &&
-      (collateralDescription.trim() || parseFloat(collateralEstimatedValue) > 0)
-    ) {
-      collateral = {
-        itemType: collateralItemType || 'gold',
-        description: collateralDescription.trim() || (hi ? 'गिरवी वस्तु' : 'Security Item'),
-        weightGrams: parseFloat(collateralWeightGrams) || undefined,
-        estimatedValue: Math.min(MAX_SAFE_MONEY_AMOUNT, parseFloat(collateralEstimatedValue) || 0) || undefined,
-        photoUri: collateralPhotoUri.trim() || undefined,
+    let installmentConfig = undefined;
+    if (newForm.khataType === 'installment') {
+      const cnt = Math.max(1, parseInt(newForm.installmentCount || '0', 10) || 0);
+      const emiAmt = parseFloat(newForm.installmentAmount || '0');
+      if (cnt <= 0 || !Number.isFinite(emiAmt) || emiAmt <= 0) {
+        showToast(
+          hi ? 'कृपया किस्त की संख्या व राशि सही भरें' : 'Please enter valid installment count & amount',
+          'error'
+        );
+        return;
+      }
+      installmentConfig = {
+        frequency: newForm.installmentFrequency,
+        count: cnt,
+        installmentAmount: emiAmt,
+        startDate: newForm.installmentStartDate || undefined,
       };
     }
 
+    let collateral: GirviCollateral | undefined = undefined;
+    if (
+      newForm.hasCollateral &&
+      (newForm.collateralDescription.trim() || parseFloat(newForm.collateralEstimatedValue) > 0)
+    ) {
+      collateral = {
+        itemType: newForm.collateralItemType || 'gold',
+        description: newForm.collateralDescription.trim() || (hi ? 'गिरवी वस्तु' : 'Security Item'),
+        weightGrams: parseFloat(newForm.collateralWeightGrams) || undefined,
+        estimatedValue:
+          Math.min(MAX_SAFE_MONEY_AMOUNT, parseFloat(newForm.collateralEstimatedValue) || 0) ||
+          undefined,
+        photoUri: newForm.collateralPhotoUri.trim() || undefined,
+      };
+    }
+
+    const ratePeriod: InterestRatePeriod =
+      newForm.rateInputMode === 'pct_year' ? 'year' : 'month';
+    const interestType: InterestType =
+      newForm.khataType === 'compound' ? 'compound' : 'simple';
+
     const created = createInterestLoan({
-      personName: newName.trim(),
-      personPhone: newPhone.trim() || undefined,
-      direction: newDirection,
+      businessId,
+      personName: newForm.name.trim(),
+      personPhone: newForm.phone.trim() || undefined,
+      direction: newForm.direction,
+      khataType: newForm.khataType,
+      rateInputMode: isZeroInt ? 'pct_month' : newForm.rateInputMode,
       principal: principalNum,
       ratePct: rateNum,
-      ratePeriod: newRatePeriod,
-      interestType: newInterestType,
-      compoundFrequency:
-        newInterestType === 'compound' ? newCompoundFrequency : undefined,
-      dayCountConvention: 'calendar',
-      includeStartDay: false,
+      ratePeriod,
+      interestType,
+      compoundFrequency: interestType === 'compound' ? newForm.compoundFrequency : undefined,
+      dayCountConvention: newForm.dayCountConvention,
+      includeStartDay: newForm.includeStartDay,
+      includeEndDay: newForm.includeEndDay,
+      roundingMode: newForm.roundingMode,
+      minimumInterestDays: parseInt(newForm.minimumInterestDays || '0', 10) || undefined,
+      reminderDayOfMonth: parseInt(newForm.reminderDayOfMonth || '0', 10) || undefined,
+      installmentConfig,
       girviCollateral: collateral,
-      startDate: newStartDate,
-      dueDate: newDueDate || undefined,
-      note: newNote.trim() || undefined,
+      startDate: newForm.startDate,
+      dueDate: newForm.dueDate || undefined,
+      note: newForm.note.trim() || undefined,
     });
 
     haptics.success();
@@ -474,6 +780,26 @@ export const InterestView: React.FC<InterestViewProps> = ({
       'added'
     );
     openPersonPassbook(created.personName.trim().toLowerCase());
+  };
+
+  const handleSaveEditRules = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!actionLoan) return;
+    updateInterestLoanDetails(actionLoan.id, {
+      personPhone: editRulesForm.phone.trim() || undefined,
+      dueDate: editRulesForm.dueDate || undefined,
+      dayCountConvention: editRulesForm.dayCountConvention,
+      includeStartDay: editRulesForm.includeStartDay,
+      includeEndDay: editRulesForm.includeEndDay,
+      roundingMode: editRulesForm.roundingMode,
+      minimumInterestDays: parseInt(editRulesForm.minimumInterestDays || '0', 10) || 0,
+      reminderDayOfMonth: parseInt(editRulesForm.reminderDayOfMonth || '0', 10) || undefined,
+      note: editRulesForm.note.trim() || undefined,
+    });
+    haptics.success();
+    setShowEditRulesModal(false);
+    showToast(hi ? 'हिसाब के नियम अपडेट हो गए' : 'Calculation rules updated', 'added');
+    refreshLoans();
   };
 
   const handleRecordPayment = (e: React.FormEvent) => {
@@ -487,7 +813,8 @@ export const InterestView: React.FC<InterestViewProps> = ({
 
     recordLoanPayment(actionLoan.id, {
       amount: amountNum,
-      allocation: paymentAllocation,
+      allocation:
+        actionLoanMetrics?.khataType === 'no_interest' ? 'principal-only' : paymentAllocation,
       paymentDate,
       note: paymentNote.trim() || undefined,
       waiveRemaining: paymentWaiveDust,
@@ -600,9 +927,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
     );
     if (updated) {
       showToast(
-        hi
-          ? 'ब्याज मूलधन में जुड़ गया'
-          : 'Interest capitalized into principal',
+        hi ? 'ब्याज मूलधन में जुड़ गया' : 'Interest capitalized into principal',
         'added'
       );
       refreshLoans();
@@ -617,7 +942,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
       showToast(hi ? 'कृपया सही राशि लिखें' : 'Please enter a valid amount', 'error');
       return;
     }
-    const bizId = selectedGroup.loans[0]?.loan.businessId || 'default';
+    const bizId = selectedGroup.loans[0]?.loan.businessId || businessId;
     const result = recordCascadingPersonPayment(selectedGroup.personName, bizId, {
       amount: amountNum,
       paymentDate: waterfallDate,
@@ -631,6 +956,117 @@ export const InterestView: React.FC<InterestViewProps> = ({
         : `Paid ${formatExactINR(amountNum)} across ${result.appliedBreakdown.length} loans`,
       'added'
     );
+    refreshLoans();
+  };
+
+  const handleSubmitYouGaveGot = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedGroup || !youGaveGotSide) return;
+    const amountNum = parseFloat(youGaveGotAmount);
+    if (!Number.isFinite(amountNum) || amountNum <= 0 || amountNum > MAX_SAFE_MONEY_AMOUNT) {
+      showToast(hi ? 'कृपया सही राशि लिखें' : 'Please enter a valid amount', 'error');
+      return;
+    }
+    const bizId = selectedGroup.loans[0]?.loan.businessId || businessId;
+    const rateNum = Math.max(0, parseFloat(youGaveGotRatePct) || 0);
+
+    if (editingPassbookEntry) {
+      const canEditRate =
+        editingPassbookEntry.type === 'loan_start' || editingPassbookEntry.entrySide === 'gave';
+      const editRes = modifyPartyPassbookEntry(editingPassbookEntry, {
+        amount: amountNum,
+        date: youGaveGotDate || getTodayIso(),
+        ratePct: canEditRate ? rateNum : undefined,
+        ratePeriod: canEditRate ? youGaveGotRatePeriod : undefined,
+        dayCountConvention: canEditRate ? youGaveGotDayConv : undefined,
+        note: youGaveGotNote.trim(),
+      });
+      if (!editRes.success) {
+        showToast(hi ? 'प्रविष्टि अपडेट नहीं हो सकी' : 'Could not update transaction', 'error');
+        return;
+      }
+      haptics.success();
+      setEditingPassbookEntry(null);
+      setYouGaveGotSide(null);
+      showToast(
+        editRes.totalInterestDeducted > 0 || editRes.totalPrincipalDeducted > 0
+          ? hi
+            ? `सुधार सेव · ${formatExactINR(editRes.totalInterestDeducted)} ब्याज + ${formatExactINR(editRes.totalPrincipalDeducted)} मूलधन घटा`
+            : `Updated · Deducted ${formatExactINR(editRes.totalInterestDeducted)} Int + ${formatExactINR(editRes.totalPrincipalDeducted)} Prin`
+          : hi
+            ? 'लेन-देन सुधारा गया व ब्याज हिसाब अपडेट हुआ'
+            : 'Transaction updated & balance recalculated',
+        'added'
+      );
+      refreshLoans();
+      return;
+    }
+
+    const res = recordPartyGaveOrGotEntry({
+      businessId: bizId,
+      personName: selectedGroup.personName,
+      personPhone: selectedGroup.personPhone,
+      entrySide: youGaveGotSide,
+      amount: amountNum,
+      date: youGaveGotDate || getTodayIso(),
+      allocation: youGaveGotAllocation,
+      ratePct: rateNum,
+      ratePeriod: youGaveGotRatePeriod,
+      dayCountConvention: youGaveGotDayConv,
+      note: youGaveGotNote.trim() || undefined,
+    });
+    haptics.success();
+    setYouGaveGotSide(null);
+    const dirLabel = youGaveGotSide === 'gave' ? (hi ? 'दिए' : 'You Gave') : hi ? 'मिले' : 'You Got';
+    showToast(
+      res.settledAmount > 0 && res.surplusFlippedAmount > 0
+        ? hi
+          ? `${dirLabel} ${formatExactINR(amountNum)} · पिछला हिसाब पूरा, शेष ${formatExactINR(res.surplusFlippedAmount)} आगे जुड़ा`
+          : `${dirLabel} ${formatExactINR(amountNum)} · Settled & carried ${formatExactINR(res.surplusFlippedAmount)}`
+        : res.totalInterestDeducted > 0
+          ? hi
+            ? `${dirLabel} ${formatExactINR(amountNum)} · ${formatExactINR(res.totalInterestDeducted)} ब्याज + ${formatExactINR(res.totalPrincipalDeducted)} मूलधन`
+            : `${dirLabel} ${formatExactINR(amountNum)} · ${formatExactINR(res.totalInterestDeducted)} Int + ${formatExactINR(res.totalPrincipalDeducted)} Prin`
+          : `${dirLabel} ${formatExactINR(amountNum)}`,
+      'added'
+    );
+    refreshLoans();
+  };
+
+  const handleConfirmReverseEvent = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reverseTarget) return;
+    const entry = reverseTarget.entry;
+    const ok = reversePartyPassbookEntry(entry, reverseReason.trim() || undefined);
+    if (
+      !ok &&
+      (entry.type === 'payment' ||
+        entry.type === 'topup' ||
+        entry.type === 'capitalized' ||
+        entry.type === 'waiver' ||
+        entry.type === 'rate_change')
+    ) {
+      reverseLoanEvent(entry.loanId, entry.type, entry.id, reverseReason.trim() || undefined);
+    }
+    haptics.tap();
+    showToast(
+      hi ? 'प्रविष्टि रद्द की गई व हिसाब अपडेट हुआ' : 'Entry reversed and ledger recalculated',
+      'added'
+    );
+    refreshLoans();
+    setReverseTarget(null);
+    setReverseReason('');
+  };
+
+  const handleConfirmReopenLoan = () => {
+    if (!reopenTargetLoan) return;
+    reopenSettledLoan(
+      reopenTargetLoan.id,
+      hi ? 'खाता फिर खोला गया' : 'Settled loan reopened'
+    );
+    haptics.tap();
+    setReopenTargetLoan(null);
+    showToast(hi ? 'चुकता खाता फिर से खुल गया' : 'Settled loan reopened', 'added');
     refreshLoans();
   };
 
@@ -700,10 +1136,41 @@ export const InterestView: React.FC<InterestViewProps> = ({
     });
   };
 
+  const handleExportNoDuesPdf = async (loan: InterestLoan) => {
+    haptics.tap();
+    const base64 = buildNoDuesCertificatePdfBase64({
+      businessName,
+      loan,
+      generatedDate: getTodayIso(),
+    });
+    if (!base64) {
+      showToast(hi ? 'नो-ड्यूज़ PDF तैयार नहीं हो सकी' : 'Could not generate No-Dues PDF', 'error');
+      return;
+    }
+    const res = await saveAndShareDocument({
+      fileName: `ucred-no-dues-${loan.personName.toLowerCase().replace(/[^a-z0-9]/g, '-')}.pdf`,
+      content: base64,
+      isBase64: true,
+      mimeType: 'application/pdf',
+      title: hi ? 'नो-ड्यूज़ प्रमाणपत्र' : 'No-Dues Certificate',
+      text: hi ? `${loan.personName} का चुकता प्रमाणपत्र` : `No-Dues receipt for ${loan.personName}`,
+    });
+    dispatchIslandToast({
+      kind: res.success ? 'added' : 'error',
+      title: res.success
+        ? hi
+          ? 'नो-ड्यूज़ PDF सेव हो गया'
+          : 'No-Dues PDF saved'
+        : res.error || (hi ? 'PDF सेव नहीं हो सकी' : 'Could not save PDF'),
+    });
+  };
+
   const handlePrintThermalReceipt = async (loan: InterestLoan) => {
     haptics.tap();
     try {
-      const bytes = formatEscPosLoanReceipt(loan, businessName, passbookAsOfDate || getTodayIso());
+      const refDate = passbookAsOfDate || getTodayIso();
+      const metrics = calculateLoanMetrics(loan, refDate);
+      const bytes = formatEscPosLoanReceipt(loan, businessName, refDate, metrics);
       await printEscPosViaBluetooth(bytes);
       dispatchIslandToast({
         kind: 'added',
@@ -712,7 +1179,12 @@ export const InterestView: React.FC<InterestViewProps> = ({
     } catch (err) {
       dispatchIslandToast({
         kind: 'error',
-        title: err instanceof Error ? err.message : (hi ? 'प्रिंटर से जुड़ नहीं सका' : 'Could not connect to thermal printer'),
+        title:
+          err instanceof Error
+            ? err.message
+            : hi
+              ? 'प्रिंटर से जुड़ नहीं सका'
+              : 'Could not connect to thermal printer',
       });
     }
   };
@@ -724,7 +1196,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
     reader.onload = async () => {
       const dataUrl = reader.result as string;
       const idbRef = await saveMediaDataUrlToIdb(dataUrl);
-      setCollateralPhotoUri(idbRef);
+      setNewForm((p) => ({ ...p, collateralPhotoUri: idbRef }));
       showToast(hi ? 'फोटो जुड़ गया' : 'Photo attached');
     };
     reader.readAsDataURL(file);
@@ -734,7 +1206,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
     if (!deleteTargetLoan) return;
     haptics.swipe();
     const targetPersonKey = deleteTargetLoan.personName.trim().toLowerCase();
-    const remainingForPerson = loans.filter(
+    const remainingForPerson = scopedLoans.filter(
       (l) => l.id !== deleteTargetLoan.id && l.personName.trim().toLowerCase() === targetPersonKey
     );
     deleteInterestLoan(deleteTargetLoan.id);
@@ -770,7 +1242,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
       showToast(hi ? 'कोई ब्याज खाता नहीं मिला' : 'No interest loans to export', 'error');
       return;
     }
-    const evalDate = selectedPersonKey ? passbookAsOfDate || getTodayIso() : getTodayIso();
+    const evalDate = selectedPersonKey ? passbookAsOfDate || getTodayIso() : portfolioEvalDate;
     const base64 = buildInterestStatementPdfBase64({
       businessName,
       upiId,
@@ -842,10 +1314,14 @@ export const InterestView: React.FC<InterestViewProps> = ({
 
   const fyClick = onOpenFySelector || onCycleFy;
 
+  const liveFractionToday = !isPortfolioSimulated
+    ? computeLiveSecondFractionAccrual(heroSummary.dailyRateAmount, liveTickNow)
+    : 0;
+
   return (
     <div className="w-full max-w-[480px] mx-auto min-h-0 flex-1 flex flex-col relative px-1 pt-2 pb-32 text-[var(--ink)]">
       {selectedGroup ? (
-        /* REDESIGNED BYAJ KHATA PARTY PASSBOOK */
+        /* BYAJ KHATA PARTY PASSBOOK */
         <motion.div
           key="person-passbook"
           initial={{ opacity: 0, x: 16 }}
@@ -891,7 +1367,12 @@ export const InterestView: React.FC<InterestViewProps> = ({
                     generatePersonCombinedWhatsAppText(
                       selectedGroup,
                       passbookAsOfDate || getTodayIso(),
-                      hi
+                      hi,
+                      {
+                        upiId,
+                        businessName,
+                        tone: selectedGroup.overdueCount > 0 ? 'urgent' : 'polite',
+                      }
                     ),
                     selectedGroup.personPhone
                   )
@@ -953,783 +1434,491 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   </a>
                 </>
               )}
-              <span
-                className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${
-                  selectedGroup.givenDue > 0 && selectedGroup.takenDue > 0
-                    ? 'bg-[var(--surface-subtle)] text-[var(--ink)]'
-                    : selectedGroup.takenDue > 0 && selectedGroup.givenDue === 0
-                      ? 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
-                      : 'bg-[var(--debit-tint)] text-[var(--debit-green)]'
-                }`}
-              >
-                {selectedGroup.givenDue > 0 && selectedGroup.takenDue > 0
-                  ? hi
-                    ? 'लेना व देना'
-                    : 'Lent & Borrowed'
-                  : selectedGroup.takenDue > 0 && selectedGroup.givenDue === 0
-                    ? hi
-                      ? 'लेना नहीं · देना है'
-                      : 'You Borrowed'
-                    : hi
-                      ? 'लेना है'
-                      : 'You Lent'}
-              </span>
+              {(() => {
+                const selHasGiven = selectedGroup.loans.some((x) => x.loan.direction === 'given');
+                const selHasTaken = selectedGroup.loans.some((x) => x.loan.direction === 'taken');
+                const selIsMixed =
+                  (selectedGroup.givenDue > 0 && selectedGroup.takenDue > 0) ||
+                  (selectedGroup.givenDue === 0 &&
+                    selectedGroup.takenDue === 0 &&
+                    selHasGiven &&
+                    selHasTaken);
+                const selIsBorrow =
+                  (selectedGroup.takenDue > 0 && selectedGroup.givenDue === 0) ||
+                  (selectedGroup.givenDue === 0 &&
+                    selectedGroup.takenDue === 0 &&
+                    selHasTaken &&
+                    !selHasGiven);
+
+                return (
+                  <span
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${
+                      selIsMixed
+                        ? 'bg-[var(--surface-subtle)] text-[var(--ink)]'
+                        : selIsBorrow
+                          ? 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
+                          : 'bg-[var(--debit-tint)] text-[var(--debit-green)]'
+                    }`}
+                  >
+                    {selIsMixed
+                      ? hi
+                        ? 'लेना व देना'
+                        : 'Lent & Borrowed'
+                      : selIsBorrow
+                        ? hi
+                          ? 'देना है'
+                          : 'You Borrowed'
+                        : hi
+                          ? 'लेना है'
+                          : 'You Lent'}
+                  </span>
+                );
+              })()}
             </div>
           </div>
 
-          {/* As-Of Date Simulator Strip */}
-          <div className="rounded-2xl ios-liquid-glass-regular px-3.5 py-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Calendar className="w-4 h-4 text-[var(--brand)] shrink-0" strokeWidth={1.7} />
-              <span className="text-[11px] font-semibold text-[var(--ink-muted)] truncate">
-                {hi ? 'तारीख तक हिसाब देखें' : 'Calculate As Of'}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <input
-                type="date"
-                value={passbookAsOfDate}
-                onChange={(e) => setPassbookAsOfDate(e.target.value || getTodayIso())}
-                aria-label={hi ? 'तारीख तक हिसाब' : 'Calculate interest as of date'}
-                className="min-h-[34px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2.5 text-xs font-semibold text-[var(--ink)] outline-none"
-              />
-              {passbookAsOfDate !== todayIso && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptics.tap();
-                    setPassbookAsOfDate(todayIso);
-                  }}
-                  className="min-h-[34px] px-2.5 rounded-xl bg-[var(--brand-tint)] text-[var(--brand)] text-[11px] font-bold active:scale-95 transition"
-                >
-                  {copy.today}
-                </button>
-              )}
-            </div>
-          </div>
+          {/* Collapsible As-Of Date Simulator Strip (toggled cleanly from Balance Card) */}
+          {showPassbookAsOfBar && (
+            <div className="rounded-2xl ios-liquid-glass-regular px-3 py-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Calendar className="w-4 h-4 text-[var(--brand)] shrink-0" strokeWidth={1.7} />
+                  <span className="text-[11px] font-semibold text-[var(--ink-muted)] truncate">
+                    {hi ? 'तारीख तक हिसाब' : 'Calculate As Of'}
+                  </span>
+                </div>
+                <input
+                  type="date"
+                  value={passbookAsOfDate}
+                  onChange={(e) => setPassbookAsOfDate(e.target.value || getTodayIso())}
+                  aria-label={hi ? 'तारीख तक हिसाब' : 'Calculate interest as of date'}
+                  className="min-h-[32px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2 text-xs font-semibold text-[var(--ink)] outline-none"
+                />
+              </div>
 
-          {/* Passbook Balance Card */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {[
+                  { label: copy.today, target: todayIso },
+                  { label: '+15d', target: addDaysToIso(passbookAsOfDate || todayIso, 15) },
+                  { label: '+1m', target: addMonthsToIso(passbookAsOfDate || todayIso, 1) },
+                  { label: '+6m', target: addMonthsToIso(passbookAsOfDate || todayIso, 6) },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      setPassbookAsOfDate(preset.target);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap transition ${
+                      preset.label === copy.today && passbookAsOfDate === todayIso
+                        ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                        : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ByajKhata-Clarity Passbook Balance Card + See Calculation Proof Trigger */}
           {(() => {
-            const isPureBorrow = selectedGroup.takenDue > 0 && selectedGroup.givenDue === 0;
-            const isMixed = selectedGroup.takenDue > 0 && selectedGroup.givenDue > 0;
-            const netDueDir =
-              Math.round((selectedGroup.givenDue - selectedGroup.takenDue) * 100) / 100;
+            const netDueSigned = selectedGroup.netDue;
+            const netPrincipalSigned =
+              Math.round((selectedGroup.givenPrincipal - selectedGroup.takenPrincipal) * 100) / 100;
+            const netInterestSigned =
+              Math.round((selectedGroup.givenInterest - selectedGroup.takenInterest) * 100) / 100;
+            const isReceivable = netDueSigned > 0.005;
+            const isPayable = netDueSigned < -0.005;
 
             return (
               <div className="rounded-[24px] ios27-ceramic-tile p-4 space-y-3 font-tabular">
                 <div className="flex items-baseline justify-between gap-2 pb-2.5 border-b border-[var(--glass-border)]">
                   <div className="min-w-0">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block">
-                      {isMixed
-                        ? netDueDir >= 0
-                          ? hi
-                            ? 'कुल लेना बाकी'
-                            : 'Net Receivable'
-                          : hi
-                            ? 'कुल देना बाकी'
-                            : 'Net Payable'
-                        : isPureBorrow
-                          ? hi
-                            ? 'कुल देना बाकी'
-                            : 'Total Payable'
-                          : hi
-                            ? 'कुल लेना बाकी'
-                            : 'Total Receivable'}
-                    </span>
-                    <span className="text-[11px] text-[var(--ink-muted)] block truncate mt-0.5">
-                      {passbookAsOfDate === todayIso
+                    <span className="text-[11px] font-bold text-[var(--ink)] block">
+                      {isReceivable
                         ? hi
-                          ? 'आज की स्थिति'
-                          : 'As of today'
-                        : `${hi ? 'तारीख:' : 'As of'} ${passbookAsOfDate}`}
+                          ? 'बकाया (आपको मिलेंगे)'
+                          : "Balance (you'll get)"
+                        : isPayable
+                          ? hi
+                            ? 'बकाया (आपको देने हैं)'
+                            : "Balance (you'll give)"
+                          : hi
+                            ? 'हिसाब चुकता'
+                            : 'Balance Settled'}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowPassbookAsOfBar((v) => !v)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--brand)] mt-0.5 hover:underline"
+                    >
+                      <Calendar className="w-3 h-3" />
+                      <span>
+                        {passbookAsOfDate === todayIso
+                          ? hi
+                            ? 'आज तक'
+                            : 'As of today'
+                          : `${hi ? 'तारीख:' : 'As of'} ${passbookAsOfDate}`}
+                      </span>
+                    </button>
                   </div>
+
                   <span
                     className={`font-display text-2xl font-extrabold shrink-0 ${
-                      selectedGroup.isAllSettled
-                        ? 'text-[var(--ink)]'
-                        : isMixed
-                          ? netDueDir >= 0
-                            ? 'text-[var(--debit-green)]'
-                            : 'text-[var(--credit-red)]'
-                          : isPureBorrow
-                            ? 'text-[var(--credit-red)]'
-                            : 'text-[var(--debit-green)]'
+                      isReceivable
+                        ? 'text-[var(--debit-green)]'
+                        : isPayable
+                          ? 'text-[var(--credit-red)]'
+                          : 'text-[var(--ink)]'
                     }`}
                   >
                     <OdometerNumber
-                      value={isMixed ? Math.abs(netDueDir) : selectedGroup.totalDue}
-                      compact={(isMixed ? Math.abs(netDueDir) : selectedGroup.totalDue) >= 10000000}
+                      value={Math.abs(netDueSigned)}
+                      compact={Math.abs(netDueSigned) >= 10000000}
+                      exact
                     />
                   </span>
                 </div>
 
-                {/* Strictly Separated Lent vs Borrowed Breakdown when Mixed */}
-                {isMixed ? (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div className="rounded-2xl bg-[var(--debit-tint)]/55 border border-[var(--glass-border)] p-3 space-y-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--debit-green)] block">
-                        {hi ? 'दिया (लेना है)' : 'Lent (You Get)'}
-                      </span>
-                      <span className="font-display text-base font-extrabold text-[var(--debit-green)] block truncate">
-                        {formatExactINR(selectedGroup.givenDue)}
-                      </span>
-                      <span className="text-[10px] text-[var(--ink-muted)] block truncate">
-                        {hi ? 'मूल:' : 'Prin:'} {formatINR(selectedGroup.givenPrincipal)} · {hi ? 'ब्याज:' : 'Int:'}{' '}
-                        {formatINR(selectedGroup.givenInterest)}
-                      </span>
-                      <span className="text-[10px] font-bold text-[var(--debit-green)] block">
-                        +{formatINR(selectedGroup.givenDailyRate)}/{hi ? 'दिन' : 'day'}
-                      </span>
-                    </div>
-
-                    <div className="rounded-2xl bg-[var(--credit-tint)]/55 border border-[var(--glass-border)] p-3 space-y-1 text-right">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--credit-red)] block">
-                        {hi ? 'लिया (देना है)' : 'Borrowed (You Owe)'}
-                      </span>
-                      <span className="font-display text-base font-extrabold text-[var(--credit-red)] block truncate">
-                        {formatExactINR(selectedGroup.takenDue)}
-                      </span>
-                      <span className="text-[10px] text-[var(--ink-muted)] block truncate">
-                        {hi ? 'मूल:' : 'Prin:'} {formatINR(selectedGroup.takenPrincipal)} · {hi ? 'ब्याज:' : 'Int:'}{' '}
-                        {formatINR(selectedGroup.takenInterest)}
-                      </span>
-                      <span className="text-[10px] font-bold text-[var(--credit-red)] block">
-                        -{formatINR(selectedGroup.takenDailyRate)}/{hi ? 'दिन' : 'day'}
-                      </span>
-                    </div>
+                {/* Hairline Pending Principal / Pending Interest / Daily Rate */}
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-[var(--ink-muted)] block">
+                      {hi ? 'बकाया मूलधन' : 'Pending Principal'}
+                    </span>
+                    <span className="font-bold text-[var(--ink)] truncate block mt-0.5">
+                      {netPrincipalSigned < -0.005 ? '-' : ''}
+                      {formatExactINR(Math.abs(netPrincipalSigned))}
+                    </span>
                   </div>
-                ) : (
-                  <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-2.5 text-xs">
-                    <div className="min-w-0">
-                      <span className="text-[10px] text-[var(--ink-muted)] block">
-                        {hi ? 'मूलधन' : 'Principal'}
-                      </span>
-                      <span className="font-bold text-[var(--ink)] truncate block">
-                        {formatExactINR(selectedGroup.totalPrincipal)}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[10px] text-[var(--ink-muted)] block">
-                        {isPureBorrow
-                          ? hi
-                            ? 'देय ब्याज'
-                            : 'Interest Owed'
-                          : hi
-                            ? 'अर्जित ब्याज'
-                            : 'Interest Earned'}
-                      </span>
-                      <span
-                        className={`font-bold truncate block ${
-                          isPureBorrow ? 'text-[var(--credit-red)]' : 'text-[var(--debit-green)]'
-                        }`}
-                      >
-                        {isPureBorrow ? '-' : '+'}
-                        {formatExactINR(selectedGroup.totalLiveInterest)}
-                      </span>
-                    </div>
-                    <div className="min-w-0 text-right">
-                      <span className="text-[10px] text-[var(--ink-muted)] block">
-                        {hi ? 'दैनिक ब्याज' : 'Daily Rate'}
-                      </span>
-                      <span
-                        className={`font-bold truncate block ${
-                          selectedGroup.isAllPaused || selectedGroup.isAllSettled
-                            ? 'text-[var(--ink-muted)]'
-                            : isPureBorrow
-                              ? 'text-[var(--credit-red)]'
-                              : 'text-[var(--debit-green)]'
-                        }`}
-                      >
-                        {selectedGroup.isAllSettled
-                          ? hi
-                            ? 'बंद'
-                            : 'Closed'
-                          : selectedGroup.isAllPaused
-                            ? hi
-                              ? 'रुका हुआ'
-                              : 'Paused'
-                            : `${isPureBorrow ? '-' : '+'}${formatINR(selectedGroup.totalDailyRate)}/${hi ? 'दिन' : 'd'}`}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {activeLoansForSelectedGroup.length > 0 && (
-                  <div className="space-y-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptics.tap();
-                        openPaymentModal();
-                      }}
-                      className={`w-full min-h-[46px] rounded-2xl text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition ${
-                        isPureBorrow ? 'bg-[var(--credit-red)]' : 'bg-[var(--debit-green)]'
+                  <div className="min-w-0">
+                    <span className="text-[10px] text-[var(--ink-muted)] block">
+                      {hi ? 'बकाया ब्याज' : 'Pending Interest'}
+                    </span>
+                    <span
+                      className={`font-bold truncate block mt-0.5 ${
+                        netInterestSigned > 0.005
+                          ? 'text-[var(--debit-green)]'
+                          : netInterestSigned < -0.005
+                            ? 'text-[var(--credit-red)]'
+                            : 'text-[var(--ink)]'
                       }`}
                     >
-                      {isPureBorrow ? (
-                        <ArrowUpRight className="w-4 h-4" />
-                      ) : (
-                        <ArrowDownLeft className="w-4 h-4" />
-                      )}
-                      <span>
-                        {isPureBorrow
+                      {netInterestSigned > 0.005 ? '+' : netInterestSigned < -0.005 ? '-' : ''}
+                      {formatExactINR(Math.abs(netInterestSigned))}
+                    </span>
+                  </div>
+                  <div className="min-w-0 text-right">
+                    <span className="text-[10px] text-[var(--ink-muted)] block">
+                      {hi ? 'दैनिक ब्याज' : 'Daily Rate'}
+                    </span>
+                    <span
+                      className={`font-bold truncate block mt-0.5 ${
+                        selectedGroup.isAllPaused || selectedGroup.isAllSettled
+                          ? 'text-[var(--ink-muted)]'
+                          : isPayable
+                            ? 'text-[var(--credit-red)]'
+                            : 'text-[var(--debit-green)]'
+                      }`}
+                    >
+                      {selectedGroup.isAllSettled
+                        ? hi
+                          ? 'बंद'
+                          : 'Closed'
+                        : selectedGroup.isAllPaused
                           ? hi
-                            ? 'भुगतान करें'
-                            : 'Make Payment'
-                          : hi
-                            ? 'भुगतान लें'
-                            : 'Receive Payment'}
-                      </span>
-                    </button>
+                            ? 'रुका हुआ'
+                            : 'Paused'
+                          : `${isPayable ? '-' : '+'}${formatExactINR(selectedGroup.totalDailyRate)}/${
+                              hi ? 'दि' : 'd'
+                            }`}
+                    </span>
+                  </div>
+                </div>
 
-                    {activeLoansForSelectedGroup.length > 1 && (
+                {/* Compact Proofsheet & Utility Row */}
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--glass-border)]">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {selectedGroup.loans[0]?.loan && (
                       <button
                         type="button"
-                        onClick={() => {
-                          haptics.tap();
-                          openWaterfallModal();
-                        }}
-                        className="w-full min-h-[42px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+                        onClick={() => openEditRulesModal(selectedGroup.loans[0].loan)}
+                        className="min-h-[34px] px-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)] hover:text-[var(--ink)] font-semibold text-[11px] inline-flex items-center gap-1.5 active:scale-95 transition truncate"
+                        title={hi ? 'ब्याज दर व नियम बदलें' : 'Change Rate & Rules'}
                       >
-                        <Layers className="w-4 h-4 text-[var(--brand)]" />
                         <span>
-                          {hi ? 'एक साथ सभी खातों में भरें' : 'Pay Across All Loans (Highest Rate First)'}
+                          {formatCleanRateLabel(
+                            selectedGroup.loans[0].loan.ratePct,
+                            selectedGroup.loans[0].loan.ratePeriod,
+                            hi
+                          )}
+                          {' · '}
+                          {selectedGroup.loans[0].loan.dayCountConvention === 'mahajani_30'
+                            ? hi ? 'महाजनी 30' : '30d/mo'
+                            : hi ? 'कैलेंडर' : 'Calendar'}
                         </span>
                       </button>
                     )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      setShowCalculationSheet(true);
+                    }}
+                    className="min-h-[36px] px-3 rounded-xl bg-[var(--brand-tint)] text-[var(--brand)] font-bold text-xs inline-flex items-center gap-1 active:scale-95 transition shrink-0 ml-auto"
+                  >
+                    <Calculator className="w-3.5 h-3.5" />
+                    <span>{hi ? 'हिसाब विवरण देखें' : 'See Calculation'}</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Dual Thumb-Zone Primary CTAs: ↑ You Gave / ↓ You Got */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => openYouGaveGotSheet('gave')}
+              className="min-h-[46px] rounded-2xl bg-[var(--credit-red)] text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.97] transition"
+            >
+              <ArrowUpRight className="w-4 h-4" strokeWidth={2.2} />
+              <span>{hi ? 'आपने दिया' : 'You Gave'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openYouGaveGotSheet('got')}
+              className="min-h-[46px] rounded-2xl bg-[var(--debit-green)] text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.97] transition"
+            >
+              <ArrowDownLeft className="w-4 h-4" strokeWidth={2.2} />
+              <span>{hi ? 'आपको मिला' : 'You Got'}</span>
+            </button>
+          </div>
+
+          {/* 2-COLUMN "YOU GAVE / YOU GOT" PASSBOOK LEDGER TABLE */}
+          {(() => {
+            const activeRows = passbookEntries.filter((e) => !e.isReversed);
+            const totalGaveCol =
+              Math.round(
+                activeRows
+                  .filter((e) => e.entrySide === 'gave')
+                  .reduce((s, e) => s + e.amount, 0) * 100
+              ) / 100;
+            const totalGotCol =
+              Math.round(
+                activeRows
+                  .filter((e) => e.entrySide === 'got')
+                  .reduce((s, e) => s + e.amount, 0) * 100
+              ) / 100;
+
+            return (
+              <div className="space-y-2">
+                {reversedEventsCount > 0 && (
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[11px] text-[var(--ink-muted)] font-medium">
+                      {hi
+                        ? `${reversedEventsCount} रद्द प्रविष्टियां मौजूद`
+                        : `${reversedEventsCount} reversed ${reversedEventsCount === 1 ? 'entry' : 'entries'} in log`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIncludeReversedPassbook((v) => !v)}
+                      className="px-2.5 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--brand)] active:scale-95 transition"
+                    >
+                      {includeReversedPassbook
+                        ? hi
+                          ? 'रद्द प्रविष्टियां छुपाएं'
+                          : 'Hide Reversed'
+                        : hi
+                          ? 'रद्द प्रविष्टियां दिखाएं'
+                          : 'Show Reversed'}
+                    </button>
+                  </div>
+                )}
+
+                {passbookEntries.length === 0 ? (
+                  <div className="rounded-[22px] ios-liquid-glass-regular p-5 text-center text-xs text-[var(--ink-muted)]">
+                    {hi
+                      ? `${passbookAsOfDate} तक कोई लेन-देन दर्ज नहीं है`
+                      : `No passbook entries up to ${passbookAsOfDate}`}
+                  </div>
+                ) : (
+                  <div className="rounded-[22px] ios-liquid-glass-regular overflow-hidden border border-[var(--glass-border)] font-tabular">
+                    {/* 3-Column Sticky Ledger Header */}
+                    <div className="grid grid-cols-[1.28fr_1fr_1fr] bg-[var(--surface-subtle)] border-b border-[var(--glass-border)] text-[11px]">
+                      <div className="px-3 py-2.5 flex flex-col justify-center">
+                        <span className="font-bold text-[var(--ink)]">
+                          {hi ? 'कुल' : 'Total'}
+                        </span>
+                        <span className="text-[10px] text-[var(--ink-muted)]">
+                          {hi ? `प्रविष्टि: ${activeRows.length}` : `Entries: ${activeRows.length}`}
+                        </span>
+                      </div>
+                      <div className="px-2.5 py-2.5 text-right border-l border-[var(--glass-border)] bg-[var(--credit-tint)]/55">
+                        <span className="text-[10px] font-medium text-[var(--ink-muted)] block">
+                          {hi ? 'आपने दिया' : 'You Gave'}
+                        </span>
+                        <span className="font-bold text-[var(--credit-red)] text-xs">
+                          {formatExactINR(totalGaveCol)}
+                        </span>
+                      </div>
+                      <div className="px-2.5 py-2.5 text-right border-l border-[var(--glass-border)] bg-[var(--debit-tint)]/55">
+                        <span className="text-[10px] font-medium text-[var(--ink-muted)] block">
+                          {hi ? 'आपको मिला' : 'You Got'}
+                        </span>
+                        <span className="font-bold text-[var(--debit-green)] text-xs">
+                          {formatExactINR(totalGotCol)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Chronological Rows (Latest on top) */}
+                    <div className="divide-y divide-[var(--glass-border)]">
+                      {passbookEntries.map((entry) => {
+                        const isGave = entry.entrySide === 'gave';
+                        const isGot = entry.entrySide === 'got';
+                        const daysBadge = `${entry.durationDaysToRef ?? 0}${hi ? 'दि' : 'D'}`;
+
+                        return (
+                          <div
+                            key={entry.id}
+                            className={`grid grid-cols-[1.28fr_1fr_1fr] items-stretch ${
+                              entry.isReversed ? 'opacity-55' : ''
+                            }`}
+                          >
+                            {/* Left Metadata Cell */}
+                            <div className="px-3 py-2.5 min-w-0 flex flex-col justify-between gap-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-xs font-bold text-[var(--ink)]">
+                                  {entry.date}
+                                </span>
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] text-[var(--ink-muted)]">
+                                  {daysBadge}
+                                </span>
+                                {entry.isReversed && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--credit-tint)] text-[var(--credit-red)]">
+                                    {hi ? 'रद्द' : 'Rev'}
+                                  </span>
+                                )}
+                              </div>
+
+                              <p className="text-[10px] text-[var(--ink-muted)] truncate">
+                                {entry.entrySide === 'system'
+                                  ? formatPassbookEventLabel(entry.type, entry.direction)
+                                  : `#${entry.loanNumber}${
+                                      entry.ratePct !== undefined && entry.ratePeriod
+                                        ? ` · ${formatCleanRateLabel(entry.ratePct, entry.ratePeriod, hi)}`
+                                        : ''
+                                    }`}
+                              </p>
+
+                              {entry.note && (
+                                <p className="text-[10px] text-[var(--ink-muted)] italic truncate">
+                                  {entry.note}
+                                </p>
+                              )}
+
+                              {!entry.isReversed && (
+                                <div className="flex items-center gap-2.5 flex-wrap">
+                                  {entry.entrySide !== 'system' &&
+                                    (entry.type === 'loan_start' ||
+                                      entry.type === 'topup' ||
+                                      entry.type === 'payment') && (
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditPassbookEntry(entry)}
+                                        aria-label={hi ? 'बदलें' : 'Edit entry'}
+                                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--brand)] hover:opacity-80 transition"
+                                      >
+                                        <Pencil className="w-2.5 h-2.5" />
+                                        <span>{hi ? 'बदलें' : 'Edit'}</span>
+                                      </button>
+                                    )}
+                                  {(entry.reversible || Boolean(entry.entryGroupId)) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        haptics.tap();
+                                        setReverseReason('');
+                                        setReverseTarget({ entry });
+                                      }}
+                                      aria-label={hi ? 'रद्द करें' : 'Undo entry'}
+                                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--ink-muted)] hover:text-[var(--alert-amber)] transition"
+                                    >
+                                      <RotateCcw className="w-2.5 h-2.5" />
+                                      <span>{hi ? 'रद्द' : 'Undo'}</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Middle Column: You Gave */}
+                            <div className="px-2.5 py-2.5 text-right border-l border-[var(--glass-border)] bg-[var(--credit-tint)]/35 flex flex-col justify-center">
+                              {isGave && entry.amount > 0 ? (
+                                <>
+                                  <span
+                                    className={`text-sm font-extrabold block ${
+                                      entry.isReversed
+                                        ? 'line-through text-[var(--ink-muted)]'
+                                        : 'text-[var(--credit-red)]'
+                                    }`}
+                                  >
+                                    {formatExactINR(entry.amount)}
+                                  </span>
+                                  {((entry.principalPart || 0) > 0 || (entry.interestPart || 0) > 0) && (
+                                    <span className="text-[10px] text-[var(--ink-muted)] leading-tight mt-0.5 block">
+                                      {hi ? 'मूल' : 'Prin'}: {formatExactINR(entry.principalPart || 0)}
+                                      <br />
+                                      {hi ? 'ब्याज' : 'Int'}: {formatExactINR(entry.interestPart || 0)}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-xs text-[var(--ink-muted)]/40">—</span>
+                              )}
+                            </div>
+
+                            {/* Right Column: You Got */}
+                            <div className="px-2.5 py-2.5 text-right border-l border-[var(--glass-border)] bg-[var(--debit-tint)]/35 flex flex-col justify-center">
+                              {isGot && entry.amount > 0 ? (
+                                <>
+                                  <span
+                                    className={`text-sm font-extrabold block ${
+                                      entry.isReversed
+                                        ? 'line-through text-[var(--ink-muted)]'
+                                        : 'text-[var(--debit-green)]'
+                                    }`}
+                                  >
+                                    {formatExactINR(entry.amount)}
+                                  </span>
+                                  {((entry.principalPart || 0) > 0 || (entry.interestPart || 0) > 0) && (
+                                    <span className="text-[10px] text-[var(--ink-muted)] leading-tight mt-0.5 block">
+                                      {hi ? 'मूल' : 'Prin'}: {formatExactINR(entry.principalPart || 0)}
+                                      <br />
+                                      {hi ? 'ब्याज' : 'Int'}: {formatExactINR(entry.interestPart || 0)}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-xs text-[var(--ink-muted)]/40">—</span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
             );
           })()}
-
-          {/* Segmented Sub-Tab: Passbook Timeline vs Individual Loan Accounts */}
-          <SegmentedGlassStrip
-            ariaLabel={hi ? 'पासबुक दृश्य बदलें' : 'Switch passbook view'}
-            items={[
-              {
-                id: 'passbook',
-                label: hi ? `पासबुक (${passbookEntries.length})` : `Passbook (${passbookEntries.length})`,
-              },
-              {
-                id: 'loans',
-                label: hi
-                  ? `खाते (${selectedGroup.loans.length})`
-                  : `Loans (${selectedGroup.loans.length})`,
-              },
-            ]}
-            activeId={passbookSubTab}
-            onSelect={(id) => setPassbookSubTab(id as PassbookSubTab)}
-            layoutId="passbookSubTabPill"
-            variant="pills"
-          />
-
-          {passbookSubTab === 'passbook' ? (
-            /* UNIFIED PASSBOOK LEDGER */
-            <div className="space-y-2">
-              {passbookEntries.length === 0 ? (
-                <div className="rounded-[22px] ios-liquid-glass-regular p-5 text-center text-xs text-[var(--ink-muted)]">
-                  {hi
-                    ? `${passbookAsOfDate} तक कोई लेन-देन दर्ज नहीं है`
-                    : `No passbook entries up to ${passbookAsOfDate}`}
-                </div>
-              ) : (
-                passbookEntries.map((entry) => {
-                  const isPositiveEvent =
-                    (entry.direction === 'given' &&
-                      (entry.type === 'loan_start' ||
-                        entry.type === 'topup' ||
-                        entry.type === 'capitalized')) ||
-                    (entry.direction === 'taken' &&
-                      (entry.type === 'payment' || entry.type === 'waiver'));
-                  const isMonetary = entry.amount > 0;
-
-                  return (
-                    <div
-                      key={entry.id}
-                      className="rounded-2xl ios-liquid-glass-regular px-3.5 py-3 flex items-center justify-between gap-3 font-tabular"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-1.5 text-xs">
-                          <span className="font-bold text-[var(--ink)] truncate">
-                            {formatPassbookEventLabel(entry.type, entry.direction)}
-                          </span>
-                          <span className="text-[var(--ink-muted)]">·</span>
-                          <span className="text-[10px] font-semibold text-[var(--ink-muted)]">
-                            #{entry.loanNumber}
-                          </span>
-                        </div>
-
-                        <p className="text-[11px] text-[var(--ink-muted)]">
-                          {entry.date}
-                          {entry.type === 'loan_start' && entry.ratePct !== undefined && entry.ratePeriod
-                            ? ` · ${formatCleanRateLabel(entry.ratePct, entry.ratePeriod, hi)}`
-                            : ''}
-                          {entry.type === 'rate_change' && entry.ratePct !== undefined && entry.ratePeriod
-                            ? ` · ${formatCleanRateLabel(entry.ratePct, entry.ratePeriod, hi)}`
-                            : ''}
-                        </p>
-
-                        {entry.type === 'payment' &&
-                          ((entry.interestPart || 0) > 0 || (entry.principalPart || 0) > 0) && (
-                            <p className="text-[10px] text-[var(--ink-muted)]">
-                              {(entry.interestPart || 0) > 0 &&
-                                `${hi ? 'ब्याज:' : 'Int:'} ${formatExactINR(entry.interestPart || 0)}`}
-                              {(entry.interestPart || 0) > 0 &&
-                                (entry.principalPart || 0) > 0 &&
-                                ' · '}
-                              {(entry.principalPart || 0) > 0 &&
-                                `${hi ? 'मूल:' : 'Prin:'} ${formatExactINR(entry.principalPart || 0)}`}
-                            </p>
-                          )}
-
-                        {entry.note && (
-                          <p className="text-[10px] text-[var(--ink-muted)] italic truncate">
-                            {entry.note}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        {isMonetary && (
-                          <span
-                            className={`text-sm font-extrabold block ${
-                              entry.type === 'payment' || entry.type === 'waiver'
-                                ? 'text-[var(--debit-green)]'
-                                : isPositiveEvent
-                                  ? 'text-[var(--debit-green)]'
-                                  : 'text-[var(--credit-red)]'
-                            }`}
-                          >
-                            {entry.type === 'payment' || entry.type === 'waiver'
-                              ? `-${formatExactINR(entry.amount)}`
-                              : `${entry.direction === 'given' ? '+' : '-'}${formatExactINR(entry.amount)}`}
-                          </span>
-                        )}
-                        <span className="text-[10px] font-semibold text-[var(--ink-muted)] block">
-                          {hi ? 'मूलधन:' : 'Bal:'}{' '}
-                          {formatExactINR(Math.abs(entry.runningNetPrincipal))}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          ) : (
-            /* INDIVIDUAL LOAN ACCOUNTS */
-            <div className="space-y-3">
-              {selectedGroup.loans.map(({ loan, metrics }, idx) => {
-                const isGiven = loan.direction === 'given';
-                const showSlices = expandedSlicesLoanId === loan.id;
-                const showTools = expandedToolsLoanId === loan.id;
-
-                return (
-                  <div
-                    key={loan.id}
-                    className="rounded-[22px] ios27-ceramic-tile p-4 space-y-3 font-tabular"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className="font-bold text-[var(--ink)]">
-                            {hi ? `खाता #${idx + 1}` : `Loan #${idx + 1}`}
-                          </span>
-                          <span className="text-[var(--ink-muted)]">·</span>
-                          <span
-                            className={`font-semibold ${
-                              isGiven ? 'text-[var(--debit-green)]' : 'text-[var(--credit-red)]'
-                            }`}
-                          >
-                            {isGiven ? (hi ? 'दिया' : 'Lent') : hi ? 'लिया' : 'Borrowed'}
-                          </span>
-                          {metrics.isPausedNow && !metrics.isSettled && (
-                            <>
-                              <span className="text-[var(--ink-muted)]">·</span>
-                              <span className="text-[var(--alert-amber)] font-semibold">
-                                {hi ? 'रुका हुआ' : 'Paused'}
-                              </span>
-                            </>
-                          )}
-                          {metrics.isOverdue && (
-                            <>
-                              <span className="text-[var(--ink-muted)]">·</span>
-                              <span className="text-[var(--credit-red)] font-semibold">
-                                {copy.overdue}
-                              </span>
-                            </>
-                          )}
-                          {metrics.isSettled && (
-                            <>
-                              <span className="text-[var(--ink-muted)]">·</span>
-                              <span className="text-[var(--debit-green)] font-semibold">
-                                {copy.settled}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-[var(--ink-muted)]">
-                          {hi ? 'शुरू:' : 'Started'} {loan.startDate} · {metrics.daysElapsed}
-                          {hi ? ' दिन' : 'd'} ·{' '}
-                          {formatCleanRateLabel(
-                            metrics.activeRatePct,
-                            metrics.activeRatePeriod,
-                            hi
-                          )}{' '}
-                          (
-                          {metrics.activeInterestType === 'compound'
-                            ? getCompoundFrequencyLabel(metrics.activeCompoundFrequency, hi)
-                            : hi
-                              ? 'साधारण'
-                              : 'Simple'}
-                          )
-                        </p>
-                        {loan.note && (
-                          <p className="text-[11px] text-[var(--ink-muted)] italic break-words">
-                            {loan.note}
-                          </p>
-                        )}
-                        {loan.girviCollateral && (
-                          <div className="mt-1.5 p-2 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <span className="font-bold text-[var(--ink)] block">
-                                {hi ? 'गिरवी:' : 'Collateral:'} {loan.girviCollateral.description}
-                              </span>
-                              <span className="text-[10px] text-[var(--ink-muted)]">
-                                {loan.girviCollateral.weightGrams
-                                  ? `${loan.girviCollateral.weightGrams}g`
-                                  : ''}
-                                {loan.girviCollateral.estimatedValue
-                                  ? ` · ${formatExactINR(loan.girviCollateral.estimatedValue)}`
-                                  : ''}
-                              </span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleExportInterestPdf(
-                              [loan],
-                              `${loan.personName}-${idx + 1}`,
-                              `${loan.personName} · #${idx + 1}`
-                            )
-                          }
-                          aria-label={hi ? 'PDF डाउनलोड' : 'Download Loan PDF'}
-                          className="min-w-[36px] min-h-[36px] rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            shareText(
-                              generateInterestWhatsAppText(
-                                loan,
-                                passbookAsOfDate || getTodayIso(),
-                                hi
-                              ),
-                              loan.personPhone
-                            )
-                          }
-                          aria-label={hi ? 'शेयर करें' : 'Share Loan Statement'}
-                          className="min-w-[36px] min-h-[36px] rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
-                        >
-                          <Share2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTargetLoan(loan)}
-                          aria-label={copy.deleteLabel}
-                          className="min-w-[36px] min-h-[36px] rounded-full bg-[var(--credit-tint)] text-[var(--credit-red)] flex items-center justify-center active:scale-95 transition"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* 3-Metric Row */}
-                    <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-2.5 text-xs">
-                      <div className="min-w-0">
-                        <span className="text-[10px] text-[var(--ink-muted)] block">
-                          {hi ? 'मूलधन' : 'Principal'}
-                        </span>
-                        <span className="font-bold text-[var(--ink)] truncate block">
-                          {formatExactINR(metrics.currentPrincipal)}
-                        </span>
-                      </div>
-                      <div className="min-w-0">
-                        <span className="text-[10px] text-[var(--ink-muted)] block">
-                          {isGiven
-                            ? hi
-                              ? 'ब्याज लेना'
-                              : 'Interest Earn'
-                            : hi
-                              ? 'ब्याज देना'
-                              : 'Interest Owe'}
-                        </span>
-                        <span
-                          className={`font-bold truncate block ${
-                            isGiven ? 'text-[var(--debit-green)]' : 'text-[var(--credit-red)]'
-                          }`}
-                        >
-                          {isGiven ? '+' : '-'}
-                          {formatExactINR(metrics.netInterestDue)}
-                        </span>
-                      </div>
-                      <div className="min-w-0 text-right">
-                        <span className="text-[10px] text-[var(--ink-muted)] block">
-                          {isGiven ? (hi ? 'कुल लेना' : 'Total Get') : hi ? 'कुल देना' : 'Total Owe'}
-                        </span>
-                        <span
-                          className={`font-extrabold truncate block ${
-                            metrics.isSettled
-                              ? 'text-[var(--ink)]'
-                              : isGiven
-                                ? 'text-[var(--debit-green)]'
-                                : 'text-[var(--credit-red)]'
-                          }`}
-                        >
-                          {formatExactINR(metrics.totalDue)}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Date-Slice Breakdown Toggle */}
-                    {metrics.slices.length > 0 && (
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedSlicesLoanId(showSlices ? null : loan.id)
-                          }
-                          className="w-full min-h-[34px] flex items-center justify-between text-[11px] font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)] py-1 transition"
-                        >
-                          <span>
-                            {hi
-                              ? `तारीख अनुसार गणना (${metrics.slices.length})`
-                              : `Date-Slice Breakdown (${metrics.slices.length})`}
-                          </span>
-                          {showSlices ? (
-                            <ChevronUp className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-
-                        {showSlices && (
-                          <div className="mt-1.5 space-y-1.5 border-t border-[var(--glass-border)] pt-2">
-                            {metrics.slices.map((sl, sIdx) => (
-                              <div
-                                key={`${sl.fromDate}-${sl.toDate}-${sIdx}`}
-                                className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]"
-                              >
-                                <div className="min-w-0 pr-2">
-                                  <span className="text-[var(--ink)] font-medium">
-                                    {sl.fromDate} → {sl.toDate}
-                                  </span>{' '}
-                                  <span>
-                                    ({sl.days}
-                                    {hi ? ' दिन' : 'd'})
-                                  </span>
-                                  <div className="text-[10px]">
-                                    {sl.isPaused
-                                      ? hi
-                                        ? 'ब्याज रुका (₹0/दिन)'
-                                        : 'Paused (₹0/day)'
-                                      : `${hi ? 'आधार' : 'Base'} ${formatExactINR(
-                                          sl.compoundedBase ?? sl.principal
-                                        )} @ ${sl.ratePct}%/${
-                                          hi ? (sl.ratePeriod === 'month' ? 'माह' : 'साल') : sl.ratePeriod
-                                        }`}
-                                  </div>
-                                </div>
-                                <span
-                                  className={`font-semibold shrink-0 ${
-                                    sl.isPaused
-                                      ? 'text-[var(--alert-amber)]'
-                                      : isGiven
-                                        ? 'text-[var(--debit-green)]'
-                                        : 'text-[var(--credit-red)]'
-                                  }`}
-                                >
-                                  {isGiven ? '+' : '-'}
-                                  {formatExactINR(sl.interestAccrued)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Clean Primary Controls + Expandable Document Tools */}
-                    {!metrics.isSettled && (
-                      <div className="space-y-2 pt-1">
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              haptics.tap();
-                              openPaymentModal(loan.id);
-                            }}
-                            className={`min-h-[40px] rounded-xl font-bold text-[11px] flex items-center justify-center gap-1 active:scale-[0.965] transition ${
-                              isGiven
-                                ? 'ios-liquid-glass-tinted-jama text-[var(--debit-green)]'
-                                : 'ios-liquid-glass-tinted-udhar text-[var(--credit-red)]'
-                            }`}
-                          >
-                            {isGiven ? (
-                              <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
-                            ) : (
-                              <ArrowUpRight className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
-                            )}
-                            <span className="truncate">
-                              {isGiven
-                                ? hi
-                                  ? 'भुगतान लें'
-                                  : 'Receive'
-                                : hi
-                                  ? 'भुगतान करें'
-                                  : 'Pay'}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              haptics.tap();
-                              openAddPrincipal(loan.id);
-                            }}
-                            className="min-h-[40px] rounded-xl ios-liquid-glass-regular text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-[0.965] transition"
-                          >
-                            <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
-                            <span className="truncate">
-                              {hi ? 'मूलधन बढ़ाएं' : 'Top Up'}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              haptics.tap();
-                              openReviseRate(loan);
-                            }}
-                            className="min-h-[38px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
-                          >
-                            <Edit3 className="w-3 h-3 shrink-0" />
-                            <span>{hi ? 'दर बदलें' : 'Revise Rate'}</span>
-                          </button>
-
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                haptics.tap();
-                                openPauseModal(loan.id);
-                              }}
-                              className="min-h-[38px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--alert-amber)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
-                            >
-                              {metrics.isPausedNow ? (
-                                <>
-                                  <Play className="w-3 h-3 shrink-0" />
-                                  <span>{hi ? 'शुरू' : 'Resume'}</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Pause className="w-3 h-3 shrink-0" />
-                                  <span>{hi ? 'रोकें' : 'Pause'}</span>
-                                </>
-                              )}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                haptics.tap();
-                                openSettleModal(loan);
-                              }}
-                              className="min-h-[38px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--debit-green)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
-                            >
-                              <ShieldCheck className="w-3 h-3 shrink-0" />
-                              <span>{hi ? 'चुकता' : 'Settle'}</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Collapsible Documents & Tools Strip */}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedToolsLoanId(showTools ? null : loan.id)
-                          }
-                          className="w-full min-h-[32px] flex items-center justify-between text-[11px] font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)] pt-1 border-t border-[var(--glass-border)] transition"
-                        >
-                          <span>{hi ? 'दस्तावेज़ व रसीद' : 'Documents & Receipt'}</span>
-                          {showTools ? (
-                            <ChevronUp className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-
-                        {showTools && (
-                          <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                            {metrics.netInterestDue > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => handleBahiBadli(loan.id)}
-                                className="min-h-[36px] rounded-xl bg-[var(--brand-tint)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
-                              >
-                                <RefreshCw className="w-3 h-3 text-[var(--brand)] shrink-0" />
-                                <span className="truncate">
-                                  {hi ? 'बही बदली' : 'Capitalize Interest'}
-                                </span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => void handlePrintThermalReceipt(loan)}
-                              className="min-h-[36px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
-                            >
-                              <Printer className="w-3 h-3 shrink-0" />
-                              <span className="truncate">
-                                {hi ? '58mm पर्ची' : '58mm Receipt'}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleExportPromissoryNote(loan)}
-                              className="min-h-[36px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
-                            >
-                              <FileSignature className="w-3 h-3 shrink-0" />
-                              <span className="truncate">
-                                {hi ? 'इकरारनामा' : 'Promissory Note'}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleExportLegalNotice(loan)}
-                              className="min-h-[36px] rounded-xl bg-[var(--credit-tint)] text-[var(--credit-red)] font-semibold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
-                            >
-                              <Scale className="w-3 h-3 shrink-0" />
-                              <span className="truncate">
-                                {hi ? 'बकाया नोटिस' : 'Demand Notice'}
-                              </span>
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
         </motion.div>
       ) : (
         /* PORTFOLIO VIEW */
@@ -1741,12 +1930,12 @@ export const InterestView: React.FC<InterestViewProps> = ({
           className="space-y-3"
         >
           {/* Top Header Row */}
-          <div className="flex items-center justify-between gap-2 px-1">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="font-display text-lg font-bold tracking-tight text-[var(--ink)] truncate">
-                  {hi ? 'ब्याज खाता' : 'Interest Book'}
-                </h1>
+          <div className="flex items-start justify-between gap-2 px-1">
+            <div className="min-w-0 flex-1">
+              <h1 className="font-display text-lg font-bold tracking-tight text-[var(--ink)] whitespace-nowrap">
+                {hi ? 'ब्याज खाता' : 'Interest Book'}
+              </h1>
+              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                 {fyLabel && (
                   <button
                     type="button"
@@ -1754,19 +1943,19 @@ export const InterestView: React.FC<InterestViewProps> = ({
                       haptics.tap();
                       fyClick?.();
                     }}
-                    className="px-2.5 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap shrink-0 active:scale-95 transition inline-flex items-center gap-1"
+                    className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap shrink-0 active:scale-95 transition inline-flex items-center gap-1"
                     title={hi ? 'वित्तीय वर्ष चुनें' : 'Select Financial Year'}
                   >
                     <span>{fyLabel}</span>
                     <ChevronDown className="w-3 h-3 opacity-70" />
                   </button>
                 )}
+                <p className="text-xs text-[var(--ink-muted)] truncate">
+                  {hi
+                    ? `${portfolio.activeCount} सक्रिय · ${personGroups.length} ${copy.contacts}`
+                    : `${portfolio.activeCount} active ${portfolio.activeCount === 1 ? 'loan' : 'loans'} · ${personGroups.length} ${personGroups.length === 1 ? 'person' : 'people'}`}
+                </p>
               </div>
-              <p className="text-xs text-[var(--ink-muted)] truncate">
-                {hi
-                  ? `${portfolio.activeCount} सक्रिय · ${personGroups.length} ${copy.contacts}`
-                  : `${portfolio.activeCount} active ${portfolio.activeCount === 1 ? 'loan' : 'loans'} · ${personGroups.length} ${personGroups.length === 1 ? 'person' : 'people'}`}
-              </p>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -1801,32 +1990,92 @@ export const InterestView: React.FC<InterestViewProps> = ({
             </div>
           </div>
 
-          {/* Portfolio Hero Card (Strictly Separated Lent vs Borrowed Daily Interest) */}
+          {/* Portfolio Hero Card (Strictly Separated Lent vs Borrowed + Integrated As-Of Toggle) */}
           <div className="rounded-[24px] ios-liquid-glass-thick p-4 space-y-3 font-tabular">
             <div className="flex items-baseline justify-between gap-2 border-b border-[var(--glass-border)] pb-3">
               <div className="min-w-0">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)] block truncate">
-                  {heroSummary.statusLabel}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                    {heroSummary.statusLabel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPortfolioAsOfBar((v) => !v)}
+                    aria-label={hi ? 'पोर्टफोलियो तारीख बदलें' : 'Toggle As Of date'}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--surface-subtle)] text-[10px] font-semibold text-[var(--brand)] shrink-0"
+                  >
+                    <Calendar className="w-3 h-3" />
+                    <span>{isPortfolioSimulated ? portfolioEvalDate : copy.today}</span>
+                  </button>
+                </div>
                 <span className="text-[11px] text-[var(--ink-muted)] font-medium block truncate mt-0.5">
                   {heroSummary.subtitle}
                 </span>
               </div>
-              <span
-                className={`font-display text-2xl font-extrabold shrink-0 ${
-                  heroSummary.headlineTone === 'positive'
-                    ? 'text-[var(--debit-green)]'
-                    : heroSummary.headlineTone === 'negative'
-                      ? 'text-[var(--credit-red)]'
-                      : 'text-[var(--ink)]'
-                }`}
-              >
-                <OdometerNumber
-                  value={heroSummary.headlineAmount}
-                  compact={heroSummary.headlineAmount >= 10000000}
-                />
-              </span>
+              <div className="text-right shrink-0">
+                <span
+                  className={`font-display text-2xl font-extrabold block ${
+                    heroSummary.headlineTone === 'positive'
+                      ? 'text-[var(--debit-green)]'
+                      : heroSummary.headlineTone === 'negative'
+                        ? 'text-[var(--credit-red)]'
+                        : 'text-[var(--ink)]'
+                  }`}
+                >
+                  <OdometerNumber
+                    value={heroSummary.headlineAmount}
+                    compact={heroSummary.headlineAmount >= 10000000}
+                    exact
+                  />
+                </span>
+                {liveFractionToday > 0 && activeFilter !== 'settled' && (
+                  <span className="text-[10px] font-semibold text-[var(--ink-muted)] block">
+                    {hi
+                      ? `आज तक +${formatExactINR(liveFractionToday)}`
+                      : `Today +${formatExactINR(liveFractionToday)}`}
+                  </span>
+                )}
+              </div>
             </div>
+
+            {showPortfolioAsOfBar && (
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--glass-border)]">
+                <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
+                  {hi ? 'दिनांक तक:' : 'Simulate As Of:'}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <input
+                    type="date"
+                    value={portfolioAsOfDate}
+                    onChange={(e) => setPortfolioAsOfDate(e.target.value || getTodayIso())}
+                    aria-label={hi ? 'पोर्टफोलियो तारीख' : 'Portfolio evaluation date'}
+                    className="min-h-[30px] rounded-lg bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2 text-[11px] font-semibold text-[var(--ink)] outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tap();
+                      setPortfolioAsOfDate(addMonthsToIso(portfolioEvalDate, 1));
+                    }}
+                    className="min-h-[30px] px-2 rounded-lg bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] active:scale-95 transition"
+                  >
+                    +1m
+                  </button>
+                  {isPortfolioSimulated && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap();
+                        setPortfolioAsOfDate(todayIso);
+                      }}
+                      className="min-h-[30px] px-2 rounded-lg bg-[var(--brand-tint)] text-[var(--brand)] text-[10px] font-bold active:scale-95 transition"
+                    >
+                      {copy.today}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3 pt-0.5">
               <div className="min-w-0">
@@ -1844,6 +2093,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                     <OdometerNumber
                       value={heroSummary.principalAmount}
                       compact={heroSummary.principalAmount >= 10000000}
+                      exact
                     />
                   )}
                 </span>
@@ -1866,31 +2116,53 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   <OdometerNumber
                     value={heroSummary.interestAmount}
                     compact={heroSummary.interestAmount >= 10000000}
+                    exact
                   />
                 </span>
               </div>
             </div>
 
-            {/* Separate Daily Accrual Row — Never combine Lent & Borrowed */}
             {activeFilter === 'all' ? (
               (heroSummary.givenDailyRate > 0 || heroSummary.takenDailyRate > 0) && (
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--glass-border)] text-[11px]">
-                  <div className="rounded-xl bg-[var(--debit-tint)]/55 px-2.5 py-1.5 min-w-0">
-                    <span className="text-[10px] font-semibold text-[var(--ink-muted)] block truncate">
-                      {hi ? 'दैनिक ब्याज (लेना है)' : 'Daily Earned (Lent)'}
-                    </span>
-                    <span className="font-bold text-[var(--debit-green)] truncate block">
-                      +{formatExactINR(heroSummary.givenDailyRate)}/{hi ? 'दिन' : 'day'}
-                    </span>
-                  </div>
-                  <div className="rounded-xl bg-[var(--credit-tint)]/55 px-2.5 py-1.5 min-w-0 text-right">
-                    <span className="text-[10px] font-semibold text-[var(--ink-muted)] block truncate">
-                      {hi ? 'दैनिक ब्याज (देना है)' : 'Daily Owed (Borrowed)'}
-                    </span>
-                    <span className="font-bold text-[var(--credit-red)] truncate block">
-                      -{formatExactINR(heroSummary.takenDailyRate)}/{hi ? 'दिन' : 'day'}
-                    </span>
-                  </div>
+                <div
+                  className={`grid gap-2 pt-2 border-t border-[var(--glass-border)] text-[11px] ${
+                    heroSummary.givenDailyRate > 0 && heroSummary.takenDailyRate > 0
+                      ? 'grid-cols-2'
+                      : 'grid-cols-1'
+                  }`}
+                >
+                  {heroSummary.givenDailyRate > 0 && (
+                    <div
+                      className={`rounded-xl bg-[var(--debit-tint)]/55 px-2.5 py-1.5 min-w-0 ${
+                        heroSummary.takenDailyRate <= 0
+                          ? 'flex items-center justify-between gap-2'
+                          : ''
+                      }`}
+                    >
+                      <span className="text-[10px] font-semibold text-[var(--ink-muted)] block truncate">
+                        {hi ? 'दैनिक ब्याज (लेना है)' : 'Daily Earned (Lent)'}
+                      </span>
+                      <span className="font-bold text-[var(--debit-green)] truncate block">
+                        +{formatExactINR(heroSummary.givenDailyRate)}/{hi ? 'दिन' : 'day'}
+                      </span>
+                    </div>
+                  )}
+                  {heroSummary.takenDailyRate > 0 && (
+                    <div
+                      className={`rounded-xl bg-[var(--credit-tint)]/55 px-2.5 py-1.5 min-w-0 ${
+                        heroSummary.givenDailyRate <= 0
+                          ? 'flex items-center justify-between gap-2'
+                          : 'text-right'
+                      }`}
+                    >
+                      <span className="text-[10px] font-semibold text-[var(--ink-muted)] block truncate">
+                        {hi ? 'दैनिक ब्याज (देना है)' : 'Daily Owed (Borrowed)'}
+                      </span>
+                      <span className="font-bold text-[var(--credit-red)] truncate block">
+                        -{formatExactINR(heroSummary.takenDailyRate)}/{hi ? 'दिन' : 'day'}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )
             ) : (
@@ -1920,13 +2192,169 @@ export const InterestView: React.FC<InterestViewProps> = ({
             )}
           </div>
 
+          {/* Smart Due & Installment Reminders Strip */}
+          {dueReminders.length > 0 && (
+            <div className="rounded-[22px] ios-liquid-glass-regular p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[var(--ink)] flex items-center gap-1.5">
+                  <Bell className="w-3.5 h-3.5 text-[var(--alert-amber)]" />
+                  <span>
+                    {hi
+                      ? `बकाया व किस्त रिमाइंडर (${dueReminders.length})`
+                      : `Due & EMI Reminders (${dueReminders.length})`}
+                  </span>
+                </span>
+                {dueReminders.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllReminders((v) => !v)}
+                    className="text-[10px] font-bold text-[var(--brand)]"
+                  >
+                    {showAllReminders
+                      ? hi
+                        ? 'कम दिखाएं'
+                        : 'Show less'
+                      : hi
+                        ? `सभी देखें (${dueReminders.length})`
+                        : `View all (${dueReminders.length})`}
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                {(showAllReminders ? dueReminders : dueReminders.slice(0, 2)).map((rem) => {
+                  const reasonText =
+                    rem.reasonType === 'installment_overdue'
+                      ? hi
+                        ? 'किस्त तारीख पार'
+                        : 'EMI Overdue'
+                      : rem.reasonType === 'installment_upcoming'
+                        ? hi
+                          ? 'आगामी किस्त'
+                          : 'Upcoming EMI'
+                        : rem.reasonType === 'overdue_due_date'
+                          ? hi
+                            ? 'वापसी तारीख पार'
+                            : 'Past Due Date'
+                          : hi
+                            ? 'मासिक देय'
+                            : 'Monthly Due';
+
+                  return (
+                    <div
+                      key={`${rem.loan.id}-${rem.reasonType}`}
+                      className="rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 py-2 flex items-center justify-between gap-2 font-tabular"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openPersonPassbook(rem.loan.personName.trim().toLowerCase())
+                        }
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <span className="font-bold text-[var(--ink)] truncate">
+                            {rem.loan.personName}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                              rem.urgency === 'high'
+                                ? 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
+                                : 'bg-[var(--alert-tint)] text-[var(--alert-amber)]'
+                            }`}
+                          >
+                            {reasonText}
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-[var(--ink-muted)] block truncate">
+                          {rem.dueDateIso} · {formatExactINR(rem.dueAmount)}
+                        </span>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            shareText(
+                              generateInterestWhatsAppText(rem.loan, portfolioEvalDate, hi, {
+                                upiId,
+                                businessName,
+                                tone: rem.urgency === 'high' ? 'urgent' : 'polite',
+                              }),
+                              rem.loan.personPhone
+                            )
+                          }
+                          aria-label={hi ? 'तकाज़ा भेजें' : `Remind ${rem.loan.personName}`}
+                          className="min-h-[30px] px-2 rounded-lg bg-[var(--brand-tint)] text-[var(--brand)] text-[10px] font-bold active:scale-95 transition"
+                        >
+                          {hi ? 'तकाज़ा' : 'Remind'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openPaymentModal(rem.loan.id, rem.dueAmount)}
+                          className={`min-h-[30px] px-2 rounded-lg text-[10px] font-bold active:scale-95 transition ${
+                            rem.loan.direction === 'given'
+                              ? 'bg-[var(--debit-tint)] text-[var(--debit-green)]'
+                              : 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
+                          }`}
+                        >
+                          {rem.loan.direction === 'given' ? (hi ? 'लें' : 'Recv') : hi ? 'दें' : 'Pay'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Search & Sort Controls */}
+          {personGroups.length > 0 && (
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={hi ? 'नाम, फ़ोन या नोट से खोजें' : 'Search name, phone or note'}
+                  aria-label={hi ? 'ब्याज खाता खोजें' : 'Search interest accounts'}
+                  className="w-full min-h-[38px] rounded-xl ios-liquid-glass-regular pl-8 pr-8 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label={hi ? 'खोज साफ़ करें' : 'Clear search'}
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--ink-muted)] absolute right-1.5 top-1/2 -translate-y-1/2"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <select
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as SortMode)}
+                aria-label={hi ? 'क्रम चुनें' : 'Sort loans by'}
+                className="min-h-[38px] rounded-xl ios-liquid-glass-regular px-2.5 text-[11px] font-semibold text-[var(--ink)] outline-none shrink-0"
+              >
+                <option value="due_desc">{hi ? 'ज्यादा बाकी' : 'Highest Due'}</option>
+                <option value="overdue_first">{hi ? 'तारीख पार' : 'Overdue First'}</option>
+                <option value="rate_desc">{hi ? 'ज्यादा दर' : 'Highest Rate'}</option>
+                <option value="recent">{hi ? 'सबसे नया' : 'Most Recent'}</option>
+              </select>
+            </div>
+          )}
+
           {/* Filter Pills */}
           <SegmentedGlassStrip
             ariaLabel={hi ? 'ब्याज खाता फ़िल्टर' : 'Filter interest ledger'}
             items={[
               { id: 'all', label: copy.all },
-              { id: 'given', label: hi ? 'दिया (लेना है)' : 'Lent (You Get)' },
-              { id: 'taken', label: hi ? 'लिया (देना है)' : 'Borrowed (You Owe)' },
+              { id: 'given', label: hi ? 'दिया' : 'Lent' },
+              { id: 'taken', label: hi ? 'लिया' : 'Borrowed' },
+              { id: 'installment', label: hi ? 'किस्त' : 'EMI' },
               { id: 'overdue', label: copy.overdue },
               { id: 'settled', label: copy.settled },
             ]}
@@ -1934,7 +2362,8 @@ export const InterestView: React.FC<InterestViewProps> = ({
             onSelect={(id) => setActiveFilter(id as FilterTab)}
             layoutId="interestFilterPill"
             variant="pills"
-            scrollMask
+            scrollMask={false}
+            className="gap-1 [&_[role=tab]]:!px-2.5 [&_[role=tab]]:!text-[11px]"
           />
 
           {/* Person Cards List */}
@@ -1942,190 +2371,209 @@ export const InterestView: React.FC<InterestViewProps> = ({
             {filteredGroups.length === 0 ? (
               <SmoothListItem key="interest-empty">
                 <div className="rounded-[22px] ios-liquid-glass-regular p-6 text-center space-y-2">
-                  <Percent className="w-8 h-8 text-[var(--ink-muted)] mx-auto opacity-50" strokeWidth={1.6} />
+                  <Percent
+                    className="w-8 h-8 text-[var(--ink-muted)] mx-auto opacity-50"
+                    strokeWidth={1.6}
+                  />
                   <p className="text-xs font-semibold text-[var(--ink)]">
                     {hi ? 'कोई ब्याज खाता नहीं मिला' : 'No interest loans found'}
                   </p>
                   <p className="text-[11px] text-[var(--ink-muted)]">
                     {hi
-                      ? 'रोज़ के ब्याज के साथ दिया या लिया पैसा जोड़ने के लिए "नया खाता" दबाएं।'
-                      : 'Tap "Add Loan" to track money lent or borrowed with exact daily interest.'}
+                      ? 'रोज़ के ब्याज, बिना ब्याज या किस्त खाता जोड़ने के लिए "नया खाता" दबाएं।'
+                      : 'Tap "Add Loan" to track interest, 0% informal, or installment loans.'}
                   </p>
                 </div>
               </SmoothListItem>
             ) : (
               filteredGroups.map((group) => {
-                const isPureBorrow = group.takenDue > 0 && group.givenDue === 0;
-                const isMixed = group.takenDue > 0 && group.givenDue > 0;
-                const targetSwipeLoan =
-                  group.loans.find((x) => x.loan.id === group.highestRateLoanId)?.loan ||
-                  group.loans[0]?.loan;
-                const rateLabels = Array.from(
-                  new Set(
-                    group.loans.map(({ metrics }) =>
-                      formatCleanRateLabel(metrics.activeRatePct, metrics.activeRatePeriod, hi)
-                    )
-                  )
-                ).join(' · ');
+                const hasGivenLoan = group.loans.some((x) => x.loan.direction === 'given');
+                const hasTakenLoan = group.loans.some((x) => x.loan.direction === 'taken');
+                const isMixed =
+                  (group.takenDue > 0 && group.givenDue > 0) ||
+                  (group.takenDue === 0 &&
+                    group.givenDue === 0 &&
+                    hasGivenLoan &&
+                    hasTakenLoan);
+                const isPureBorrow =
+                  (group.takenDue > 0 && group.givenDue === 0) ||
+                  (group.takenDue === 0 &&
+                    group.givenDue === 0 &&
+                    hasTakenLoan &&
+                    !hasGivenLoan);
+                const primaryItem =
+                  group.loans.find((x) => x.loan.id === group.highestRateLoanId) ||
+                  group.loans[0];
+                const targetSwipeLoan = primaryItem?.loan;
+                const primaryMetrics = primaryItem?.metrics;
+
+                const nonZeroRates = group.loans
+                  .filter(({ metrics }) => metrics.khataType !== 'no_interest' && metrics.activeRatePct > 0)
+                  .map(({ metrics }) => formatSaikdaRate(metrics.activeRatePct, metrics.activeRatePeriod, hi));
+                const rateLabels = nonZeroRates.length > 0
+                  ? Array.from(new Set(nonZeroRates)).join(' · ')
+                  : hi ? 'बिना ब्याज (0%)' : '0% Free';
+
+
 
                 return (
                   <SmoothListItem key={group.personKey}>
-                    <SwipeActionRow
-                      rightLabel={isPureBorrow ? (hi ? 'भुगतान' : 'Pay') : hi ? 'प्राप्त' : 'Receive'}
-                      rightIcon={
-                        isPureBorrow ? (
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        ) : (
-                          <ArrowDownLeft className="w-3.5 h-3.5" />
-                        )
-                      }
-                      onSwipeRight={() => {
-                        if (targetSwipeLoan) openPaymentModal(targetSwipeLoan.id);
-                      }}
-                      leftLabel={
-                        group.isAllSettled ? copy.deleteLabel : hi ? 'चुकता' : 'Settle'
-                      }
-                      leftIcon={
-                        group.isAllSettled ? (
-                          <Trash2 className="w-3.5 h-3.5" />
-                        ) : (
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                        )
-                      }
-                      leftTone={group.isAllSettled ? 'danger' : 'amber'}
-                      onSwipeLeft={() => {
-                        if (!targetSwipeLoan) return;
-                        if (group.isAllSettled) {
-                          setDeleteTargetLoan(targetSwipeLoan);
-                        } else {
-                          openSettleModal(targetSwipeLoan);
+                    <div className="rounded-[22px] ios-liquid-glass-regular overflow-hidden">
+                      <SwipeActionRow
+                        rightLabel={isPureBorrow ? (hi ? 'भुगतान' : 'Pay') : hi ? 'प्राप्त' : 'Receive'}
+                        rightIcon={
+                          isPureBorrow ? (
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                          ) : (
+                            <ArrowDownLeft className="w-3.5 h-3.5" />
+                          )
                         }
-                      }}
-                    >
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.965 }}
-                        transition={IOS26_SPRING}
-                        onClick={() => openPersonPassbook(group.personKey)}
-                        className="w-full rounded-[22px] ios-liquid-glass-regular p-3.5 text-left transition flex items-center justify-between gap-3 font-tabular will-change-transform"
+                        onSwipeRight={() => {
+                          if (targetSwipeLoan) openPaymentModal(targetSwipeLoan.id);
+                        }}
+                        leftLabel={
+                          group.isAllSettled ? copy.deleteLabel : hi ? 'चुकता' : 'Settle'
+                        }
+                        leftIcon={
+                          group.isAllSettled ? (
+                            <span className="text-xs font-bold">×</span>
+                          ) : (
+                            <span className="text-xs font-bold">✓</span>
+                          )
+                        }
+                        leftTone={group.isAllSettled ? 'danger' : 'amber'}
+                        onSwipeLeft={() => {
+                          if (!targetSwipeLoan) return;
+                          if (group.isAllSettled) {
+                            setDeleteTargetLoan(targetSwipeLoan);
+                          } else {
+                            openSettleModal(targetSwipeLoan);
+                          }
+                        }}
                       >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                            <span className="font-semibold text-sm text-[var(--ink)] truncate">
-                              {group.personName}
-                            </span>
-                            <span className="text-[var(--ink-muted)]">·</span>
-                            <span
-                              className={`font-semibold ${
-                                isMixed
-                                  ? 'text-[var(--ink)]'
-                                  : isPureBorrow
-                                    ? 'text-[var(--credit-red)]'
-                                    : 'text-[var(--debit-green)]'
-                              }`}
-                            >
-                              {isMixed
-                                ? hi
-                                  ? 'लेना व देना'
-                                  : 'Mixed'
-                                : isPureBorrow
-                                  ? hi
-                                    ? 'देना है'
-                                    : 'Borrowed'
-                                  : hi
-                                    ? 'लेना है'
-                                    : 'Lent'}
-                            </span>
-                            {group.loans.length > 1 && (
-                              <>
-                                <span className="text-[var(--ink-muted)]">·</span>
-                                <span className="text-[var(--ink-muted)] font-medium">
-                                  {group.loans.length} {hi ? 'खाते' : 'loans'}
-                                </span>
-                              </>
-                            )}
-                            {group.isAllPaused && (
-                              <>
-                                <span className="text-[var(--ink-muted)]">·</span>
-                                <span className="text-[var(--alert-amber)] font-semibold">
-                                  {hi ? 'रुका' : 'Paused'}
-                                </span>
-                              </>
-                            )}
-                            {group.overdueCount > 0 && (
-                              <>
-                                <span className="text-[var(--ink-muted)]">·</span>
-                                <span className="text-[var(--credit-red)] font-semibold">
-                                  {copy.overdue}
-                                </span>
-                              </>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-1.5 text-xs text-[var(--ink-muted)] truncate">
-                            <span className="shrink-0">{formatExactINR(group.totalPrincipal)}</span>
-                            <span>·</span>
-                            <span className="truncate">{rateLabels}</span>
-                            <span>·</span>
-                            {isMixed && group.givenDailyRate > 0 && group.takenDailyRate > 0 ? (
-                              <span className="shrink-0 font-semibold flex items-center gap-1">
-                                <span className="text-[var(--debit-green)]">
-                                  +{formatINR(group.givenDailyRate)}/{hi ? 'दि' : 'd'}
-                                </span>
-                                <span className="text-[var(--credit-red)]">
-                                  -{formatINR(group.takenDailyRate)}/{hi ? 'दि' : 'd'}
-                                </span>
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => openPersonPassbook(group.personKey)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              openPersonPassbook(group.personKey);
+                            }
+                          }}
+                          className="w-full p-3.5 text-left transition flex items-center justify-between gap-3 font-tabular cursor-pointer active:bg-[var(--surface-subtle)]/50"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <span className="font-semibold text-sm text-[var(--ink)] truncate">
+                                {group.personName}
                               </span>
-                            ) : (
+                              <span className="text-[var(--ink-muted)]">·</span>
                               <span
-                                className={`shrink-0 font-semibold ${
-                                  isPureBorrow
-                                    ? 'text-[var(--credit-red)]'
-                                    : 'text-[var(--debit-green)]'
+                                className={`font-semibold ${
+                                  isMixed
+                                    ? group.netDue < -0.005
+                                      ? 'text-[var(--credit-red)]'
+                                      : 'text-[var(--debit-green)]'
+                                    : isPureBorrow
+                                      ? 'text-[var(--credit-red)]'
+                                      : 'text-[var(--debit-green)]'
                                 }`}
                               >
-                                {isPureBorrow ? '-' : '+'}
-                                {formatINR(group.totalDailyRate)}/{hi ? 'दि' : 'd'}
+                                {isMixed
+                                  ? group.netDue < -0.005
+                                    ? hi
+                                      ? 'देना है'
+                                      : 'You Borrowed'
+                                    : hi
+                                      ? 'लेना है'
+                                      : 'You Lent'
+                                  : isPureBorrow
+                                    ? hi
+                                      ? 'देना है'
+                                      : 'Borrowed'
+                                    : hi
+                                      ? 'लेना है'
+                                      : 'Lent'}
                               </span>
-                            )}
+                              {primaryMetrics && (
+                                <>
+                                  <span className="text-[var(--ink-muted)]">·</span>
+                                  <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+                                    {hi ? primaryMetrics.shortDurationHi : primaryMetrics.shortDurationEn}
+                                  </span>
+                                </>
+                              )}
+
+                              {group.hasInstallment && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--brand-tint)] text-[var(--brand)]">
+                                  {getKhataTypeLabel('installment', hi)}
+                                </span>
+                              )}
+                              {group.isAllPaused && (
+                                <span className="text-[var(--alert-amber)] font-semibold">
+                                  · {hi ? 'रुका' : 'Paused'}
+                                </span>
+                              )}
+                              {group.overdueCount > 0 && (
+                                <span className="text-[var(--credit-red)] font-semibold">
+                                  · {copy.overdue}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--ink-muted)]">
+                              <span className="shrink-0">{formatExactINR(group.totalPrincipal)}</span>
+                              <span>·</span>
+                              <span className="shrink-0">{rateLabels}</span>
+                              {group.totalDailyRate > 0 && (
+                                <>
+                                  <span>·</span>
+                                  <span
+                                    className={`shrink-0 font-semibold ${
+                                      isPureBorrow || (isMixed && group.netDue < -0.005)
+                                        ? 'text-[var(--credit-red)]'
+                                        : 'text-[var(--debit-green)]'
+                                    }`}
+                                  >
+                                    {isPureBorrow || (isMixed && group.netDue < -0.005) ? '-' : '+'}
+                                    {formatExactINR(group.totalDailyRate)}/{hi ? 'दि' : 'd'}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0 flex items-center gap-2">
+                            <div>
+                              <span className="text-[10px] font-medium text-[var(--ink-muted)] block">
+                                {group.isAllSettled
+                                  ? copy.settled
+                                  : group.netDue < -0.005
+                                    ? copy.payable
+                                    : copy.receivable}
+                              </span>
+                              <span
+                                className={`font-display text-base font-extrabold ${
+                                  group.isAllSettled
+                                    ? 'text-[var(--ink-muted)]'
+                                    : group.netDue < -0.005
+                                      ? 'text-[var(--credit-red)]'
+                                      : 'text-[var(--debit-green)]'
+                                }`}
+                              >
+                                <OdometerNumber
+                                  value={Math.abs(group.netDue)}
+                                  compact={Math.abs(group.netDue) >= 10000000}
+                                  exact
+                                />
+                              </span>
+                            </div>
+                            <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] opacity-60 shrink-0" />
                           </div>
                         </div>
-
-                        <div className="text-right shrink-0">
-                          <span className="text-[10px] font-medium text-[var(--ink-muted)] block">
-                            {group.isAllSettled
-                              ? copy.settled
-                              : isPureBorrow
-                                ? copy.payable
-                                : isMixed
-                                  ? hi
-                                    ? 'कुल हिसाब'
-                                    : 'Net'
-                                  : copy.receivable}
-                          </span>
-                          <span
-                            className={`font-display text-base font-extrabold ${
-                              group.isAllSettled
-                                ? 'text-[var(--ink-muted)]'
-                                : isPureBorrow
-                                  ? 'text-[var(--credit-red)]'
-                                  : isMixed && group.takenDue > group.givenDue
-                                    ? 'text-[var(--credit-red)]'
-                                    : 'text-[var(--debit-green)]'
-                            }`}
-                          >
-                            <OdometerNumber
-                              value={
-                                isMixed
-                                  ? Math.abs(group.givenDue - group.takenDue)
-                                  : group.totalDue
-                              }
-                              compact={group.totalDue >= 10000000}
-                            />
-                          </span>
-                        </div>
-                      </motion.button>
-                    </SwipeActionRow>
+                      </SwipeActionRow>
+                    </div>
                   </SmoothListItem>
                 );
               })
@@ -2134,1095 +2582,167 @@ export const InterestView: React.FC<InterestViewProps> = ({
         </motion.div>
       )}
 
-      {/* SHEET 1: Simplified New Interest Loan (Keyboard & Nav Safe Sticky Footer) */}
-      <DetentSheetOverlay
-        open={showAddModal}
-        onClose={() => setShowAddModal(false)}
-        title={hi ? 'नया ब्याज खाता जोड़ें' : 'Add Interest Loan'}
-        initialDetent="peek"
-        allowDetentToggle={false}
-        maxWidthClass="max-w-[440px]"
-        footer={
-          <button
-            type="submit"
-            form="byaj-add-loan-form"
-            className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm tactile-key-primary active:scale-95 transition"
-          >
-            {hi ? 'ब्याज खाता सेव करें' : 'Save Interest Loan'}
-          </button>
-        }
-      >
-        <form id="byaj-add-loan-form" onSubmit={handleCreateLoan} className="space-y-3 text-xs">
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setNewDirection('given')}
-              className={`min-h-[42px] rounded-xl font-bold flex items-center justify-center gap-1.5 transition ${
-                newDirection === 'given'
-                  ? 'bg-[var(--debit-green)] text-white shadow-sm'
-                  : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              <ArrowUpRight className="w-4 h-4 shrink-0" />
-              <span>{hi ? 'मैंने दिया (लेना है)' : 'I Lent (You Get)'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setNewDirection('taken')}
-              className={`min-h-[42px] rounded-xl font-bold flex items-center justify-center gap-1.5 transition ${
-                newDirection === 'taken'
-                  ? 'bg-[var(--credit-red)] text-white shadow-sm'
-                  : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
-              }`}
-            >
-              <ArrowDownLeft className="w-4 h-4 shrink-0" />
-              <span>{hi ? 'मैंने लिया (देना है)' : 'I Borrowed (You Owe)'}</span>
-            </button>
-          </div>
+      <InterestModals
+        hi={hi}
+        copy={copy}
+        isClient={isClient}
+        accounts={accounts}
+        selectedGroup={selectedGroup}
+        activeLoansForSelectedGroup={activeLoansForSelectedGroup}
+        actionLoan={actionLoan}
+        actionLoanId={actionLoanId}
+        setActionLoanId={setActionLoanId}
+        actionLoanMetrics={actionLoanMetrics}
+        showAddModal={showAddModal}
+        setShowAddModal={setShowAddModal}
+        newForm={newForm}
+        setNewForm={setNewForm}
+        showNewRules={showNewRules}
+        setShowNewRules={setShowNewRules}
+        onCreateLoan={handleCreateLoan}
+        onCollateralPhotoChange={(e) => void handleCollateralPhotoChange(e)}
+        showEditRulesModal={showEditRulesModal}
+        setShowEditRulesModal={setShowEditRulesModal}
+        editRulesForm={editRulesForm}
+        setEditRulesForm={setEditRulesForm}
+        onSaveEditRules={handleSaveEditRules}
+        showPaymentSheet={showPaymentSheet}
+        setShowPaymentSheet={setShowPaymentSheet}
+        paymentAmount={paymentAmount}
+        setPaymentAmount={setPaymentAmount}
+        paymentAllocation={paymentAllocation}
+        setPaymentAllocation={setPaymentAllocation}
+        paymentDate={paymentDate}
+        setPaymentDate={setPaymentDate}
+        paymentNote={paymentNote}
+        setPaymentNote={setPaymentNote}
+        paymentWaiveDust={paymentWaiveDust}
+        setPaymentWaiveDust={setPaymentWaiveDust}
+        paymentPreview={paymentPreview}
+        onRecordPayment={handleRecordPayment}
+        showAddPrincipalModal={showAddPrincipalModal}
+        setShowAddPrincipalModal={setShowAddPrincipalModal}
+        additionAmount={additionAmount}
+        setAdditionAmount={setAdditionAmount}
+        additionDate={additionDate}
+        setAdditionDate={setAdditionDate}
+        additionNote={additionNote}
+        setAdditionNote={setAdditionNote}
+        onAddPrincipal={handleAddPrincipal}
+        showReviseRateModal={showReviseRateModal}
+        setShowReviseRateModal={setShowReviseRateModal}
+        revRatePct={revRatePct}
+        setRevRatePct={setRevRatePct}
+        revRatePeriod={revRatePeriod}
+        setRevRatePeriod={setRevRatePeriod}
+        revInterestType={revInterestType}
+        setRevInterestType={setRevInterestType}
+        revCompoundFrequency={revCompoundFrequency}
+        setRevCompoundFrequency={setRevCompoundFrequency}
+        revEffectiveDate={revEffectiveDate}
+        setRevEffectiveDate={setRevEffectiveDate}
+        revNote={revNote}
+        setRevNote={setRevNote}
+        onReviseRate={handleReviseRate}
+        showSettleModal={showSettleModal}
+        setShowSettleModal={setShowSettleModal}
+        settlePaidAmount={settlePaidAmount}
+        setSettlePaidAmount={setSettlePaidAmount}
+        settleDate={settleDate}
+        setSettleDate={setSettleDate}
+        settleNote={settleNote}
+        setSettleNote={setSettleNote}
+        settleWaiverCategory={settleWaiverCategory}
+        setSettleWaiverCategory={setSettleWaiverCategory}
+        onConfirmSettle={handleConfirmSettle}
+        showWaterfallSheet={showWaterfallSheet}
+        setShowWaterfallSheet={setShowWaterfallSheet}
+        waterfallAmount={waterfallAmount}
+        setWaterfallAmount={setWaterfallAmount}
+        waterfallDate={waterfallDate}
+        setWaterfallDate={setWaterfallDate}
+        waterfallNote={waterfallNote}
+        setWaterfallNote={setWaterfallNote}
+        onWaterfallPayment={handleWaterfallPayment}
+        showPauseModal={showPauseModal}
+        setShowPauseModal={setShowPauseModal}
+        pauseDate={pauseDate}
+        setPauseDate={setPauseDate}
+        onConfirmPauseToggle={handleConfirmPauseToggle}
+        deleteTargetLoan={deleteTargetLoan}
+        setDeleteTargetLoan={setDeleteTargetLoan}
+        onConfirmDeleteLoan={handleDeleteLoan}
+        reverseTarget={reverseTarget?.entry || null}
+        setReverseTarget={(entry) => setReverseTarget(entry ? { entry } : null)}
+        reverseReason={reverseReason}
+        setReverseReason={setReverseReason}
+        onConfirmReverseEvent={handleConfirmReverseEvent}
+        reopenTargetLoan={reopenTargetLoan}
+        setReopenTargetLoan={setReopenTargetLoan}
+        onConfirmReopenLoan={handleConfirmReopenLoan}
+        youGaveGotSide={youGaveGotSide}
+        setYouGaveGotSide={(side) => {
+          setYouGaveGotSide(side);
+          if (!side) setEditingPassbookEntry(null);
+        }}
+        editingPassbookEntry={editingPassbookEntry}
+        youGaveGotAmount={youGaveGotAmount}
+        setYouGaveGotAmount={setYouGaveGotAmount}
+        youGaveGotDate={youGaveGotDate}
+        setYouGaveGotDate={setYouGaveGotDate}
+        youGaveGotAllocation={youGaveGotAllocation}
+        setYouGaveGotAllocation={setYouGaveGotAllocation}
+        youGaveGotRatePct={youGaveGotRatePct}
+        setYouGaveGotRatePct={setYouGaveGotRatePct}
+        youGaveGotRatePeriod={youGaveGotRatePeriod}
+        setYouGaveGotRatePeriod={setYouGaveGotRatePeriod}
+        youGaveGotDayConv={youGaveGotDayConv}
+        setYouGaveGotDayConv={setYouGaveGotDayConv}
+        youGaveGotNote={youGaveGotNote}
+        setYouGaveGotNote={setYouGaveGotNote}
+        youGaveGotPreview={youGaveGotPreview}
+        onSubmitYouGaveGot={handleSubmitYouGaveGot}
+      />
 
-          <div>
-            <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-              {hi ? 'व्यक्ति का नाम' : 'Person Name'}
-            </label>
-            <input
-              type="text"
-              required
-              placeholder={hi ? 'जैसे: रमेश भाई' : 'e.g. Ramesh Patel'}
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs font-semibold outline-none focus:ring-2 focus:ring-[var(--brand)]"
-            />
-            {accounts.length > 0 && !newName && (
-              <div className="flex items-center gap-1.5 mt-1.5 overflow-x-auto no-scrollbar">
-                <span className="text-[10px] text-[var(--ink-muted)] shrink-0">
-                  {hi ? 'जल्दी चुनें:' : 'Quick pick:'}
-                </span>
-                {accounts.slice(0, 4).map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    onClick={() => {
-                      setNewName(a.name);
-                      if (a.phone) setNewPhone(a.phone);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] text-[var(--ink)] whitespace-nowrap"
-                  >
-                    {a.name}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-              {hi ? 'मोबाइल नंबर (वैकल्पिक)' : 'Mobile Number (Optional)'}
-            </label>
-            <input
-              type="tel"
-              placeholder={hi ? '10 अंकों का मोबाइल नंबर' : '10-digit mobile number'}
-              value={newPhone}
-              onChange={(e) => setNewPhone(e.target.value)}
-              className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs font-semibold outline-none focus:ring-2 focus:ring-[var(--brand)]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-              {hi ? 'मूलधन राशि (₹)' : 'Principal Amount (₹)'}
-            </label>
-            <input
-              type="text"
-              inputMode="decimal"
-              required
-              placeholder={hi ? 'जैसे: 50000' : 'e.g. 50000'}
-              value={newPrincipal}
-              onKeyDown={blockNonNumericKeys}
-              onChange={(e) => setNewPrincipal(sanitizeAmountInput(e.target.value, 12, 2))}
-              className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-base font-bold font-tabular outline-none focus:ring-2 focus:ring-[var(--brand)]"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="min-w-0">
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'ब्याज दर (%)' : 'Rate (%)'}
-              </label>
-              <input
-                type="text"
-                inputMode="decimal"
-                required
-                placeholder="2"
-                value={newRatePct}
-                onKeyDown={blockNonNumericKeys}
-                onChange={(e) => setNewRatePct(sanitizeAmountInput(e.target.value, 3, 2))}
-                className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs font-bold outline-none focus:ring-2 focus:ring-[var(--brand)]"
-              />
-            </div>
-
-            <div className="min-w-0">
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'अवधि' : 'Period'}
-              </label>
-              <select
-                value={newRatePeriod}
-                onChange={(e) => setNewRatePeriod(e.target.value as InterestRatePeriod)}
-                className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs font-semibold outline-none"
-              >
-                <option value="month">{hi ? 'प्रति माह (% मासिक)' : 'Per Month (% monthly)'}</option>
-                <option value="year">{hi ? 'प्रति साल (% वार्षिक)' : 'Per Year (% yearly)'}</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-              {hi ? 'ब्याज प्रकार' : 'Interest Mode'}
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setNewInterestType('simple')}
-                className={`min-h-[40px] rounded-xl text-xs font-semibold transition ${
-                  newInterestType === 'simple'
-                    ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                    : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
-                }`}
-              >
-                {hi ? 'साधारण ब्याज' : 'Simple Interest'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setNewInterestType('compound')}
-                className={`min-h-[40px] rounded-xl text-xs font-semibold transition ${
-                  newInterestType === 'compound'
-                    ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                    : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
-                }`}
-              >
-                {hi ? 'चक्रवृद्धि ब्याज' : 'Compound Interest'}
-              </button>
-            </div>
-          </div>
-
-          {newInterestType === 'compound' && (
-            <div>
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'ब्याज जुड़ने का समय' : 'Compound Cycle'}
-              </label>
-              <div className="grid grid-cols-2 gap-1.5">
-                {(['monthly', 'quarterly', 'half-yearly', 'yearly'] as CompoundFrequency[]).map(
-                  (freq) => (
-                    <button
-                      key={freq}
-                      type="button"
-                      onClick={() => setNewCompoundFrequency(freq)}
-                      className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-semibold transition ${
-                        newCompoundFrequency === freq
-                          ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                          : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
-                      }`}
-                    >
-                      {getCompoundFrequencyLabel(freq, hi)}
-                    </button>
-                  )
-                )}
-              </div>
-            </div>
-          )}
-
-          {parseFloat(newPrincipal) > 0 && parseFloat(newRatePct) >= 0 && (
-            <div
-              className={`rounded-xl px-3 py-2 text-[11px] border ${
-                newDirection === 'given'
-                  ? 'bg-[var(--debit-tint)] border-[var(--debit-green)]/20 text-[var(--debit-green)]'
-                  : 'bg-[var(--credit-tint)] border-[var(--credit-red)]/20 text-[var(--credit-red)]'
-              }`}
-            >
-              {(() => {
-                const p = parseFloat(newPrincipal) || 0;
-                const r = parseFloat(newRatePct) || 0;
-                const monthlyAmt = newRatePeriod === 'month' ? (p * r) / 100 : (p * r) / 100 / 12;
-                const rateText = formatCleanRateLabel(r, newRatePeriod, hi);
-                return hi
-                  ? `${rateText} · लगभग ${formatExactINR(Math.round(monthlyAmt))}/माह ${newDirection === 'given' ? 'मिलेगा' : 'देना होगा'}`
-                  : `${rateText} · Approx ${formatExactINR(Math.round(monthlyAmt))}/month ${newDirection === 'given' ? 'earned' : 'payable'}`;
-              })()}
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="min-w-0">
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'शुरू तारीख' : 'Start Date'}
-              </label>
-              <input
-                type="date"
-                value={newStartDate}
-                onChange={(e) => setNewStartDate(e.target.value)}
-                className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'वापसी तारीख (वैकल्पिक)' : 'Due Date (Optional)'}
-              </label>
-              <input
-                type="date"
-                value={newDueDate}
-                onChange={(e) => setNewDueDate(e.target.value)}
-                className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Optional Security / Collateral */}
-          <div className="p-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] space-y-2">
-            <label className="flex items-center justify-between cursor-pointer">
-              <span className="text-[11px] font-bold text-[var(--ink)] flex items-center gap-1.5">
-                <Scale className="w-3.5 h-3.5 text-[var(--alert-amber)]" />
-                <span>{hi ? 'गिरवी वस्तु जोड़ें (वैकल्पिक)' : 'Security / Collateral (Optional)'}</span>
-              </span>
-              <input
-                type="checkbox"
-                checked={hasCollateral}
-                onChange={(e) => setHasCollateral(e.target.checked)}
-                className="rounded accent-[var(--alert-amber)]"
-              />
-            </label>
-
-            {hasCollateral && (
-              <div className="space-y-2 pt-1.5 border-t border-[var(--glass-border)]">
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={collateralItemType}
-                    onChange={(e) => setCollateralItemType(e.target.value)}
-                    className="min-h-[38px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2 text-[11px] text-[var(--ink)] font-semibold outline-none"
-                  >
-                    <option value="gold">{hi ? 'सोना' : 'Gold'}</option>
-                    <option value="silver">{hi ? 'चांदी' : 'Silver'}</option>
-                    <option value="property">{hi ? 'जमीन / मकान' : 'Property'}</option>
-                    <option value="vehicle">{hi ? 'वाहन' : 'Vehicle'}</option>
-                    <option value="documents">{hi ? 'कागज / चेक' : 'Documents'}</option>
-                    <option value="other">{hi ? 'अन्य' : 'Other'}</option>
-                  </select>
-
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder={hi ? 'वजन (ग्राम)' : 'Weight (grams)'}
-                    value={collateralWeightGrams}
-                    onKeyDown={blockNonNumericKeys}
-                    onChange={(e) => setCollateralWeightGrams(sanitizeAmountInput(e.target.value, 6, 2))}
-                    className="min-h-[38px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    placeholder={hi ? 'वस्तु का नाम' : 'Item description'}
-                    value={collateralDescription}
-                    onChange={(e) => setCollateralDescription(e.target.value)}
-                    className="min-h-[38px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
-                  />
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder={hi ? 'अनुमानित कीमत (₹)' : 'Estimated value (₹)'}
-                    value={collateralEstimatedValue}
-                    onKeyDown={blockNonNumericKeys}
-                    onChange={(e) =>
-                      setCollateralEstimatedValue(sanitizeAmountInput(e.target.value, 12, 0))
-                    }
-                    className="min-h-[38px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] font-bold outline-none"
-                  />
-                </div>
-
-                <label className="min-h-[34px] rounded-xl bg-[var(--glass-bg)] border border-dashed border-[var(--glass-border)] px-3 text-[10px] text-[var(--ink-muted)] flex items-center justify-center gap-1.5 cursor-pointer">
-                  <span>
-                    {collateralPhotoUri
-                      ? hi
-                        ? 'फोटो जुड़ गया ✓'
-                        : 'Photo attached ✓'
-                      : hi
-                        ? '+ गिरवी वस्तु का फोटो जोड़ें'
-                        : '+ Attach photo'}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => void handleCollateralPhotoChange(e)}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-            )}
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-              {hi ? 'नोट (वैकल्पिक)' : 'Note (Optional)'}
-            </label>
-            <input
-              type="text"
-              placeholder={hi ? 'जैसे: नकद दिया' : 'e.g. Cash given'}
-              value={newNote}
-              onChange={(e) => setNewNote(e.target.value)}
-              className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none focus:ring-2 focus:ring-[var(--brand)]"
-            />
-          </div>
-        </form>
-      </DetentSheetOverlay>
-
-      {/* SHEET 2: Receive / Make Payment */}
-      <DetentSheetOverlay
-        open={showPaymentSheet && Boolean(actionLoan)}
-        onClose={() => setShowPaymentSheet(false)}
-        title={
-          actionLoan?.direction === 'given'
-            ? hi
-              ? 'भुगतान लें'
-              : 'Receive Payment'
-            : hi
-              ? 'भुगतान करें'
-              : 'Make Payment'
-        }
-        subtitle={actionLoan?.personName}
-        initialDetent="peek"
-        allowDetentToggle={false}
-        maxWidthClass="max-w-[440px]"
-        footer={
-          <button
-            type="submit"
-            form="byaj-payment-form"
-            className="w-full min-h-[48px] rounded-full bg-[var(--debit-green)] text-white font-extrabold text-sm active:scale-95 transition shadow-sm"
-          >
-            {hi ? 'भुगतान सेव करें' : 'Save Payment'}
-          </button>
-        }
-      >
-        {actionLoan && (
-          <form id="byaj-payment-form" onSubmit={handleRecordPayment} className="space-y-3 text-xs">
-            {activeLoansForSelectedGroup.length > 1 && (
-              <div>
-                <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1.5">
-                  {hi ? 'किस खाते में जमा करना है' : 'Apply Payment To Loan'}
-                </label>
-                <div className="space-y-1.5">
-                  {activeLoansForSelectedGroup.map(({ loan, metrics }, idx) => {
-                    const selected = loan.id === actionLoan.id;
-                    const monthlyEq = getMonthlyEquivalentRate(
-                      metrics.activeRatePct,
-                      metrics.activeRatePeriod
-                    );
-                    return (
-                      <button
-                        key={loan.id}
-                        type="button"
-                        onClick={() => setActionLoanId(loan.id)}
-                        className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
-                          selected
-                            ? 'bg-[var(--brand-tint)] border-[var(--brand-accent)] text-[var(--ink)]'
-                            : 'bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink-muted)]'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <span className="font-bold text-xs block text-[var(--ink)]">
-                            #{idx + 1} ·{' '}
-                            {formatCleanRateLabel(
-                              metrics.activeRatePct,
-                              metrics.activeRatePeriod,
-                              hi
-                            )}
-                            {idx === 0 && monthlyEq > 0
-                              ? hi
-                                ? ' (सबसे अधिक दर)'
-                                : ' (Highest Rate)'
-                              : ''}
-                          </span>
-                          <span className="text-[10px] text-[var(--ink-muted)]">
-                            {loan.startDate} · {hi ? 'बाकी:' : 'Due:'}{' '}
-                            {formatExactINR(metrics.totalDue)}
-                          </span>
-                        </div>
-                        {selected && <Check className="w-4 h-4 text-[var(--debit-green)] shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div>
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'भुगतान राशि (₹)' : 'Payment Amount (₹)'}
-                {actionLoanMetrics && (
-                  <span className="text-[var(--ink-muted)] font-normal">
-                    {' '}
-                    ({hi ? 'कुल बाकी' : 'Due'}: {formatExactINR(actionLoanMetrics.totalDue)})
-                  </span>
-                )}
-              </label>
-              <input
-                type="text"
-                inputMode="decimal"
-                required
-                placeholder={hi ? 'राशि लिखें' : 'Enter amount'}
-                value={paymentAmount}
-                onKeyDown={blockNonNumericKeys}
-                onChange={(e) => setPaymentAmount(sanitizeAmountInput(e.target.value, 12, 2))}
-                className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-base font-bold font-tabular outline-none focus:ring-2 focus:ring-[var(--brand)]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1.5">
-                {hi ? 'राशि समायोजन नियम' : 'Deduction Rule'}
-              </label>
-              <div className="space-y-1.5">
-                {(
-                  [
-                    {
-                      id: 'interest-first' as PaymentAllocation,
-                      title: hi ? '1. पहले ब्याज, फिर मूलधन' : '1. Deduct from Interest First',
-                      desc: hi
-                        ? 'पहले जमा ब्याज घटेगा, बचा पैसा मूलधन से कटेगा।'
-                        : 'Clears accrued interest first; remaining reduces principal.',
-                    },
-                    {
-                      id: 'principal-only' as PaymentAllocation,
-                      title: hi ? '2. सीधे मूलधन से घटाएं' : '2. Deduct from Principal Directly',
-                      desc: hi
-                        ? 'सीधे मूलधन कम होगा जिससे आगे का ब्याज घटेगा।'
-                        : 'Lowers principal immediately to reduce daily interest.',
-                    },
-                    {
-                      id: 'interest-only' as PaymentAllocation,
-                      title: hi ? '3. केवल ब्याज जमा' : '3. Interest-Only Payment',
-                      desc: hi
-                        ? 'केवल ब्याज में जुड़ेगा, मूलधन वही रहेगा।'
-                        : 'Pays toward accrued interest only; principal stays same.',
-                    },
-                  ] as const
-                ).map((rule) => (
-                  <button
-                    key={rule.id}
-                    type="button"
-                    onClick={() => setPaymentAllocation(rule.id)}
-                    className={`w-full p-2.5 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
-                      paymentAllocation === rule.id
-                        ? 'bg-[var(--brand-tint)] border-[var(--brand-accent)] text-[var(--ink)]'
-                        : 'bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink-muted)]'
-                    }`}
-                  >
-                    <div>
-                      <span className="font-bold text-xs block text-[var(--ink)]">{rule.title}</span>
-                      <span className="text-[10px] text-[var(--ink-muted)]">{rule.desc}</span>
-                    </div>
-                    {paymentAllocation === rule.id && (
-                      <Check className="w-4 h-4 text-[var(--debit-green)] shrink-0" />
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {paymentPreview && parseFloat(paymentAmount) > 0 && (
-              <div className="rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-3 space-y-1.5 font-tabular">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-[var(--ink-muted)]">
-                    {hi ? 'ब्याज में कटेगा' : 'Applied to Interest'}
-                  </span>
-                  <span className="font-bold text-[var(--debit-green)]">
-                    {formatExactINR(paymentPreview.interestCut)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-[var(--ink-muted)]">
-                    {hi ? 'मूलधन में कटेगा' : 'Applied to Principal'}
-                  </span>
-                  <span className="font-bold text-[var(--ink)]">
-                    {formatExactINR(paymentPreview.principalCut)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-[11px] border-t border-[var(--glass-border)] pt-1">
-                  <span className="text-[var(--ink-muted)]">
-                    {hi ? 'भुगतान के बाद बाकी' : 'Remaining Due'}
-                  </span>
-                  <span className="font-bold text-[var(--ink)]">
-                    {formatExactINR(paymentPreview.remDue)}
-                  </span>
-                </div>
-
-                {paymentPreview.remDue > 0 && (
-                  <label className="flex items-center gap-2 pt-1 cursor-pointer text-[11px] text-[var(--alert-amber)] font-semibold">
-                    <input
-                      type="checkbox"
-                      checked={paymentWaiveDust}
-                      onChange={(e) => setPaymentWaiveDust(e.target.checked)}
-                      className="rounded accent-[var(--debit-green)]"
-                    />
-                    <span>
-                      {hi
-                        ? `बचे ${formatExactINR(paymentPreview.remDue)} माफ़ कर खाता चुकता करें`
-                        : `Waive remaining ${formatExactINR(paymentPreview.remDue)} & settle`}
-                    </span>
-                  </label>
-                )}
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
-              <div className="min-w-0">
-                <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                  {hi ? 'तारीख' : 'Date'}
-                </label>
-                <input
-                  type="date"
-                  value={paymentDate}
-                  onChange={(e) => setPaymentDate(e.target.value)}
-                  className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-                />
-              </div>
-              <div className="min-w-0">
-                <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                  {hi ? 'नोट' : 'Note'}
-                </label>
-                <input
-                  type="text"
-                  placeholder={hi ? 'नकद / ऑनलाइन' : 'Cash / Online'}
-                  value={paymentNote}
-                  onChange={(e) => setPaymentNote(e.target.value)}
-                  className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-                />
-              </div>
-            </div>
-          </form>
-        )}
-      </DetentSheetOverlay>
-
-      {/* SHEET 3: Top Up Principal */}
-      <DetentSheetOverlay
-        open={showAddPrincipalModal && Boolean(actionLoan)}
-        onClose={() => setShowAddPrincipalModal(false)}
-        title={hi ? 'मूलधन बढ़ाएं' : 'Top Up Principal'}
-        subtitle={actionLoan?.personName}
-        initialDetent="peek"
-        allowDetentToggle={false}
-        maxWidthClass="max-w-[440px]"
-        footer={
-          <button
-            type="submit"
-            form="byaj-topup-form"
-            className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm tactile-key-primary active:scale-95 transition"
-          >
-            {hi ? 'मूलधन में जोड़ें' : 'Add to Principal'}
-          </button>
-        }
-      >
-        <form id="byaj-topup-form" onSubmit={handleAddPrincipal} className="space-y-3 text-xs">
-          <div>
-            <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-              {hi ? 'अतिरिक्त राशि (₹)' : 'Additional Principal (₹)'}
-            </label>
-            <input
-              type="text"
-              inputMode="decimal"
-              required
-              placeholder={hi ? 'राशि लिखें' : 'Enter amount'}
-              value={additionAmount}
-              onKeyDown={blockNonNumericKeys}
-              onChange={(e) => setAdditionAmount(sanitizeAmountInput(e.target.value, 12, 2))}
-              className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-base font-bold font-tabular outline-none focus:ring-2 focus:ring-[var(--brand)]"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="min-w-0">
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'तारीख' : 'Date'}
-              </label>
-              <input
-                type="date"
-                value={additionDate}
-                onChange={(e) => setAdditionDate(e.target.value)}
-                className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'नोट' : 'Note'}
-              </label>
-              <input
-                type="text"
-                placeholder={hi ? 'जैसे: और नकद दिया' : 'e.g. Extra amount'}
-                value={additionNote}
-                onChange={(e) => setAdditionNote(e.target.value)}
-                className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-              />
-            </div>
-          </div>
-        </form>
-      </DetentSheetOverlay>
-
-      {/* SHEET 4: Revise Interest Rate */}
-      <DetentSheetOverlay
-        open={showReviseRateModal && Boolean(actionLoan)}
-        onClose={() => setShowReviseRateModal(false)}
-        title={hi ? 'ब्याज दर बदलें' : 'Revise Interest Rate'}
-        subtitle={
-          hi
-            ? 'पिछला ब्याज सुरक्षित रहेगा; नई दर चुनी गई तारीख से लागू होगी।'
-            : 'Past interest stays exact; new rate applies from effective date.'
-        }
-        initialDetent="peek"
-        allowDetentToggle={false}
-        maxWidthClass="max-w-[440px]"
-        footer={
-          <button
-            type="submit"
-            form="byaj-revise-rate-form"
-            className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm tactile-key-primary active:scale-95 transition"
-          >
-            {hi ? 'नई दर लागू करें' : 'Apply New Rate'}
-          </button>
-        }
-      >
-        <form id="byaj-revise-rate-form" onSubmit={handleReviseRate} className="space-y-3 text-xs">
-          <div>
-            <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-              {hi ? 'किस तारीख से लागू' : 'Effective From Date'}
-            </label>
-            <input
-              type="date"
-              required
-              value={revEffectiveDate}
-              onChange={(e) => setRevEffectiveDate(e.target.value)}
-              className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="min-w-0">
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'नई दर (%)' : 'New Rate (%)'}
-              </label>
-              <input
-                type="text"
-                inputMode="decimal"
-                required
-                value={revRatePct}
-                onKeyDown={blockNonNumericKeys}
-                onChange={(e) => setRevRatePct(sanitizeAmountInput(e.target.value, 3, 2))}
-                className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-sm font-bold outline-none"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'अवधि' : 'Period'}
-              </label>
-              <select
-                value={revRatePeriod}
-                onChange={(e) => setRevRatePeriod(e.target.value as InterestRatePeriod)}
-                className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-              >
-                <option value="month">{hi ? 'प्रति माह' : 'Per Month'}</option>
-                <option value="year">{hi ? 'प्रति साल' : 'Per Year'}</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setRevInterestType('simple')}
-              className={`min-h-[40px] rounded-xl text-xs font-semibold transition ${
-                revInterestType === 'simple'
-                  ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                  : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
-              }`}
-            >
-              {hi ? 'साधारण ब्याज' : 'Simple Interest'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setRevInterestType('compound')}
-              className={`min-h-[40px] rounded-xl text-xs font-semibold transition ${
-                revInterestType === 'compound'
-                  ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                  : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
-              }`}
-            >
-              {hi ? 'चक्रवृद्धि ब्याज' : 'Compound Interest'}
-            </button>
-          </div>
-
-          {revInterestType === 'compound' && (
-            <div className="grid grid-cols-2 gap-1.5">
-              {(['monthly', 'quarterly', 'half-yearly', 'yearly'] as CompoundFrequency[]).map(
-                (freq) => (
-                  <button
-                    key={freq}
-                    type="button"
-                    onClick={() => setRevCompoundFrequency(freq)}
-                    className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-semibold transition ${
-                      revCompoundFrequency === freq
-                        ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                        : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
-                    }`}
-                  >
-                    {getCompoundFrequencyLabel(freq, hi)}
-                  </button>
-                )
-              )}
-            </div>
-          )}
-
-          <div>
-            <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-              {hi ? 'नोट (वैकल्पिक)' : 'Note (Optional)'}
-            </label>
-            <input
-              type="text"
-              placeholder={hi ? 'जैसे: आपसी सहमति से नई दर' : 'e.g. Revised rate agreed'}
-              value={revNote}
-              onChange={(e) => setRevNote(e.target.value)}
-              className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-            />
-          </div>
-        </form>
-      </DetentSheetOverlay>
-
-      {/* SHEET 6: Settle & Waive Off Remaining Balance */}
-      <DetentSheetOverlay
-        open={showSettleModal && Boolean(actionLoan)}
-        onClose={() => setShowSettleModal(false)}
-        title={hi ? 'खाता चुकता करें' : 'Settle & Close Loan'}
-        subtitle={
-          hi
-            ? 'अंतिम राशि लेकर खाता ₹0 बाकी पर बंद करें।'
-            : 'Close loan cleanly at an agreed final amount.'
-        }
-        initialDetent="peek"
-        allowDetentToggle={false}
-        maxWidthClass="max-w-[440px]"
-        footer={
-          <button
-            type="submit"
-            form="byaj-settle-form"
-            className="w-full min-h-[48px] rounded-full bg-[var(--debit-green)] text-white font-extrabold text-sm active:scale-95 transition"
-          >
-            {hi ? 'चुकता कर खाता बंद करें' : 'Settle & Mark ₹0 Due'}
-          </button>
-        }
-      >
-        {actionLoan &&
-          (() => {
-            const m = calculateLoanMetrics(actionLoan, settleDate || getTodayIso());
-            const agreedNum = Math.max(0, parseFloat(settlePaidAmount) || 0);
-            const waivedNum = Math.max(0, Math.round((m.totalDue - agreedNum) * 100) / 100);
-            return (
-              <form
-                id="byaj-settle-form"
-                onSubmit={handleConfirmSettle}
-                className="space-y-3 text-xs font-tabular"
-              >
-                <div className="rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-3 flex items-center justify-between">
-                  <span className="text-[var(--ink-muted)]">
-                    {hi ? `कुल बाकी (${settleDate})` : `Exact Due (${settleDate})`}
-                  </span>
-                  <span className="font-bold text-[var(--ink)] text-sm">
-                    {formatExactINR(m.totalDue)}
-                  </span>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                    {hi ? 'अंतिम तय राशि (₹)' : 'Final Agreed Amount (₹)'}
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    value={settlePaidAmount}
-                    onKeyDown={blockNonNumericKeys}
-                    onChange={(e) => setSettlePaidAmount(sanitizeAmountInput(e.target.value, 12, 2))}
-                    className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-base font-bold outline-none"
-                  />
-                </div>
-
-                <div className="rounded-xl bg-[var(--alert-tint)] border border-[var(--glass-border)] p-3 flex items-center justify-between">
-                  <span className="text-[var(--alert-amber)] font-semibold">
-                    {hi ? 'छूट / माफ़ राशि' : 'Amount Waived'}
-                  </span>
-                  <span className="font-bold text-[var(--alert-amber)] text-sm">
-                    {formatExactINR(waivedNum)}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="min-w-0">
-                    <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                      {hi ? 'तारीख' : 'Date'}
-                    </label>
-                    <input
-                      type="date"
-                      value={settleDate}
-                      onChange={(e) => setSettleDate(e.target.value)}
-                      className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                      {hi ? 'नोट' : 'Note'}
-                    </label>
-                    <input
-                      type="text"
-                      placeholder={hi ? 'अंतिम निपटान' : 'Full & final'}
-                      value={settleNote}
-                      onChange={(e) => setSettleNote(e.target.value)}
-                      className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                    {hi ? 'छूट का कारण' : 'Waiver Category'}
-                  </label>
-                  <select
-                    value={settleWaiverCategory}
-                    onChange={(e) => setSettleWaiverCategory(e.target.value as InterestWaiverCategory)}
-                    className="w-full min-h-[42px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs font-semibold outline-none"
-                  >
-                    <option value="discount">{hi ? 'आपसी छूट' : 'Mutual Discount'}</option>
-                    <option value="kati">{hi ? 'राउंड-ऑफ छूट' : 'Round-Off Discount'}</option>
-                    <option value="dharmada">{hi ? 'दान / धर्मार्थ' : 'Charity Waiver'}</option>
-                    <option value="bad_debt">{hi ? 'डूबा खाता' : 'Bad Debt / Loss'}</option>
-                  </select>
-                </div>
-              </form>
+      {selectedGroup && (
+        <InterestCalculationSheet
+          open={showCalculationSheet}
+          onClose={() => setShowCalculationSheet(false)}
+          hi={hi}
+          personName={selectedGroup.personName}
+          loans={selectedGroup.loans.map((item) => item.loan)}
+          calcDateIso={passbookAsOfDate || todayIso}
+          onChangeCalcDate={(iso) => setPassbookAsOfDate(iso)}
+          onShareProofText={() => {
+            const proof = buildPartyCalculationBreakdown(
+              selectedGroup.loans.map((item) => item.loan),
+              passbookAsOfDate || todayIso,
+              hi
             );
-          })()}
-      </DetentSheetOverlay>
-
-      {/* SHEET 7: Combined Multi-Loan Cascading Payment */}
-      <DetentSheetOverlay
-        open={showWaterfallSheet && Boolean(selectedGroup)}
-        onClose={() => setShowWaterfallSheet(false)}
-        title={hi ? 'सभी खातों में एक साथ भुगतान' : 'Combined Loan Payment'}
-        subtitle={selectedGroup?.personName}
-        initialDetent="peek"
-        allowDetentToggle={false}
-        maxWidthClass="max-w-[440px]"
-        footer={
-          <button
-            type="submit"
-            form="byaj-waterfall-form"
-            className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm tactile-key-primary active:scale-95 transition"
-          >
-            {hi ? 'सभी में भुगतान दर्ज करें' : 'Apply Payment Across Loans'}
-          </button>
-        }
-      >
-        <form
-          id="byaj-waterfall-form"
-          onSubmit={handleWaterfallPayment}
-          className="space-y-3 text-xs font-tabular"
-        >
-          <div className="p-3 rounded-2xl bg-[var(--brand-tint)] text-[var(--ink)] space-y-1">
-            <p className="font-bold text-xs">
-              {hi ? 'स्वचालित खाता निपटान' : 'Automatic Highest-Rate Priority'}
-            </p>
-            <p className="text-[11px] text-[var(--ink-muted)] leading-relaxed">
-              {hi
-                ? 'राशि सबसे ज्यादा ब्याज दर वाले खाते में पहले जमा होगी और बची राशि अगले खातों में अपने आप जुड़ेगी।'
-                : 'Amount clears the highest interest-rate loan first (interest then principal) and rolls surplus into remaining loans.'}
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-              {hi ? 'कुल एकमुश्त राशि (₹)' : 'Total Payment Amount (₹)'}
-            </label>
-            <input
-              type="text"
-              inputMode="decimal"
-              required
-              value={waterfallAmount}
-              onKeyDown={blockNonNumericKeys}
-              onChange={(e) => setWaterfallAmount(sanitizeAmountInput(e.target.value, 12, 2))}
-              className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-base font-bold outline-none"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="min-w-0">
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'तारीख' : 'Date'}
-              </label>
-              <input
-                type="date"
-                value={waterfallDate}
-                onChange={(e) => setWaterfallDate(e.target.value)}
-                className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-              />
-            </div>
-            <div className="min-w-0">
-              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'नोट' : 'Note'}
-              </label>
-              <input
-                type="text"
-                placeholder={hi ? 'एकमुश्त जमा' : 'Combined payment'}
-                value={waterfallNote}
-                onChange={(e) => setWaterfallNote(e.target.value)}
-                className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-              />
-            </div>
-          </div>
-        </form>
-      </DetentSheetOverlay>
-
-      {/* DIALOGS: Pause & Delete */}
-      {isClient &&
-        createPortal(
-          <>
-            <AnimatePresence>
-              {showPauseModal && actionLoan && (
-                <>
-                  <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    onClick={() => setShowPauseModal(false)}
-                    className="fixed inset-0 z-40 ios-glass-scrim"
-                  />
-                  <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center p-4">
-                    <motion.div
-                      initial={{ opacity: 0, scale: 0.94 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.94 }}
-                      transition={IOS26_SPRING}
-                      onClick={(e) => e.stopPropagation()}
-                      className="pointer-events-auto w-full max-w-[360px] rounded-[32px] ios-glass-sheet p-5 space-y-4"
-                    >
-                      <div className="flex items-center gap-2">
-                        <Calendar className="w-4 h-4 text-[var(--alert-amber)]" />
-                        <h3 className="text-base font-bold text-[var(--ink)]">
-                          {calculateLoanMetrics(actionLoan).isPausedNow
-                            ? hi
-                              ? 'ब्याज फिर शुरू करें'
-                              : 'Resume Interest'
-                            : hi
-                              ? 'ब्याज रोकें'
-                              : 'Pause Interest'}
-                        </h3>
-                      </div>
-                      <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-                        {calculateLoanMetrics(actionLoan).isPausedNow
-                          ? hi
-                            ? 'चुनें कि किस तारीख से रोज़ का ब्याज फिर शुरू करना है।'
-                            : 'Choose the date from which daily interest starts accruing again.'
-                          : hi
-                            ? 'चुनें कि किस तारीख से रोज़ का ब्याज ₹0/दिन पर रोकना है।'
-                            : 'Choose the date from which daily interest freezes at ₹0/day.'}
-                      </p>
-
-                      <form onSubmit={handleConfirmPauseToggle} className="space-y-3 text-xs">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                            {hi ? 'प्रभावी तारीख' : 'Effective Date'}
-                          </label>
-                          <input
-                            type="date"
-                            required
-                            value={pauseDate}
-                            onChange={(e) => setPauseDate(e.target.value)}
-                            className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setShowPauseModal(false)}
-                            className="min-h-[42px] rounded-xl bg-[var(--surface-subtle)] text-[var(--ink)] font-semibold text-xs"
-                          >
-                            {copy.cancel}
-                          </button>
-                          <button
-                            type="submit"
-                            className="min-h-[42px] rounded-xl bg-[var(--alert-amber)] text-slate-950 font-bold text-xs"
-                          >
-                            {calculateLoanMetrics(actionLoan).isPausedNow
-                              ? hi
-                                ? 'शुरू करें'
-                                : 'Resume'
-                              : hi
-                                ? 'ब्याज रोकें'
-                                : 'Freeze Interest'}
-                          </button>
-                        </div>
-                      </form>
-                    </motion.div>
-                  </div>
-                </>
-              )}
-            </AnimatePresence>
-
-            <AnimatePresence>
-              {deleteTargetLoan && (
-                <>
-                  <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    onClick={() => setDeleteTargetLoan(null)}
-                    className="fixed inset-0 z-40 ios-glass-scrim"
-                  />
-                  <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center p-4">
-                    <motion.div
-                      initial={{ opacity: 0, scale: 0.94 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.94 }}
-                      transition={IOS26_SPRING}
-                      onClick={(e) => e.stopPropagation()}
-                      className="pointer-events-auto w-full max-w-[360px] rounded-[32px] ios-glass-sheet p-5 space-y-3 text-center"
-                    >
-                      <h3 className="text-base font-bold text-[var(--ink)]">
-                        {hi ? 'यह खाता हटाएं?' : 'Delete This Loan?'}
-                      </h3>
-                      <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-                        {hi
-                          ? `${deleteTargetLoan.personName} का ${formatExactINR(deleteTargetLoan.principal)} वाला यह खाता और इसका पूरा इतिहास हमेशा के लिए हट जाएगा।`
-                          : `This permanently removes this ${formatExactINR(deleteTargetLoan.principal)} loan for ${deleteTargetLoan.personName} and its history.`}
-                      </p>
-                      <div className="grid grid-cols-2 gap-2 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTargetLoan(null)}
-                          className="min-h-[42px] rounded-xl bg-[var(--surface-subtle)] text-[var(--ink)] font-semibold text-xs active:scale-95 transition"
-                        >
-                          {copy.cancel}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleDeleteLoan}
-                          className="min-h-[42px] rounded-xl bg-[var(--credit-red)] text-white font-bold text-xs active:scale-95 transition shadow-sm"
-                        >
-                          {copy.deleteLabel}
-                        </button>
-                      </div>
-                    </motion.div>
-                  </div>
-                </>
-              )}
-            </AnimatePresence>
-          </>,
-          document.body
-        )}
+            const netLabel =
+              proof.netTotalPending < 0
+                ? hi
+                  ? 'देने हैं'
+                  : 'You will give'
+                : proof.netTotalPending > 0
+                  ? hi
+                    ? 'लेने हैं'
+                    : 'You will get'
+                  : hi
+                    ? 'चुकता'
+                    : 'Settled';
+            const text = [
+              `*${businessName} · ${selectedGroup.personName}* (${proof.refDateIso})`,
+              `${hi ? 'कुल आपने दिया' : 'Total You Gave'}: ${formatExactINR(proof.totalYouGave)}`,
+              `${hi ? 'कुल आपको मिला' : 'Total You Got'}: ${formatExactINR(proof.totalYouGot)}`,
+              `${hi ? 'बकाया मूलधन' : 'Net Principal'}: ${formatExactINR(proof.netPrincipalPending)}`,
+              `${hi ? 'बकाया ब्याज' : 'Interest Pending'}: ${formatExactINR(proof.netInterestPending)}`,
+              `*${netLabel}: ${formatExactINR(Math.abs(proof.netTotalPending))}*`,
+            ].join('\n');
+            shareText(text, selectedGroup.personPhone);
+          }}
+        />
+      )}
     </div>
   );
 };

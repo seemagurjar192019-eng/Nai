@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { formatINR, formatINRCompact } from '@/lib/i18n';
+import { formatExactINR, formatINR, formatINRCompact } from '@/lib/i18n';
 
 export interface OdometerNumberProps {
   value: number;
@@ -10,6 +10,7 @@ export interface OdometerNumberProps {
   prefix?: string;
   className?: string;
   compact?: boolean;
+  exact?: boolean;
 }
 
 const DIGIT_STRIP = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
@@ -58,6 +59,7 @@ export const OdometerNumber: React.FC<OdometerNumberProps> = ({
   prefix = '',
   className = '',
   compact = false,
+  exact = false,
 }) => {
   const prefersReducedMotion = Boolean(useReducedMotion());
   const safeVal = Number.isFinite(value) ? value : 0;
@@ -65,7 +67,9 @@ export const OdometerNumber: React.FC<OdometerNumberProps> = ({
     ? '₹••••'
     : compact || Math.abs(safeVal) >= 10000000
       ? `${prefix}${formatINRCompact(safeVal)}`
-      : `${prefix}${formatINR(safeVal)}`;
+      : exact
+        ? `${prefix}${formatExactINR(safeVal)}`
+        : `${prefix}${formatINR(safeVal)}`;
   const chars = formattedText.split('');
 
   if (prefersReducedMotion || chars.length > 8 || formattedText.includes('e')) {

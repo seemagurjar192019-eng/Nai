@@ -599,15 +599,20 @@ export function buildInterestStatementPdfBase64(params: {
   y = drawTableHeader(doc, y, cols);
 
   for (const loan of loans) {
-    y = ensurePageSpace(doc, y, 10, `Byaj Khata Statement (${fyLabel})`);
+    y = ensurePageSpace(doc, y, 12, `Byaj Khata Statement (${fyLabel})`);
     if (y === 26) y = drawTableHeader(doc, y, cols);
 
     const m = calculateLoanMetrics(loan, refDateIso);
     const dirLabel = loan.direction === 'given' ? 'LENT (Get)' : 'BORROWED (Owe)';
-    const freqSuffix =
-      m.activeInterestType === 'compound'
-        ? ` · ${getCompoundFrequencyLabel(m.activeCompoundFrequency, false).split(' ')[0]}`
-        : ' · Simple';
+    const typeTag =
+      m.khataType === 'no_interest'
+        ? 'No Int'
+        : m.khataType === 'installment'
+          ? 'EMI'
+          : m.activeInterestType === 'compound'
+            ? getCompoundFrequencyLabel(m.activeCompoundFrequency, false).split(' ')[0]
+            : 'Simple';
+    const convTag = loan.dayCountConvention === 'mahajani_30' ? ' · 30d' : '';
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
@@ -623,8 +628,14 @@ export function buildInterestStatementPdfBase64(params: {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(71, 85, 105);
-    doc.text(`${loan.startDate} (${m.daysElapsed}d)`, 64, y + 1.5);
-    doc.text(`${m.activeRatePct}%/${m.activeRatePeriod === 'month' ? 'mo' : 'yr'}${freqSuffix}`, 96, y + 1.5);
+    doc.text(`${loan.startDate} (${m.shortDurationEn})`, 64, y + 1.5);
+    doc.text(
+      m.khataType === 'no_interest'
+        ? `0% · ${typeTag}`
+        : `${m.activeRatePct}%/${m.activeRatePeriod === 'month' ? 'mo' : 'yr'} · ${typeTag}${convTag}`,
+      96,
+      y + 1.5
+    );
 
     doc.setTextColor(15, 23, 42);
     doc.text(formatPdfRs(m.currentPrincipal), 142, y + 1.5, { align: 'right' });
@@ -641,14 +652,26 @@ export function buildInterestStatementPdfBase64(params: {
     y += 10.5;
   }
 
-  // When generating for a single loan, include detailed Date Slices / Rollover Milestones + Payments table
+  // When generating for a single loan, include detailed Date Slices / Rollover Milestones + Installments
   if (singleLoan) {
     const m = calculateLoanMetrics(singleLoan, refDateIso);
+    const rulesNote = `Rules: ${
+      singleLoan.dayCountConvention === 'mahajani_30' ? '30-Day Mahajani' : 'Calendar Actual'
+    }${singleLoan.includeStartDay ? ' · Start Day Inclusive' : ''}${
+      singleLoan.includeEndDay ? ' · End Day Inclusive' : ''
+    }${singleLoan.roundingMode === 'nearest_rupee' ? ' · Rounded to Rs.1' : ''}`;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(toPdfSafeText(rulesNote), 14, y);
+    y += 5;
+
     if (m.slices.length > 0) {
-      y += 3;
+      y += 2;
       y = ensurePageSpace(doc, y, 24, `${singleLoan.personName} · Interest Slices`);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
+      doc.setTextColor(15, 23, 42);
       doc.text('Compounding & Interest Period Breakdown', 14, y);
       y += 4;
       const sliceCols = [
@@ -678,11 +701,99 @@ export function buildInterestStatementPdfBase64(params: {
       }
     }
 
+    if (m.installmentSummary && m.installmentSummary.items.length > 0) {
+      y += 4;
+      y = ensurePageSpace(doc, y, 24, `${singleLoan.personName} · Installment Schedule`);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(15, 23, 42);
+      doc.text('Installment (EMI) Repayment Schedule', 14, y);
+      y += 4;
+      const emiCols = [
+        { label: '#', x: 16 },
+        { label: 'Due Date', x: 36 },
+        { label: 'Status', x: 86 },
+        { label: 'Expected', x: 132, align: 'right' as const },
+        { label: 'Paid', x: 164, align: 'right' as const },
+        { label: 'Balance', x: 194, align: 'right' as const },
+      ];
+      y = drawTableHeader(doc, y, emiCols);
+      for (const item of m.installmentSummary.items) {
+        y = ensurePageSpace(doc, y, 8, `${singleLoan.personName} · Installment Schedule`);
+        if (y === 26) y = drawTableHeader(doc, y, emiCols);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(15, 23, 42);
+        doc.text(String(item.sequence), 16, y);
+        doc.text(item.dueDate, 36, y);
+        doc.text(item.status.toUpperCase(), 86, y);
+        doc.text(formatPdfRs(item.expectedAmount), 132, y, { align: 'right' });
+        doc.text(formatPdfRs(item.paidAmount), 164, y, { align: 'right' });
+        doc.text(formatPdfRs(item.remainingAmount), 194, y, { align: 'right' });
+        y += 6;
+      }
+    }
+
     if (singleLoan.direction === 'given' && m.totalDue > 0 && upiId) {
       y += 4;
       drawUpiBlock(doc, y, upiId, businessName, m.totalDue);
     }
   }
+
+  finalizeFooters(doc);
+  return doc.output('datauristring').split(',')[1] || '';
+}
+
+/**
+ * Generates an official A4 No-Dues / Full Settlement Certificate PDF once a loan is closed at ₹0.
+ */
+export function buildNoDuesCertificatePdfBase64(params: {
+  businessName: string;
+  businessPhone?: string;
+  loan: InterestLoan;
+  generatedDate: string;
+}): string {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const { businessName, businessPhone, loan, generatedDate } = params;
+  const settleDate = loan.settledAt || generatedDate;
+  const m = calculateLoanMetrics(loan, settleDate);
+
+  let y = drawDocumentHeader(doc, {
+    brandTitle: 'NO-DUES / SETTLEMENT CERTIFICATE',
+    subtitle: `${businessName}${businessPhone ? ` · Ph: ${businessPhone}` : ''}`,
+    rightTag: 'CLOSED · RS. 0 DUE',
+    generatedDate: settleDate,
+  });
+
+  y = drawSummaryBoxGrid(doc, y, [
+    { label: 'Original Principal', value: formatPdfRs(loan.principal), tone: 'neutral' },
+    { label: 'Total Repaid', value: formatPdfRs(m.totalPaid), tone: 'green' },
+    { label: 'Waiver / Discount', value: formatPdfRs(m.totalWaived), tone: 'amber' },
+    { label: 'Remaining Balance', value: 'Rs. 0.00', tone: 'green' },
+  ]);
+
+  const bodyLines = doc.splitTextToSize(
+    toPdfSafeText(
+      `This certifies that the ${loan.direction === 'given' ? 'loan/advance' : 'borrowing'} account for ${loan.personName}${
+        loan.personPhone ? ` (Phone: ${loan.personPhone})` : ''
+      }, started on ${loan.startDate} with principal ${formatPdfRs(loan.principal)} (duration ${m.humanDurationEn}), has been fully settled and closed on ${settleDate}. Total repayments recorded amount to ${formatPdfRs(
+        m.totalPaid
+      )}${m.totalWaived > 0 ? ` along with a mutual settlement waiver/discount of ${formatPdfRs(m.totalWaived)}` : ''}. The net outstanding balance as of ${settleDate} stands at Rs. 0.00.`
+    ),
+    180
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10);
+  doc.setTextColor(15, 23, 42);
+  doc.text(bodyLines, 14, y);
+  y += bodyLines.length * 5.6 + 18;
+
+  doc.setDrawColor(148, 163, 184);
+  doc.line(14, y + 14, 84, y + 14);
+  doc.line(126, y + 14, 196, y + 14);
+  doc.setFontSize(8.5);
+  doc.text(`Party: ${toPdfSafeText(loan.personName).slice(0, 26)}`, 14, y + 20);
+  doc.text(`Authorized Signatory (${toPdfSafeText(businessName).slice(0, 20)})`, 126, y + 20);
 
   finalizeFooters(doc);
   return doc.output('datauristring').split(',')[1] || '';

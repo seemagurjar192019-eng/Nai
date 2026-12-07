@@ -1,0 +1,2245 @@
+BYAJKHATA-STYLE INTEREST LEDGER MODULE
+COMPLETE PRODUCT + TECHNICAL SPECIFICATION
+Version: 1.0
+Prepared: 05 December 2026
+Language: Hinglish explanations with standard technical terminology
+Scope: A feature module to integrate into an already-existing application
+
+======================================================================
+0. IMPORTANT SCOPE, ACCURACY AND USAGE NOTES
+======================================================================
+
+0.1 Your app already exists
+---------------------------
+This document does NOT assume that you are rebuilding your complete app.
+The ByajKhata-style functionality is treated as one isolated module or
+feature area inside your existing application. The host app can retain
+its current authentication, navigation, design system, profile, settings,
+payments, subscriptions, analytics and other modules wherever suitable.
+
+The recommended approach is:
+- Reuse the host app's existing authentication and user identity system.
+- Reuse the existing database/backend if it can safely support this module.
+- Add a separate domain/module boundary for Customers, Khata, Transactions,
+  Interest Calculation, Statements, Reminders and Sync.
+- Do not migrate the whole app to a new stack only because this document
+  gives a suggested stack.
+- Keep all financial records isolated by the host app's tenant/workspace
+  and permission model.
+
+0.2 Three kinds of information are separated
+---------------------------------------------
+[PUBLIC FACT] = A capability mentioned in ByajKhata's public Google Play
+listing or official product website. It is not proof of its internal code,
+algorithms, database, cloud provider or exact business rules.
+
+[RECOMMENDATION] = A proposed architecture or engineering practice for a
+reliable ledger module. It is not a claim about ByajKhata's implementation.
+
+[DECISION REQUIRED] = A business rule that must be chosen and approved
+before production. The app must not silently guess financial rules.
+
+0.3 What this document can and cannot tell you
+------------------------------------------------
+This is a comprehensive implementation-oriented blueprint. It is not
+ByajKhata's proprietary source code, private database schema, private API,
+internal infrastructure or a verified reverse-engineering report.
+Public product pages reveal advertised features, not implementation
+internals. The specification below designs a comparable feature set using
+independent implementation choices and best practices.
+
+Do not copy another app's source code, logo, name, unique artwork, private
+API, proprietary text or protected design assets. You can build your own
+implementation of common ledger capabilities and use your own UI/UX.
+
+0.4 Main product boundary
+-------------------------
+The feature is a RECORD-KEEPING / LEDGER module by default. It records
+money given, money received, interest and balances. It does not itself
+transfer money, approve loans, collect funds, underwrite borrowers, act as
+a bank, or promise a legal recovery process unless those capabilities are
+separately designed, authorised and legally reviewed.
+
+If the product later facilitates actual digital lending, loan origination,
+credit assessment, loan disbursement, collections or acts for a regulated
+lender, its regulatory position can change. Obtain qualified legal and
+compliance review before enabling those workflows.
+
+======================================================================
+1. PRODUCT OVERVIEW AND DOMAIN MODEL
+======================================================================
+
+1.1 Product purpose
+-------------------
+Allow a user or business to maintain a structured record of amounts owed
+between the business/user and people or organisations. Each customer can
+have one or more separate khata accounts. Every khata stores its agreed
+terms, transactions, payment history, calculated interest, outstanding
+balance, reminders and statements.
+
+1.2 Core domain hierarchy
+-------------------------
+Host Application
+  -> User / Identity (reuse existing host app identity)
+    -> Workspace / Business (if the host app supports multi-business use)
+      -> Workspace Members and Roles
+      -> Customers / Parties
+        -> Multiple Khata Accounts per Customer
+          -> Versioned Account Terms
+          -> Transactions / Financial Events
+          -> Ledger Postings / Balance Components
+          -> Interest Calculation History
+          -> Repayment / Installment Schedule (where applicable)
+          -> Attachments / Receipts
+          -> Reminders
+          -> Statements / Reports
+          -> Audit History
+
+1.3 Main entities
+-----------------
+User: person who signs into the host application.
+Workspace: business, shop, finance operation or personal ledger space.
+Member: user who has permission to work inside a workspace.
+Customer/Party: person or organisation whose ledger is maintained.
+Khata Account: a separate money relationship/ledger for a customer.
+Terms: interest rate, method, start date, payment allocation policy, etc.
+Transaction: a dated event such as money given or payment received.
+Posting: the effect of a transaction on principal, interest, fees or cash.
+Calculation Snapshot: a reproducible result for a specific date and terms.
+Reminder: a task or notification related to a due date or payment.
+Attachment: receipt, agreement, or supporting document/image.
+Statement: a generated view of account history and balance.
+Audit Event: who performed a sensitive action, when and what changed.
+
+1.4 Key assumptions for the baseline design
+--------------------------------------------
+A1. The module is a ledger and record-keeping tool, not a payment rail.
+A2. The host application may already have users, login and subscriptions.
+A3. One user may have one or more workspaces; each workspace may have
+    multiple permitted members.
+A4. Each customer may have multiple khata accounts.
+A5. Each khata has its own effective-dated terms and calculation policy.
+A6. INR is the default currency, but the schema should store a currency
+    code so the design is not hard-coded to one currency forever.
+A7. Some users may work offline and synchronise later.
+A8. Customer and financial data must be isolated between workspaces.
+A9. Users may make corrections after the original transaction date;
+    the system must preserve the correction history.
+A10. The module must work as an independent bounded context while using
+     the host application's existing services where practical.
+
+======================================================================
+2. FEATURE INVENTORY: BYAJKHATA PUBLIC FEATURES + MODULE SCOPE
+======================================================================
+
+This section summarises features publicly advertised for ByajKhata. The
+public listing can change over time; check the live listing before relying
+on a particular item. The list is a feature reference, not proof that every
+feature is available to every account or in every app version.
+
+2.1 Customer / party management
+-------------------------------
+[PUBLIC FACT]
+- Add a person/customer and maintain a separate khata for that person.
+- Maintain multiple khata accounts for one person (also stated on the
+  official product website).
+- Select a contact/customer, choose khata type, set terms and begin
+  tracking transactions.
+
+[RECOMMENDATION]
+- Store name, one or more phone numbers, optional address, notes and tags.
+- Support manually entered customers; contacts permission must be optional.
+- Store contact source and consent/permission state if phone contacts are
+  imported.
+- Search by name, phone, customer code, notes and tags.
+- Archive customers without deleting financial history.
+- Detect likely duplicate records but never merge automatically.
+- Support customer export and controlled merge with an audit record.
+
+2.2 Khata / account types
+-------------------------
+[PUBLIC FACT]
+The Play listing advertises:
+- No-interest accounting.
+- Simple-interest accounting.
+- Compound-interest accounting.
+- Installment-loan accounting.
+- Automatic interest calculation.
+- A monthly-interest system.
+
+[RECOMMENDATION]
+- Support an explicit account category: NO_INTEREST, SIMPLE_INTEREST,
+  COMPOUND_INTEREST, INSTALLMENT or CUSTOM_POLICY.
+- Do not infer the exact interest or repayment formula from the category.
+- Save the chosen method and all calculation parameters in versioned terms.
+- Keep separate accounts when a customer has different agreements.
+
+2.3 Transaction tracking
+------------------------
+[PUBLIC FACT]
+- Add lending/udhaar entries quickly.
+- Maintain account transaction history.
+- The product website describes a clear transaction history.
+
+[RECOMMENDATION]
+Support transaction types such as:
+- PRINCIPAL_GIVEN: money advanced by the account owner.
+- PRINCIPAL_RECEIVED: money received/borrowed by the account owner,
+  where the account is configured in the opposite direction.
+- PAYMENT_RECEIVED: payment received from the other party.
+- PAYMENT_MADE: payment made to the other party.
+- INTEREST_ADJUSTMENT: approved manual interest adjustment.
+- FEE_CHARGE / FEE_REVERSAL: optional, only if the product supports fees.
+- PRINCIPAL_ADJUSTMENT: audited correction to principal.
+- WRITE_OFF: authorised write-off, if the business rules allow it.
+- REVERSAL: reversal of a previous event; do not erase the original.
+
+Each transaction should have amount, date, direction, reference number,
+notes, creator, device/source, attachment references and status.
+
+2.4 Interest calculation
+------------------------
+[PUBLIC FACT]
+- Automatic interest calculation is advertised.
+- Monthly interest support is advertised.
+- Simple and compound interest categories are advertised.
+
+[RECOMMENDATION]
+Offer configurable policies rather than assuming a single formula:
+- Rate type: annual, monthly, daily or another explicitly supported basis.
+- Accrual method: daily accrual or period-end calculation.
+- Day-count convention: Actual/365, Actual/366, Actual/Actual or 30/360.
+- Start-date inclusion and end-date inclusion rules.
+- Simple vs compound calculation.
+- Compounding frequency and date rule.
+- Rounding mode and stage.
+- Whether payment clears interest before principal or follows another
+  documented allocation order.
+- How backdated entries trigger recalculation.
+- Whether rate changes apply prospectively or under a new version.
+
+2.5 Installment loan accounting
+-------------------------------
+[PUBLIC FACT]
+Installment-loan accounting is advertised.
+
+[RECOMMENDATION]
+Treat installment schedules as a distinct feature, because an installment
+may contain principal, interest, fees or a fixed total amount. Support:
+- Fixed amount/fixed frequency schedule.
+- Due date per installment.
+- Expected principal and interest components if known.
+- Actual paid amount and payment date.
+- Partial and missed installment status.
+- Overdue calculation and reminders.
+- Schedule regeneration only through a new audited schedule version.
+
+Do not assume that the reference app uses EMI, flat-rate or reducing-
+balance calculation unless verified from a user-visible product flow.
+
+2.6 Reminders and communication
+-------------------------------
+[PUBLIC FACT]
+- Self-reminders for due payments are advertised on Google Play.
+- SMS and WhatsApp reminders are mentioned on the official website.
+- The Apple App Store listing mentions optional transaction messages and
+  multi-language support.
+
+[RECOMMENDATION]
+- Personal reminder: private task for the account owner.
+- Customer reminder: message intended for the other party.
+- In-app notification, local notification, push, SMS or WhatsApp provider
+  should be separate channels with delivery status.
+- Require the operator to review the recipient and message before sending.
+- Store consent/opt-out status and communication logs where applicable.
+- Never silently send messages for every financial event by default.
+
+2.7 Reports and PDF statements
+------------------------------
+[PUBLIC FACT]
+Recent Play listing notes include redesigned PDF reports, live preview,
+custom date ranges, mobile/print layouts for khata statements and notebook
+summaries, plus balances up to a selected date on the add-transaction flow.
+The listing also mentions a large-khata PDF generation fix.
+
+[RECOMMENDATION]
+- Single-account statement.
+- Customer summary across selected accounts.
+- Workspace summary.
+- Date-range statement.
+- Balance as of a selected date.
+- Transaction list with opening and closing balance.
+- Interest summary with formula and calculation settings.
+- Include/exclude internal notes based on explicit export setting.
+- Preview before generating or sharing.
+- Mobile-friendly and print-friendly PDF layouts.
+- PDF generation as an asynchronous job for large statements.
+- Record report parameters and snapshot version for auditability.
+
+2.8 Backup and cloud sync
+-------------------------
+[PUBLIC FACT]
+- Automatic backup is advertised on Google Play.
+- Cloud sync and access across devices are mentioned on the website.
+- Recent listing notes mention more reliable sync and sign-in.
+
+[RECOMMENDATION]
+- Cloud backup is not the same as a complete disaster-recovery plan.
+- Use server-side durable storage plus tested backups.
+- Show offline, pending sync, synced and sync-failed states.
+- Do not silently discard unsynchronised transactions.
+- Export/restore must validate tenant identity and record integrity.
+
+2.9 Settings, language and account support
+------------------------------------------
+[PUBLIC FACT]
+- Settings/profile editing improvements and multi-language support are
+  mentioned in public listing material.
+- The listing includes sharing diagnostics with support.
+
+[RECOMMENDATION]
+- Module settings: currency, date format, calculation defaults, reminder
+  preferences, PDF defaults and data export.
+- Diagnostics must exclude secrets, OTPs, tokens, raw message contents and
+  unnecessary customer financial data.
+- Language support should cover number/date formatting and PDF output too.
+
+2.10 Public feature matrix
+--------------------------
+Feature                                      Public reference status
+Customer-wise ledger                         Advertised
+Multiple khata per customer                 Official website
+No-interest khata                            Advertised
+Simple-interest khata                        Advertised
+Compound-interest khata                      Advertised
+Installment-loan khata                       Advertised
+Automatic interest                           Advertised
+Monthly interest system                      Advertised
+Self-reminders                               Advertised
+SMS / WhatsApp reminders                     Website mentions
+PDF account reports                          Advertised
+Live PDF preview/date-range/mobile-print     Recent listing notes
+Balance up to any date                       Recent listing notes
+Automatic backup                             Advertised
+Cloud sync                                   Official website
+Transaction history                          Official website
+Exact formulas / day-count / rounding        Not publicly confirmed
+Exact repayment allocation waterfall         Not publicly confirmed
+Private source code / internal APIs          Not publicly available
+Internal database / infrastructure           Not publicly confirmed
+
+======================================================================
+3. USER ROLES, PERMISSIONS AND ACCESS CONTROL
+======================================================================
+
+3.1 Suggested roles
+-------------------
+OWNER: Full control, workspace settings, member access, export and delete.
+ADMIN: Manage customers/accounts/transactions, reports and reminders;
+       sensitive settings may be restricted by owner.
+ACCOUNTANT: Enter and review transactions, run reports; no member billing.
+OPERATOR: Add customers and transactions; limited corrections.
+VIEWER: Read-only access to permitted customer/account records.
+AUDITOR: Read-only access to records, audit history and reports.
+
+3.2 Permission matrix (baseline)
+--------------------------------
+Action                         Owner Admin Accountant Operator Viewer Auditor
+View assigned records          Yes   Yes   Yes         Yes      Yes    Yes
+Create customer                Yes   Yes   Yes         Yes      No     No
+Edit customer profile          Yes   Yes   Yes         Limited  No     No
+Archive customer               Yes   Yes   Limited     No       No     No
+Create khata                   Yes   Yes   Yes         Limited  No     No
+Change interest terms          Yes   Yes   Request*    No       No     No
+Create financial entry         Yes   Yes   Yes         Yes      No     No
+Edit/reverse entry             Yes   Yes   Request*    Request* No     No
+Approve sensitive correction   Yes   Yes   No          No       No     No
+View reports                   Yes   Yes   Yes         Limited  Yes    Yes
+Export full workspace          Yes   Limited No        No       No     Yes**
+Manage members                 Yes   Limited No        No       No     No
+Change billing                 Yes   No    No          No       No     No
+View audit log                 Yes   Yes   Limited     No       No     Yes
+Delete workspace               Yes   No    No          No       No     No
+
+*Request means the person can submit a correction/terms-change request for
+approval; the exact workflow is optional.
+**Auditor export should be limited to an explicitly assigned scope.
+
+This is a starting point only. Confirm the final permissions for the
+actual business workflow. Apply permissions on the server, not just in UI.
+
+3.3 Access-control rules
+------------------------
+- Every business record must carry a workspace/tenant identifier.
+- Every query must be scoped to the authenticated user's permitted tenant.
+- Never trust workspace_id, customer_id or account_id supplied by a client
+  without checking membership and relationship ownership.
+- Use least privilege and deny by default.
+- Recheck permission on every sensitive API operation.
+- For highly sensitive changes, require re-authentication or owner approval.
+- Log access to exports, account-term changes, reversals and deletions.
+
+======================================================================
+4. USER FLOWS AND BUSINESS WORKFLOWS
+======================================================================
+
+4.1 Add a customer
+------------------
+1. User opens the ledger module.
+2. User enters customer name and optional contact details.
+3. App validates required fields and checks possible duplicates.
+4. User confirms whether to create or link an existing customer.
+5. Backend creates customer under the active workspace.
+6. Audit event is recorded.
+
+4.2 Create a khata account
+--------------------------
+1. Select customer.
+2. Choose account direction: amount owed TO workspace or BY workspace.
+3. Choose category: no interest, simple interest, compound interest,
+   installment or custom.
+4. Enter opening principal and start date (or create an empty account).
+5. Configure rate, rate basis, calculation method, day-count, compounding,
+   rounding, repayment allocation, due date and timezone/date policy.
+6. Show a human-readable terms summary before save.
+7. User explicitly accepts the terms.
+8. Backend stores immutable terms version 1 and creates the account.
+9. If an opening principal exists, create the opening transaction through
+   the same transaction service as any later transaction.
+10. Calculate and persist an initial balance snapshot.
+
+4.3 Record money advanced
+-------------------------
+1. Select account.
+2. Select transaction type / direction.
+3. Enter amount and actual transaction date.
+4. Add optional reference, note and receipt.
+5. Preview effect on principal, interest and total balance.
+6. Confirm.
+7. Backend validates currency, date, amount, permissions and idempotency.
+8. Transaction and ledger postings are saved atomically.
+9. Balance/calculation status is updated.
+10. Sync and notifications are queued after commit.
+
+4.4 Record a repayment
+----------------------
+1. Select account and payment date.
+2. Enter amount received/paid.
+3. Show outstanding principal, accrued interest and total due.
+4. Apply the account's configured allocation rule, or ask for an allowed
+   explicit allocation if the policy permits manual split.
+5. Preview the split between interest, principal, fees and unallocated
+   credit.
+6. Confirm and save.
+7. Store allocation lines separately so the calculation can be audited.
+8. Recalculate any affected later balances if the entry is backdated.
+
+4.5 Change interest terms
+-------------------------
+1. User with permission selects Change Terms.
+2. Current terms remain visible and immutable.
+3. User chooses an effective date and new parameters.
+4. System validates whether the effective date is allowed.
+5. System creates a new terms version; it does not overwrite the old one.
+6. All later calculations use the version effective on the relevant date.
+7. If the effective date is in the past, mark account for recalculation.
+8. Show before/after impact and require confirmation.
+
+4.6 Reverse or correct a transaction
+------------------------------------
+- Do not hard-delete a posted financial transaction.
+- Create a reversal event that references the original transaction.
+- If the original was wrong, optionally create a corrected replacement.
+- Preserve both the original and correction in audit history.
+- Recalculate later affected balances.
+- Restrict reversal to authorised roles.
+- UI may hide reversed/archived rows by default, but users with permission
+  must be able to inspect them.
+
+4.7 Produce a statement
+-----------------------
+1. Select account/customer/workspace.
+2. Select date range and balance-as-of date.
+3. Choose notes/attachment summary inclusion.
+4. Preview the statement.
+5. Generate PDF/report job.
+6. Store report metadata and calculation snapshot references.
+7. Return a short-lived download link or share sheet operation.
+8. Log export activity.
+
+4.8 Offline entry and later sync
+--------------------------------
+1. App stores an encrypted local transaction draft/queue.
+2. Each new operation gets a globally unique client_operation_id.
+3. UI clearly labels it as pending sync.
+4. Once online, client submits the operation with an idempotency key.
+5. Server either accepts it once, or returns the already-created result.
+6. If the account changed on another device, financial conflict resolution
+   follows explicit business rules; never use silent last-write-wins.
+7. Client refreshes authoritative server state and shows any conflict.
+
+======================================================================
+5. INTEREST ENGINE: COMPLETE BUSINESS-RULE SPECIFICATION
+======================================================================
+
+This is the most sensitive part of the product. A wrong interest amount
+can create real disputes. The formulas and conventions must be explicit,
+versioned, repeatable and testable. No formula below is claimed to be the
+private formula used by ByajKhata.
+
+5.1 Required configuration fields
+---------------------------------
+For every interest-bearing khata, persist:
+- interest_method: SIMPLE or COMPOUND.
+- rate_value: decimal percentage or fraction, with documented meaning.
+- rate_period: DAY, MONTH, YEAR or custom supported period.
+- accrual_method: DAILY or PERIOD_END.
+- day_count_basis: ACTUAL_365, ACTUAL_366, ACTUAL_ACTUAL, 30_360, etc.
+- compounding_frequency: NONE, DAILY, MONTHLY, QUARTERLY, HALF_YEARLY,
+  YEARLY or another explicitly supported interval.
+- compounding_anchor: start date, calendar month end, anniversary date,
+  or a defined schedule.
+- start_date_inclusive: true/false.
+- end_date_inclusive: true/false.
+- rounding_mode: HALF_UP, HALF_EVEN, DOWN, etc.
+- rounding_stage: per-day, per-period, per-transaction or final display.
+- currency_minor_unit: usually 2 for INR (paise).
+- repayment_allocation_policy: INTEREST_FIRST, PRINCIPAL_FIRST,
+  FEES_FIRST, PROPORTIONAL or MANUAL_APPROVED.
+- unpaid_interest_policy: remain separate or capitalise under a defined
+  compounding event.
+- rate_change_policy: effective-dated terms version.
+- timezone and date interpretation rule.
+
+5.2 Simple interest: baseline equations
+---------------------------------------
+For a fixed principal P, annual simple rate r (as a decimal), and a time
+fraction t measured under the chosen day-count convention:
+
+Interest I = P * r * t
+Total A = P + I
+
+Example only:
+Principal = Rs 10,000
+Annual rate = 12% = 0.12
+Elapsed days = 90
+Day-count denominator = 365
+I = 10,000 * 0.12 * 90 / 365 = Rs 295.8904109...
+Displayed interest with two decimals under HALF_UP = Rs 295.89
+
+The implementation must still define whether day 1 is counted, how the
+closing date is handled, whether leap year uses 365 or 366, and when rounding
+occurs. The example does not decide those policies for the product.
+
+If a monthly rate is used, do not treat it as an annual rate. For example,
+2% per month and 24% per year are not necessarily identical where partial
+months, day counts or compounding are involved. Store the rate period.
+
+5.3 Compound interest: baseline equations
+------------------------------------------
+For a fixed principal P, periodic rate i, and n compounding periods:
+
+A = P * (1 + i)^n
+Compound interest = A - P
+
+Example only:
+Principal = Rs 10,000
+Monthly rate = 2% = 0.02
+Completed monthly periods = 2
+A = 10,000 * (1.02)^2 = Rs 10,404
+Interest = Rs 404
+
+For irregular periods, changing principal, partial payment and changing
+rates, a simple one-line compound formula is insufficient. The engine must
+split the timeline into effective segments and apply the exact configured
+policy to each segment.
+
+5.4 Daily accrual vs period-end calculation
+-------------------------------------------
+DAILY ACCRUAL:
+- Calculate accrual for each day or each date segment.
+- Useful for accurate balance-as-of-date reporting.
+- Define day-count denominator and date inclusion.
+- Persist compact calculation checkpoints for speed, not only display.
+
+PERIOD_END:
+- Interest is calculated only when a configured period is completed.
+- Define whether an incomplete month produces zero, prorated interest or
+  another explicitly agreed result.
+- State what happens when a customer pays before period end.
+
+Do not mix these two methods without an explicit policy. A monthly rate
+could mean a full-month charge or a daily prorated rate; these are different
+rules and must not be silently treated as equal.
+
+5.5 Interest timeline segmentation
+----------------------------------
+Break the account timeline at every event that changes calculation:
+- Opening principal event.
+- Additional principal event.
+- Repayment allocation event.
+- Effective date of rate change.
+- Effective date of calculation-method change.
+- Compounding date.
+- Write-off or approved adjustment.
+- Account closure/reopening.
+
+For each segment, use the exact terms version active for that segment.
+A late-arriving backdated event invalidates the later calculation chain and
+must trigger deterministic replay from the earliest affected date.
+
+5.6 Variable principal and payments
+-----------------------------------
+The engine must not calculate interest on the original principal forever
+when payments reduce principal. It must use the principal balance that is
+valid for each segment, according to the repayment allocation policy.
+
+Example concept:
+- Day 1: Rs 10,000 principal is advanced.
+- Day 31: Rs 2,000 payment is received.
+- If allocation is interest-first, some/all of the payment may clear
+  outstanding interest before principal is reduced.
+- If allocation is principal-first, principal reduces by up to Rs 2,000.
+- These paths produce different later interest. The policy must be explicit.
+
+5.7 Repayment allocation waterfall
+----------------------------------
+Possible policies:
+A. INTEREST_FIRST: outstanding accrued interest, then principal.
+B. PRINCIPAL_FIRST: principal first, then interest.
+C. FEES_FIRST: approved fees, then interest, then principal.
+D. PROPORTIONAL: split according to a defined ratio or outstanding amounts.
+E. MANUAL_APPROVED: operator chooses allocation; approval and audit required.
+
+For each payment, create immutable allocation rows with:
+- payment_transaction_id
+- target_component (principal / interest / fee / other)
+- amount_minor_units
+- allocation_sequence
+- policy_version
+- created_by / created_at
+
+If payment exceeds the total outstanding amount, define one policy:
+- Keep excess as customer credit/unallocated amount.
+- Refund recorded separately.
+- Apply to another account only with explicit user action and permission.
+Never silently apply excess to a different customer/account.
+
+5.8 Monthly interest rules that must be decided
+------------------------------------------------
+- Calendar month or account anniversary month?
+- Is a partial month charged in full, prorated by actual days, or not
+  charged until a full month completes?
+- If account starts on 31st, what is the next monthly anniversary?
+- For February, does a 29th/30th/31st anniversary move to month end?
+- Is interest posted on the due date or at end of the period?
+- What happens when a payment is made on the interest posting date?
+- Are unpaid interest amounts themselves interest-bearing?
+- Does a rate change take effect from start of day or end of day?
+
+5.9 Installment calculations
+----------------------------
+Installment tracking is not one universal formula. Decide whether the
+product supports:
+- Fixed total instalment with interest component calculated separately.
+- Reducing-balance instalment plan.
+- Flat-rate plan.
+- Principal-only scheduled instalments.
+- Custom manually created schedule.
+
+Minimum data per instalment:
+- schedule_version_id
+- sequence_number
+- due_date
+- expected_amount
+- expected_principal
+- expected_interest
+- expected_fee
+- paid_amount
+- paid_date (or payment allocation references)
+- status: UPCOMING, PARTIAL, PAID, OVERDUE, WAIVED, RESCHEDULED
+
+A schedule change creates a new version and retains the old schedule.
+Missed or partial instalments must be calculated from actual postings, not
+by changing historic payment values.
+
+5.10 Rounding and monetary precision
+------------------------------------
+- Store INR amounts as integer paise (e.g. Rs 100.50 = 10050).
+- Never use binary floating point for financial arithmetic.
+- Use decimal arithmetic for rates and intermediate calculations.
+- Define the rounding mode and the point where rounding happens.
+- Keep unrounded intermediate precision sufficient for repeatability.
+- Display formatted currency separately from stored value.
+- Never sum already rounded display rows if a precise internal total exists.
+- All APIs must identify currency, usually INR.
+
+5.11 Date and timezone rules
+----------------------------
+- Store the financial business date as a date value where time is not
+  relevant; store event timestamps in UTC for audit and ordering.
+- Store workspace timezone (e.g. Asia/Kolkata) for local day boundaries.
+- Decide whether an entry entered at 00:15 local time belongs to the
+  current business day even if UTC date differs.
+- Prevent client device clock changes from altering authoritative dates.
+- Preserve both entered_at and effective_transaction_date.
+- Validate impossible/future dates according to business policy.
+
+5.12 Backdated and future-dated entries
+---------------------------------------
+Backdated entries:
+- Allow only if role/policy permits.
+- Store entered_at separately from effective date.
+- Recalculate from the earliest affected segment.
+- Mark affected snapshots stale until replay completes.
+- Show that historical reports were recalculated.
+
+Future-dated entries:
+- Keep as scheduled/pending unless the business explicitly treats them as
+  active on the future date.
+- Do not affect current balance before their effective date.
+- Have cancellation and change history.
+
+5.13 Interest calculation output contract
+------------------------------------------
+Every calculation response/snapshot should include:
+- account_id and as_of_date
+- principal_outstanding
+- interest_outstanding
+- fees_outstanding (if applicable)
+- unallocated_credit
+- total_due / net_balance
+- rate and terms version(s) used
+- day-count convention
+- accrual range and number of days/periods
+- compounding events and dates
+- payment allocation summary
+- rounding mode and scale
+- calculation_engine_version
+- calculation_run_id
+- calculated_at
+- stale/recalculation status
+
+5.14 Required calculation unit tests
+------------------------------------
+At minimum test:
+- No-interest account always has zero interest.
+- Zero principal produces zero interest.
+- Zero rate produces zero interest.
+- One day and one completed month boundaries.
+- Leap year and February month-end.
+- Start-date and end-date inclusivity.
+- Rate changes in the middle of a month.
+- Multiple advances and partial payments.
+- Interest-first vs principal-first payment allocation.
+- Compound event on the exact posting date.
+- Payment before/after compounding event on same date.
+- Full settlement and re-opening.
+- Overpayment handling.
+- Backdated transactions and deterministic replay.
+- Two devices submitting a payment at nearly the same time.
+- Rounding ties and very small amounts.
+- Large values and maximum allowed rate.
+- Installment schedule missed/partial/rescheduled.
+
+======================================================================
+6. LEDGER AND ACCOUNTING DATA MODEL
+======================================================================
+
+6.1 Ledger principles
+--------------------
+- Financial history is append-only after posting.
+- Correct a posted event using reversal/correction, not destructive edits.
+- Every posted event must have a clear effect on balance components.
+- Transaction save and related postings must be atomic.
+- Calculations must be deterministic and explainable.
+- Each posting must be traceable to an event and terms version.
+
+6.2 Suggested account components
+--------------------------------
+For a receivable-style account:
+- PRINCIPAL_RECEIVABLE
+- INTEREST_RECEIVABLE
+- FEE_RECEIVABLE (optional)
+- CUSTOMER_CREDIT / UNALLOCATED_PAYMENT
+
+For a payable-style account, either use corresponding payable components
+or use a consistent signed-direction model. Do not mix the two models in
+the same account without normalising the sign convention.
+
+6.3 Recommended event-to-balance effects
+----------------------------------------
+Example for a workspace that has advanced money and is owed money:
+- PRINCIPAL_GIVEN: increases principal receivable.
+- PAYMENT_RECEIVED allocated to principal: decreases principal receivable.
+- PAYMENT_RECEIVED allocated to interest: decreases interest receivable.
+- Interest accrual/posting: increases interest receivable.
+- Approved interest waiver: decreases interest receivable and creates an
+  explicit waiver/adjustment record.
+- Reversal: exact opposite postings referencing original event.
+
+A cash account and full double-entry accounting may be added if the host
+product needs general accounting. A basic khata subledger does not need to
+pretend it is a complete statutory accounting system.
+
+6.4 Double-entry option
+-----------------------
+If a full accounting journal is required, use balanced journal entries.
+For a simple lender example:
+- Money advanced: Debit Loan Receivable; Credit Cash/Bank.
+- Principal repayment: Debit Cash/Bank; Credit Loan Receivable.
+- Interest recognised: Debit Interest Receivable; Credit Interest Income.
+- Interest received: Debit Cash/Bank; Credit Interest Receivable.
+
+These are illustrative accounting entries only. The actual treatment must
+be approved by an accountant and matched to the business's accounting
+basis and applicable rules. Do not present a record-keeping ledger as a
+replacement for audited books or professional accounting advice.
+
+6.5 Reconciliation
+------------------
+Provide a reconciliation job that verifies:
+- Opening balance + signed postings = closing balance.
+- Sum of allocations does not exceed payment amount.
+- Journal debits equal journal credits if double-entry is enabled.
+- No transaction is posted twice for one idempotency key.
+- Reversal totals correctly neutralise original postings.
+- Stored snapshots match a fresh calculation for selected sample dates.
+- Foreign-key and workspace boundaries are intact.
+
+======================================================================
+7. DATABASE SCHEMA: RECOMMENDED TABLES AND FIELDS
+======================================================================
+
+Use PostgreSQL as the suggested primary database. The schema below is a
+logical starting point, not a mandatory physical schema. Adapt naming and
+IDs to the existing application's conventions.
+
+7.1 users (or reuse host app users)
+-----------------------------------
+- id UUID primary key
+- phone_e164 unique where applicable
+- email nullable
+- display_name
+- status: ACTIVE, SUSPENDED, DELETED
+- created_at, updated_at
+- last_login_at
+
+Do not duplicate users if the host app already owns identity records.
+
+7.2 workspaces
+--------------
+- id UUID primary key
+- name
+- owner_user_id
+- default_currency (e.g. INR)
+- timezone (e.g. Asia/Kolkata)
+- status
+- created_at, updated_at
+
+7.3 workspace_members
+---------------------
+- id UUID primary key
+- workspace_id FK
+- user_id FK
+- role
+- permissions_override JSONB only if truly required
+- invited_at, joined_at, revoked_at
+- UNIQUE(workspace_id, user_id)
+
+7.4 customers
+-------------
+- id UUID primary key
+- workspace_id FK
+- customer_code
+- display_name
+- phone_e164 nullable
+- alternate_phone nullable
+- email nullable
+- address fields nullable
+- notes nullable
+- tags JSONB or normalised tag table
+- source: MANUAL, CONTACT_IMPORT, API, OTHER
+- status: ACTIVE, ARCHIVED, MERGED
+- merged_into_customer_id nullable
+- created_by, created_at, updated_at
+- row_version
+
+7.5 customer_contacts (optional)
+--------------------------------
+- id UUID
+- workspace_id
+- customer_id
+- contact_type
+- contact_value
+- is_primary
+- consent/status fields when relevant
+- created_at
+
+7.6 khata_accounts
+------------------
+- id UUID primary key
+- workspace_id FK
+- customer_id FK
+- account_number / internal code
+- title / description
+- direction: PARTY_OWES_WORKSPACE or WORKSPACE_OWES_PARTY
+- account_type: NO_INTEREST, SIMPLE, COMPOUND, INSTALLMENT, CUSTOM
+- currency_code
+- opened_on
+- closed_on nullable
+- status: DRAFT, ACTIVE, PAUSED, SETTLED, ARCHIVED
+- current_terms_version_id
+- created_by, created_at, updated_at
+- row_version
+
+7.7 account_terms_versions
+--------------------------
+- id UUID primary key
+- workspace_id
+- account_id
+- version_number
+- effective_from
+- effective_to nullable
+- interest_method
+- rate_value NUMERIC(18,10)
+- rate_period
+- accrual_method
+- day_count_basis
+- compounding_frequency
+- compounding_anchor_rule
+- start_inclusive
+- end_inclusive
+- rounding_mode
+- rounding_stage
+- payment_allocation_policy
+- unpaid_interest_policy
+- installment_method nullable
+- timezone
+- created_by, created_at
+- approved_by, approved_at nullable
+- change_reason
+- immutable after activation; create a new version for changes
+
+7.8 transactions
+----------------
+- id UUID primary key
+- workspace_id
+- account_id
+- customer_id (denormalised only if consistency is enforced)
+- client_operation_id UUID
+- transaction_type
+- effective_date
+- entered_at
+- amount_minor BIGINT
+- currency_code
+- direction
+- reference_number nullable
+- note nullable
+- status: DRAFT, POSTED, REVERSED, VOIDED
+- reversal_of_transaction_id nullable
+- created_by
+- device_id nullable
+- server_sequence / version
+- created_at, updated_at
+- idempotency_key unique per intended scope
+
+7.9 transaction_allocations
+---------------------------
+- id UUID
+- workspace_id
+- payment_transaction_id
+- target_component
+- amount_minor BIGINT
+- sequence_number
+- allocation_policy_version
+- created_at
+- approved_by nullable
+
+7.10 ledger_postings
+--------------------
+- id UUID
+- workspace_id
+- account_id
+- transaction_id
+- component
+- signed_amount_minor BIGINT (or explicit debit/credit columns)
+- effective_date
+- terms_version_id nullable
+- posting_type
+- created_at
+
+7.11 calculation_snapshots
+--------------------------
+- id UUID
+- workspace_id
+- account_id
+- as_of_date
+- principal_minor
+- interest_minor
+- fee_minor
+- unallocated_credit_minor
+- net_balance_minor
+- terms_version_summary JSONB
+- calculation_engine_version
+- calculation_run_id
+- status: CURRENT, STALE, FAILED
+- calculated_at
+- unique(account_id, as_of_date, engine_version, relevant_revision)
+
+7.12 calculation_runs / calculation_segments
+---------------------------------------------
+Store calculation run metadata and optional segment-level detail:
+- run_id, account_id, start_date, end_date
+- input_revision / event watermark
+- segment_start, segment_end
+- principal used, rate used, day-count fraction
+- interest amount before/after rounding
+- compounding event and terms version
+This is useful for explainability and audits. Avoid storing redundant data
+without a retention/performance reason.
+
+7.13 installment_schedules and installment_items
+-------------------------------------------------
+Schedules:
+- id, workspace_id, account_id, version_number
+- schedule_method, effective_from, created_by, created_at
+
+Items:
+- id, schedule_id, sequence_number, due_date
+- expected_amount_minor, expected_principal_minor
+- expected_interest_minor, expected_fee_minor
+- status, superseded_by_item_id
+
+7.14 reminders
+---------------
+- id UUID
+- workspace_id
+- account_id nullable
+- customer_id nullable
+- reminder_type: SELF, CUSTOMER
+- due_at
+- channel: IN_APP, PUSH, SMS, WHATSAPP, EMAIL
+- message_template_id nullable
+- status: SCHEDULED, SENT, DELIVERED, FAILED, CANCELLED
+- consent_reference nullable
+- created_by, created_at, updated_at
+
+7.15 attachments
+----------------
+- id UUID
+- workspace_id
+- customer_id nullable
+- account_id nullable
+- transaction_id nullable
+- object_storage_key
+- original_filename (sanitised)
+- detected_mime_type
+- file_size_bytes
+- checksum_sha256
+- scan_status
+- uploaded_by, uploaded_at
+- retention/deletion status
+
+7.16 reports / report_jobs
+--------------------------
+- id UUID
+- workspace_id
+- report_type
+- requested_by
+- filters JSONB
+- as_of_date / date_range
+- calculation_run_ids
+- file_object_key nullable
+- status: QUEUED, RUNNING, COMPLETED, FAILED, EXPIRED
+- requested_at, completed_at, expires_at
+
+7.17 audit_events
+-----------------
+- id UUID
+- workspace_id
+- actor_user_id
+- action
+- entity_type, entity_id
+- before_hash / after_hash or carefully scoped diff
+- reason
+- request_id, device_id, ip metadata where justified
+- occurred_at
+- immutable retention policy
+
+7.18 idempotency_records
+------------------------
+- id UUID
+- workspace_id
+- actor_user_id
+- idempotency_key
+- request_hash
+- response_reference
+- created_at, expires_at
+- UNIQUE(workspace_id, actor_user_id, idempotency_key)
+
+7.19 outbox_events
+------------------
+- id UUID
+- workspace_id
+- aggregate_type, aggregate_id
+- event_type
+- payload JSONB
+- created_at
+- published_at nullable
+- retry_count
+- status
+
+7.20 sync_devices / sync_cursors
+---------------------------------
+- device_id
+- user_id
+- workspace_id
+- last_sync_cursor
+- platform, app_version
+- last_seen_at
+- revoked_at
+
+7.21 notification_deliveries
+----------------------------
+- id, workspace_id, reminder_id
+- provider, provider_message_id
+- status, attempt_count
+- last_error_code (avoid sensitive text)
+- created_at, delivered_at
+
+7.22 subscriptions and usage_events (reuse host app if present)
+----------------------------------------------------------------
+Subscription state should remain owned by the host app's billing module.
+Store module entitlements and usage counters only where needed. Do not
+create a second payment/subscription system unnecessarily.
+
+7.23 Database constraints and indexes
+--------------------------------------
+- Foreign keys for all relationships.
+- Composite tenant-aware relationships where possible.
+- CHECK amount_minor >= 0 for unsigned transaction amount fields.
+- CHECK rate_value >= 0 and upper business limits.
+- UNIQUE account/version number.
+- UNIQUE workspace/customer_code where required.
+- Index (workspace_id, display_name) for customer search.
+- Index (workspace_id, phone_e164) for phone lookup.
+- Index (workspace_id, account_id, effective_date, created_at).
+- Index (workspace_id, status, due_at) for reminders.
+- Index (workspace_id, customer_id, status).
+- Partial indexes for active records where beneficial.
+- Use row-level security (RLS) only with correctly configured tenant
+  context; RLS is defence-in-depth, not a substitute for application checks.
+
+======================================================================
+8. BACKEND ARCHITECTURE AND MODULE BOUNDARIES
+======================================================================
+
+8.1 Initial architecture recommendation
+---------------------------------------
+Start with a MODULAR MONOLITH unless the existing application already has
+stable services. This keeps deployment and operations manageable while
+preserving clear module boundaries. A service-oriented architecture can be
+introduced later when measured traffic, ownership or deployment needs
+justify it.
+
+Suggested logical modules:
+- Identity adapter (connects to host app auth)
+- Workspace / Membership
+- Customer Management
+- Khata Account Management
+- Terms and Interest Engine
+- Transaction / Ledger Engine
+- Balance and Reconciliation
+- Installment Scheduler
+- Reminders and Notification Adapter
+- PDF / Reporting
+- Attachment Storage
+- Offline Sync
+- Audit / Compliance
+- Entitlements / Billing adapter
+- Product Analytics adapter
+
+8.2 Core architecture components
+---------------------------------
+- API layer: validates requests and authenticates users.
+- Domain services: enforce business rules.
+- PostgreSQL: source of truth for financial records.
+- Redis: optional caching, distributed locks or rate-limit counters;
+  never the permanent financial source of truth.
+- Queue: background reports, notifications, recalculation and sync tasks.
+- Object storage: private receipts, images, generated reports.
+- Worker processes: execute background jobs.
+- Observability: logs, metrics, traces and error monitoring.
+
+8.3 Transactional outbox pattern
+--------------------------------
+When a financial transaction is committed, write the transaction, ledger
+postings and an outbox event in the same database transaction. A separate
+publisher sends the event to the queue and marks it delivered. This avoids
+committing a transaction but losing its notification/job event if the
+process crashes between two separate systems.
+
+8.4 Calculation service
+-----------------------
+The interest engine should be a deterministic domain service with:
+- Pure calculation functions where possible.
+- Explicit input terms and events.
+- Versioned engine behavior.
+- No hidden dependency on current wall-clock time.
+- Repeatable results for identical inputs.
+- Explainability output for statements and support.
+- Unit and property-based tests.
+
+8.5 Avoid premature microservices
+---------------------------------
+Do not split every module into a separate microservice on day one. Splitting
+adds network failures, distributed transactions, deployment complexity,
+monitoring and duplicated security controls. Extract services only when
+there is a clear scaling or organisational reason.
+
+======================================================================
+9. API DESIGN: ENDPOINTS, VALIDATION AND CONTRACTS
+======================================================================
+
+Use HTTPS only. Prefix APIs with an explicit version, for example /api/v1.
+The paths below are proposed names, not ByajKhata private endpoints.
+
+9.1 Host app identity integration
+----------------------------------
+If the host app already has authentication, use its trusted identity token
+and permission context. Do not issue a second OTP/login system unless the
+host architecture genuinely needs it.
+
+Optional endpoints if the module owns auth:
+POST /api/v1/auth/otp/request
+POST /api/v1/auth/otp/verify
+POST /api/v1/auth/token/refresh
+POST /api/v1/auth/logout
+GET  /api/v1/auth/me
+
+9.2 Workspace and access
+------------------------
+GET    /api/v1/workspaces
+GET    /api/v1/workspaces/{workspaceId}/members
+POST   /api/v1/workspaces/{workspaceId}/members
+PATCH  /api/v1/workspaces/{workspaceId}/members/{memberId}
+DELETE /api/v1/workspaces/{workspaceId}/members/{memberId}
+
+9.3 Customer endpoints
+----------------------
+POST   /api/v1/workspaces/{workspaceId}/customers
+GET    /api/v1/workspaces/{workspaceId}/customers
+GET    /api/v1/customers/{customerId}
+PATCH  /api/v1/customers/{customerId}
+POST   /api/v1/customers/{customerId}/archive
+POST   /api/v1/customers/{customerId}/merge
+GET    /api/v1/customers/{customerId}/accounts
+
+9.4 Khata endpoints
+-------------------
+POST   /api/v1/customers/{customerId}/accounts
+GET    /api/v1/accounts/{accountId}
+PATCH  /api/v1/accounts/{accountId}/metadata
+GET    /api/v1/accounts/{accountId}/terms
+POST   /api/v1/accounts/{accountId}/terms-versions
+POST   /api/v1/accounts/{accountId}/close
+POST   /api/v1/accounts/{accountId}/reopen
+GET    /api/v1/accounts/{accountId}/balance?as_of=YYYY-MM-DD
+GET    /api/v1/accounts/{accountId}/history
+
+9.5 Transaction endpoints
+-------------------------
+POST   /api/v1/accounts/{accountId}/transactions
+GET    /api/v1/accounts/{accountId}/transactions
+GET    /api/v1/transactions/{transactionId}
+POST   /api/v1/transactions/{transactionId}/reverse
+POST   /api/v1/transactions/{transactionId}/correction
+GET    /api/v1/transactions/{transactionId}/allocations
+POST   /api/v1/transactions/{transactionId}/attachments
+
+Avoid general destructive DELETE for posted financial entries.
+
+9.6 Interest endpoints
+----------------------
+POST   /api/v1/accounts/{accountId}/interest/preview
+GET    /api/v1/accounts/{accountId}/interest/history
+GET    /api/v1/accounts/{accountId}/interest/balance?as_of=YYYY-MM-DD
+POST   /api/v1/accounts/{accountId}/interest/recalculate
+GET    /api/v1/calculation-runs/{runId}
+
+9.7 Installment endpoints
+-------------------------
+POST   /api/v1/accounts/{accountId}/schedules
+GET    /api/v1/accounts/{accountId}/schedules
+GET    /api/v1/schedules/{scheduleId}/items
+POST   /api/v1/schedules/{scheduleId}/reschedule
+POST   /api/v1/installments/{itemId}/waive
+
+9.8 Reminder / report / file endpoints
+--------------------------------------
+POST   /api/v1/reminders
+GET    /api/v1/reminders
+PATCH  /api/v1/reminders/{reminderId}
+POST   /api/v1/reminders/{reminderId}/send
+POST   /api/v1/reports
+GET    /api/v1/reports/{reportId}
+GET    /api/v1/reports/{reportId}/download
+POST   /api/v1/files/upload-url
+POST   /api/v1/files/complete-upload
+DELETE /api/v1/files/{fileId}
+
+9.9 Sync endpoints
+------------------
+GET    /api/v1/sync/changes?cursor=...
+POST   /api/v1/sync/operations
+POST   /api/v1/sync/acknowledge
+POST   /api/v1/sync/conflicts/{conflictId}/resolution
+
+9.10 Standard API response shape
+--------------------------------
+Success example:
+{
+  "data": {
+    "id": "uuid",
+    "status": "POSTED"
+  },
+  "meta": {
+    "request_id": "uuid",
+    "server_time": "2026-12-05T10:30:00Z"
+  }
+}
+
+Error example:
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "The amount is invalid.",
+    "field_errors": {
+      "amount_minor": "Must be greater than zero."
+    },
+    "request_id": "uuid"
+  }
+}
+
+Do not expose database stack traces, provider secrets or sensitive internals.
+
+9.11 Example create-transaction request
+---------------------------------------
+{
+  "client_operation_id": "uuid",
+  "transaction_type": "PRINCIPAL_GIVEN",
+  "effective_date": "2026-12-05",
+  "amount_minor": 1000000,
+  "currency_code": "INR",
+  "reference_number": "REF-1001",
+  "note": "Opening principal",
+  "expected_account_version": 4
+}
+
+The amount above is 10,000.00 INR because 1,000,000 paise = Rs 10,000.
+
+9.12 Example balance response
+-----------------------------
+{
+  "data": {
+    "account_id": "uuid",
+    "as_of_date": "2026-12-05",
+    "currency_code": "INR",
+    "principal_minor": 1000000,
+    "interest_minor": 29589,
+    "fees_minor": 0,
+    "unallocated_credit_minor": 0,
+    "net_balance_minor": 1029589,
+    "calculation_status": "CURRENT",
+    "calculation_run_id": "uuid",
+    "terms_version": 2,
+    "engine_version": "1.0.0"
+  }
+}
+
+This is an illustrative schema, not a real ByajKhata response.
+
+9.13 API validation rules
+-------------------------
+- Validate user/session, workspace membership and role.
+- Validate the customer/account belongs to the same workspace.
+- Validate positive amount and supported currency.
+- Validate date range and future/backdate policy.
+- Validate transaction type for account direction.
+- Validate rate range and precision.
+- Validate terms version and effective-date overlap.
+- Validate attachment ownership and scan status.
+- Validate idempotency and request hash.
+- Validate optimistic concurrency version.
+- Reject unknown critical enum values.
+- Use strict schemas and maximum request sizes.
+
+9.14 Idempotency
+----------------
+For all financial write requests, require an idempotency key or client
+operation ID. If the same operation is retried, return the original result
+instead of creating a duplicate payment/entry. Store a request hash so the
+same key cannot be reused with different payload values.
+
+9.15 Pagination and filtering
+-----------------------------
+- Use cursor pagination for large transaction histories.
+- Stable ordering: effective_date plus server-created sequence/id.
+- Provide filters: date range, transaction type, status, amount range.
+- Enforce max page size (example 100).
+- Avoid unbounded report or list endpoints.
+
+9.16 Rate limiting (initial example only)
+-----------------------------------------
+Suggested initial limits, then load-test and tune:
+- OTP request: 3 requests per phone number per 10 minutes.
+- OTP verification: 5 attempts per challenge in 10 minutes.
+- Reads: 120 requests/minute/user.
+- Writes: 30 requests/minute/user.
+- PDF report generation: 5 requests/minute/user.
+- File upload initiation: 20 requests/minute/user.
+
+These are example starting values, not universal standards. Add IP/device
+limits and abuse detection without permanently locking out legitimate
+users on shared networks. OTP must have expiry, one-time use and secure
+storage; do not log the OTP itself.
+
+======================================================================
+10. OFFLINE MODE, REALTIME AND CONFLICT RESOLUTION
+======================================================================
+
+10.1 Realtime approach
+----------------------
+Not every financial screen needs a WebSocket connection.
+Recommended defaults:
+- Push notification (FCM/APNs) for user alerts or invalidation signals.
+- Polling or server-sent events for lightweight updates where needed.
+- WebSockets only when true live multi-user collaboration materially helps.
+- Queue workers for PDFs, reminders and recalculations.
+
+Push notification payloads should not reveal sensitive balances or private
+customer details on a lock screen unless the user explicitly chooses that.
+
+10.2 Offline local store
+------------------------
+- Store only the data necessary for the logged-in user's permitted scope.
+- Encrypt the local database where supported.
+- Protect encryption keys with Android Keystore / iOS Keychain.
+- Keep pending writes separate from confirmed server records.
+- Mark each operation PENDING, SYNCING, SYNCED or FAILED.
+- Do not assume local device time or client balance is authoritative.
+
+10.3 Conflict rules
+------------------
+Never apply generic last-write-wins to financial events.
+- Immutable new transaction: deduplicate by idempotency key/client operation ID.
+- Edit customer name: use version check; show conflict if both sides changed.
+- Terms change: create a new version and require effective-date validation.
+- Transaction correction: create reversal/correction, not overwrite.
+- Simultaneous payments: serialise posting at account level or use safe
+  database locking/optimistic retry so balance/allocation is consistent.
+- Customer merge: require explicit review and preserve references/audit.
+
+10.4 Sync ordering
+------------------
+- Use server cursor/sequence for authoritative ordering.
+- Client sends operations with dependencies in a deterministic order.
+- If operation B depends on customer/account creation A, ensure A is
+  accepted before B or use client-generated UUID references supported by
+  the server.
+- Return per-operation success/failure, not only one vague batch status.
+- Use retry with exponential backoff and jitter.
+- Do not retry permanent validation errors forever.
+
+10.5 Recovery and device loss
+-----------------------------
+- Allow sign-in on a replacement device after secure verification.
+- Revoke lost device sessions.
+- Re-sync from server's authoritative data.
+- Warn user if unsynchronised local data exists only on the old device.
+- Do not promise recovery of data that never reached the server or backup.
+
+======================================================================
+11. SEARCH, FILTERING AND DISCOVERY
+======================================================================
+
+11.1 Start with PostgreSQL
+--------------------------
+At early and medium scale, PostgreSQL indexes and built-in text search are
+usually sufficient. Add a dedicated search engine only when measurement
+shows the database search is insufficient.
+
+Suggested search order:
+- Exact phone match: highest relevance.
+- Exact customer name.
+- Name prefix.
+- Partial/fuzzy name.
+- Customer code.
+- Recent activity tie-breaker.
+
+Illustrative ranking points:
+Exact phone +100; exact name +90; prefix +75; partial +50; recent activity
++10. Tune these with real user testing. Do not use creditworthiness scoring
+or infer a person's financial reliability from contact or behavioural data.
+
+11.2 Search filters
+-------------------
+- Active / archived customers.
+- Accounts with positive balance.
+- Settled accounts.
+- Overdue installments.
+- Last transaction date.
+- Transaction type / date range.
+- Interest-bearing / no-interest account.
+
+11.3 Later-stage search
+-----------------------
+If data and traffic justify it, use OpenSearch/Elasticsearch or another
+search service. Treat it as a searchable projection, not the financial
+source of truth. Synchronise it from committed database events.
+
+======================================================================
+12. FILES, ATTACHMENTS AND PDF REPORTING
+======================================================================
+
+12.1 Upload architecture
+------------------------
+- Use private S3-compatible object storage or an equivalent managed store.
+- Backend issues a short-lived, scoped pre-signed upload URL.
+- Client uploads directly to storage.
+- Backend verifies upload completion, MIME type, size and checksum.
+- Malware scan runs before the file becomes downloadable.
+- Store only a generated object key, never trust a client-supplied path.
+- Download uses a short-lived signed URL after permission check.
+
+12.2 File protections
+---------------------
+- Enforce maximum file size and allowed file types.
+- Check actual content type, not only file extension.
+- Rename files using random IDs; sanitise original filename for display.
+- Prevent public bucket access.
+- Encrypt at rest and in transit.
+- Apply workspace permission checks on every download.
+- Rate-limit upload/download endpoints.
+- Track checksum and scan status.
+- Define retention and deletion for abandoned uploads.
+
+12.3 PDF generation workflow
+----------------------------
+- Build statement data from a consistent calculation snapshot.
+- Generate large PDFs asynchronously.
+- Include account/customer name, period, opening balance, transactions,
+  interest summary, closing balance and calculation settings.
+- Clearly label the currency and date range.
+- Include a report generated timestamp and engine/terms reference where
+  useful for explaining calculations.
+- Use page headers/footers and page numbers.
+- Do not expose internal notes unless user explicitly selects them.
+- Store the generated PDF privately and expire download links.
+
+12.4 Report integrity
+--------------------
+A report must be reproducible enough to explain why it showed a balance.
+Store report filters, as-of date, calculation run IDs, engine version and
+terms versions. When historical data is recalculated, mark older generated
+reports as historical snapshots or regenerate only after user request.
+
+======================================================================
+13. SECURITY, PRIVACY AND ABUSE PREVENTION
+======================================================================
+
+13.1 Authentication
+-------------------
+- Reuse host authentication where practical.
+- If OTP is used, store only a secure hash of the code or a suitable
+  challenge verifier; never store or log plaintext OTP.
+- OTP must be single-use, short-lived and attempt-limited.
+- Use short-lived access tokens.
+- Rotate refresh tokens and support revocation.
+- Revoke all device sessions after account compromise or user request.
+- Avoid putting tokens in URLs or logs.
+
+13.2 Authorisation and tenant isolation
+---------------------------------------
+- Enforce server-side role checks for every operation.
+- Apply tenant/workspace scoping to every query.
+- Consider PostgreSQL row-level security as a defence-in-depth control.
+- Test cross-tenant IDOR/BOLA attacks (changing an ID must not reveal
+  another workspace's customer/account/attachment/report).
+- Never rely on hidden UI controls as security.
+
+13.3 Data protection
+-------------------
+- TLS for all network traffic.
+- Encryption at rest for database, backups and object storage.
+- Android Keystore / iOS Keychain for device-held secrets.
+- Secrets stored in a secrets manager, not source code or app bundle.
+- Separate production, test and development environments.
+- No real customer financial data in development/test fixtures.
+- Mask phone/email and financial data in diagnostics and logs.
+- Restrict staff access and log privileged access.
+
+13.4 Secure financial operations
+--------------------------------
+- Idempotency on writes.
+- Atomic transaction + postings + outbox commit.
+- Immutable audit history.
+- Reversal instead of destructive delete.
+- Optimistic concurrency or safe row locking.
+- Reconciliation jobs.
+- Calculation engine versioning.
+- Limits on amount, rate, dates and account count.
+- Alert on unusual bulk exports, repeated failed login or mass changes.
+
+13.5 Application security testing
+---------------------------------
+Use current OWASP guidance, including the current OWASP Top 10 for web
+applications, OWASP API Security Top 10 and OWASP MASVS for mobile apps.
+Test at minimum:
+- Broken object-level authorisation (BOLA/IDOR).
+- Broken authentication/session handling.
+- Excessive data exposure.
+- Mass assignment.
+- Injection and unsafe deserialisation.
+- Rate-limit bypass and OTP brute force.
+- Insecure file upload and download.
+- Weak cryptography / hard-coded secrets.
+- Export leakage and notification preview leakage.
+- Insecure local storage and backup leakage.
+- Deep-link and intent misuse on mobile.
+- Dependency and supply-chain vulnerabilities.
+
+13.6 Data minimisation and privacy controls
+-------------------------------------------
+- Request contacts/photo/files permissions only at the point needed.
+- Make contact import optional; allow manual customer entry.
+- Explain data collection and purpose in clear privacy notices.
+- Define retention duration for inactive, closed and deleted accounts.
+- Provide data export and deletion request workflows as legally applicable.
+- Keep consent/communication preferences where required.
+- Do not sell customer financial records or use them for ad targeting.
+- Do not include sensitive financial data in analytics events.
+- Ensure support diagnostics are user-initiated and minimised.
+
+13.7 Indian legal/regulatory caution (verify with counsel)
+---------------------------------------------------------
+As of the document date, India's Digital Personal Data Protection Act,
+2023 and Digital Personal Data Protection Rules, 2025 have been notified
+with phased commencement. The Gazette commencement schedule uses different
+effective dates for different provisions/rules. Build privacy capabilities
+now, but have an Indian privacy lawyer confirm which obligations are in
+force for the actual launch date, entity, processing role and data flows.
+
+RBI's Digital Lending Directions, 2025 apply to specified regulated
+entities and relevant digital-lending activities, including covered
+arrangements involving lending service providers/apps. A simple ledger
+that only records user-entered transactions is not automatically the same
+as a digital lending service. However, loan origination, credit assessment,
+disbursement, repayment servicing, recovery or providing services on behalf
+of an RBI-regulated entity may change applicability. Obtain a formal legal
+assessment before enabling those functions.
+
+Also assess applicable consumer-protection, contract, taxation, accounting,
+telecom/SMS/WhatsApp provider, data localisation/sectoral and platform
+requirements where relevant. This document is an engineering blueprint,
+not legal advice or a compliance certification.
+
+======================================================================
+14. SCALE AND PERFORMANCE: 1K TO 10M USERS
+======================================================================
+
+These are scaling stages, not guaranteed capacity claims. Measure actual
+traffic, query latency, storage growth and job volume before changing the
+architecture.
+
+14.1 Around 1,000 users
+-----------------------
+- Modular monolith.
+- Managed PostgreSQL.
+- Basic indexes and migrations.
+- Private object storage.
+- One queue/worker service for reports and notifications.
+- Automated backups and restore test.
+- Basic logs, error tracking and metrics.
+
+14.2 Around 100,000 users
+------------------------
+- Horizontal API instances.
+- Connection pooling.
+- Redis for cache/rate limiting where useful.
+- Background worker scaling.
+- Read replicas only for measured read pressure.
+- Database query analysis and index review.
+- CDN for non-sensitive static assets only.
+- Better monitoring, alerting and capacity tests.
+
+14.3 Around 1,000,000 users
+---------------------------
+- Queue partitioning and worker concurrency controls.
+- Database partitioning for very large time-series/event tables if queries
+  and maintenance benefit from it.
+- Search service if PostgreSQL search is insufficient.
+- Read replicas / separate reporting warehouse when justified.
+- Tenant-aware caching and carefully scoped materialised views.
+- Automated anomaly detection for queue backlogs and database saturation.
+- Formal SLOs and incident response.
+
+14.4 Around 10,000,000 users
+----------------------------
+- Consider tenant-based sharding only after measured single-cluster limits.
+- Use partitioning for high-volume append-only tables where beneficial.
+- Separate OLTP from analytics/reporting workloads.
+- Multi-region design only if business continuity and latency justify it;
+  ensure financial consistency and data residency constraints are handled.
+- Dedicated platform/security/reliability ownership may be required.
+- Test failover, restore and queue replay regularly.
+
+14.5 Example traffic calculation
+--------------------------------
+Assumption example, not a forecast:
+10,000,000 registered users
+x 10% daily active users = 1,000,000 DAU
+x 30 API actions per active user per day = 30,000,000 actions/day
+30,000,000 / 86,400 seconds = about 347 average requests/second.
+At 5x peak = about 1,735 requests/second.
+
+Real traffic is bursty and action cost varies. A PDF-generation request is
+much heavier than a simple list read. Use separate capacity budgets for API,
+database writes, calculations, PDF jobs and notifications.
+
+14.6 Performance targets to define
+----------------------------------
+Set service-level objectives after measuring the app. Example targets to
+consider (not guarantees):
+- Basic customer search p95 under 500 ms.
+- Account balance p95 under 500-800 ms for ordinary histories.
+- Transaction write p95 under 1 second excluding network variability.
+- PDF generation completion target based on report size.
+- Sync backlog age target and maximum tolerated pending time.
+- Availability target appropriate to the business and budget.
+
+======================================================================
+15. OPERATIONS, DEPLOYMENT, BACKUPS AND DISASTER RECOVERY
+======================================================================
+
+15.1 Environments
+-----------------
+- Local development.
+- Shared test/staging.
+- Production.
+- Separate credentials, databases and storage buckets.
+- Never point a development build to production financial data by default.
+
+15.2 CI/CD pipeline
+-------------------
+- Static analysis and linting.
+- Unit tests.
+- API/integration tests.
+- Database migration validation.
+- Dependency and secret scanning.
+- Build signing and release provenance.
+- Staging deployment.
+- Smoke/regression tests.
+- Controlled production rollout with rollback plan.
+
+15.3 Database migrations
+------------------------
+- Use versioned migrations.
+- Back up before risky migration.
+- Prefer expand-and-contract migrations for zero/minimal downtime.
+- Do not make a destructive schema change without a tested migration and
+  rollback/forward-recovery plan.
+- Test migrations on production-like data volume.
+
+15.4 Backup policy
+------------------
+- Automated encrypted backups.
+- Point-in-time recovery if supported by the database provider.
+- Separate backup credentials and restricted access.
+- Backup retention tiers (e.g. daily and monthly) based on legal/business
+  requirements and storage budget.
+- Keep backups separate from the primary failure domain where practical.
+- Test restoration on a schedule; a backup that has never been restored is
+  not a verified recovery plan.
+
+15.5 Recovery targets
+---------------------
+Define:
+RPO = maximum acceptable amount of data loss measured in time.
+RTO = maximum acceptable restoration time.
+
+Example only: RPO 15 minutes and RTO 4 hours. These are sample targets,
+not a guarantee. The actual values depend on hosting plan, database setup,
+backup interval, budget and business impact.
+
+15.6 Monitoring and incident response
+-------------------------------------
+Monitor:
+- API latency/error rate.
+- Database CPU, storage, locks and connection pool.
+- Queue backlog and oldest-job age.
+- Failed calculations and stale account snapshots.
+- Sync failure rate.
+- PDF failure rate.
+- Notification delivery failure rate.
+- Auth/OTP abuse indicators.
+- Unusual export volume and permission denials.
+
+Maintain runbooks for database outage, corrupted calculation, duplicate
+payment, storage leak, compromised account, failed backup and data breach.
+
+15.7 Support diagnostics
+-----------------------
+Allow a user to share diagnostics, but strip tokens, OTPs, customer names,
+phone numbers, financial amounts and note contents unless specific data is
+necessary and the user deliberately approves it. Include request IDs and
+non-sensitive app/device information instead.
+
+======================================================================
+16. MONETISATION, ENTITLEMENTS AND PRODUCT ANALYTICS
+======================================================================
+
+16.1 Suggested plans
+-------------------
+FREE:
+- Limited customers/accounts or history volume.
+- Core ledger and basic statement.
+- Basic sync if sync is essential to trust.
+
+PRO:
+- Higher account/customer limits.
+- Advanced PDF statements.
+- More reminders/exports.
+- Attachments and extended history.
+
+BUSINESS:
+- Multiple staff members and roles.
+- Multiple workspaces/businesses.
+- Approval workflows.
+- Higher file storage and report quotas.
+
+ENTERPRISE:
+- Custom support/SLA.
+- Advanced audit/export controls.
+- Integrations and organisation controls.
+- Contracted storage/retention policies.
+
+Plan limits are product choices. Do not lock a user's ability to see or
+export their own essential historical financial records without a clear,
+legally reviewed migration/export policy.
+
+16.2 Entitlement enforcement
+----------------------------
+- Backend is the source of truth for plan entitlements.
+- Do not rely solely on a client-side premium flag.
+- Cache entitlements with safe expiry and refresh rules.
+- Gracefully handle payment failure, refunds and subscription cancellation.
+- Never delete financial data automatically because a plan expires.
+
+16.3 Product analytics events
+-----------------------------
+Useful privacy-minimised events:
+- customer_created
+- account_created
+- transaction_posted
+- transaction_reversed
+- statement_generated
+- reminder_created
+- sync_completed / sync_failed
+- calculation_recalculated
+- export_requested
+
+Avoid sending customer names, phone numbers, notes, account balances,
+interest rates or document contents to general analytics tools.
+
+16.4 KPIs
+---------
+Product:
+- Activation: first customer + first account + first transaction.
+- Weekly/monthly active workspaces.
+- Transactions per active workspace.
+- Statement generation rate.
+- Reminder usage.
+- Retention and churn.
+
+Reliability:
+- Duplicate transaction rate (target zero).
+- Calculation mismatch rate (target zero).
+- Reconciliation failure rate.
+- Sync error rate.
+- PDF error rate.
+- Data restore test success.
+- Security incident count.
+
+Business:
+- Free-to-paid conversion.
+- Net revenue retention.
+- Support cost per workspace.
+- Infrastructure cost per active workspace.
+
+======================================================================
+17. TECHNOLOGY STACK OPTIONS
+======================================================================
+
+The right stack is the one that fits the existing app and team. Do not
+rewrite the host application just to match these suggestions.
+
+17.1 Suggested baseline
+-----------------------
+Mobile app: Flutter (cross-platform) OR retain the app's existing framework.
+Native option: Kotlin for Android and Swift for iOS if separate native apps
+are justified.
+Backend: Kotlin + Spring Boot, or NestJS/TypeScript if the existing team is
+stronger in TypeScript.
+Database: PostgreSQL.
+Cache: Redis, optional.
+Queue: managed queue such as AWS SQS, Google Pub/Sub or equivalent.
+Files: private S3-compatible object storage.
+Push: FCM for Android and APNs for iOS.
+Observability: OpenTelemetry with Grafana/Prometheus-compatible tools and
+centralised structured logs.
+
+17.2 Alternatives
+-----------------
+- Existing Firebase stack: can be suitable for an MVP, but design strict
+  server-side financial rules and access control; do not trust client-side
+  balance calculations or open security rules.
+- Supabase/PostgreSQL: may fit a small team, with careful RLS and server-side
+  functions for sensitive financial operations.
+- Existing backend: usually best to extend if its security, data model and
+  reliability are adequate.
+
+17.3 Non-negotiable technology requirements
+--------------------------------------------
+- Exact monetary arithmetic.
+- Relational transactions and constraints.
+- Server-authoritative posting.
+- Safe idempotency.
+- Tenant isolation.
+- Reliable backups.
+- Versioned calculation engine.
+- Auditable history.
+- Secure file access.
+
+======================================================================
+18. TESTING STRATEGY AND ACCEPTANCE CRITERIA
+======================================================================
+
+18.1 Unit tests
+---------------
+Test individual domain functions, date calculations, interest formulas,
+allocation, rounding, permissions and validators.
+
+18.2 Integration tests
+----------------------
+Test database transactions, API + database, queue/outbox, file upload,
+report jobs, notification providers and auth integration.
+
+18.3 Contract tests
+------------------
+Verify the host application's authentication claims, API schemas,
+subscription entitlements and external provider integrations.
+
+18.4 Property-based tests
+------------------------
+Generate many valid transaction sequences and verify invariants such as:
+- Replaying the same event list gives the same balance.
+- Reversing an event and replaying yields the expected prior state.
+- No payment allocation exceeds payment amount.
+- No cross-workspace record becomes accessible.
+- Balanced journal entries remain balanced.
+- Reordering independent events does not change result where the business
+  rules say order is irrelevant.
+
+18.5 Load tests
+---------------
+- Customer search under concurrent usage.
+- Transaction posting under concurrent writes to different accounts.
+- Multiple payments against the same account.
+- Large histories and balance-as-of queries.
+- Large PDF generation.
+- Bulk sync after a long offline period.
+- Notification queue backlog.
+
+18.6 Security tests
+-------------------
+- BOLA/IDOR across all IDs.
+- Role escalation.
+- OTP abuse and session theft scenarios.
+- SQL/NoSQL injection where relevant.
+- File access and malicious upload tests.
+- Rate limiting and denial-of-service resilience.
+- Local storage and backup inspection.
+- Sensitive data in logs, analytics and notifications.
+
+18.7 User acceptance testing
+----------------------------
+Test with realistic but synthetic records:
+- One customer with multiple accounts.
+- No-interest account.
+- Simple-interest daily account.
+- Monthly-interest account.
+- Compound-interest account.
+- Installment account with full/partial/missed payments.
+- Backdated transaction.
+- Rate change.
+- Settlement and reversal.
+- PDF preview and report export.
+- Offline creation and later sync.
+- Role-restricted actions.
+
+18.8 Production release gates
+-----------------------------
+Do not call the module production-ready until:
+- Interest policies have been approved and documented.
+- All key calculation tests pass.
+- Ledger reconciliation passes.
+- Idempotency prevents duplicate posting.
+- Cross-tenant isolation tests pass.
+- Backup restore has been tested.
+- Security review has no unresolved critical/high issues.
+- Privacy notice, retention and data deletion workflows are reviewed.
+- PDF reports show correct dates, amounts and calculation basis.
+- Offline sync does not silently lose/duplicate transactions.
+- Monitoring and incident runbooks exist.
+
+======================================================================
+19. IMPLEMENTATION ROADMAP
+======================================================================
+
+PHASE 0 - Discovery and module integration
+------------------------------------------
+- Inspect the existing app architecture and identify auth, database,
+  navigation, subscriptions, notifications and file services already used.
+- Define module boundary and data ownership.
+- Confirm user roles and account direction terminology.
+- Decide the interest policy matrix before coding the calculation engine.
+- Write test examples approved by the product owner/accountant.
+
+PHASE 1 - Core ledger MVP
+-------------------------
+- Customer management.
+- Multiple khata accounts per customer.
+- No-interest account.
+- Simple-interest account using explicitly selected conventions.
+- Create transaction and repayment.
+- Balance calculation.
+- Transaction history.
+- Reversal/correction workflow.
+- Basic PDF statement.
+- Audit events and tenant isolation.
+
+PHASE 2 - Advanced interest and installments
+---------------------------------------------
+- Compound interest.
+- Monthly interest policy.
+- Installment schedules.
+- Backdated transaction replay.
+- Terms versioning and rate changes.
+- Calculation explanation/history.
+- Advanced statement filters and date-specific balances.
+
+PHASE 3 - Sync and communication
+--------------------------------
+- Offline operation queue.
+- Conflict resolution and reliable sync.
+- Push notifications.
+- Self-reminders.
+- Customer SMS/WhatsApp integration after consent and provider review.
+- Delivery logs and retry policies.
+
+PHASE 4 - Business features
+---------------------------
+- Workspace members and roles.
+- Approval workflows.
+- Bulk import/export.
+- Advanced PDF reports.
+- Attachments and receipts.
+- Subscription entitlements and usage limits.
+
+PHASE 5 - Scale and enterprise hardening
+----------------------------------------
+- Load and capacity testing.
+- Partitioning/search improvements based on measured need.
+- Formal RPO/RTO and disaster-recovery drills.
+- Security assessment and penetration testing.
+- Audit export and enterprise controls.
+
+======================================================================
+20. MAJOR ENGINEERING RISKS AND HOW TO HANDLE THEM
+======================================================================
+
+Risk: Incorrect interest due to ambiguous dates.
+Mitigation: document date inclusivity, timezone and day-count rules; test
+boundaries and show calculation settings in statements.
+
+Risk: Payment allocated differently than the user's agreement.
+Mitigation: explicit allocation policy, preview, versioning and audit.
+
+Risk: Backdated transaction produces stale later balances.
+Mitigation: invalidate affected snapshots and deterministic replay.
+
+Risk: Duplicate entries after network retry.
+Mitigation: idempotency key, request hash and unique database constraint.
+
+Risk: Two operators post payments at the same time.
+Mitigation: optimistic concurrency or serialised account posting; retry
+safely and return authoritative state.
+
+Risk: A user accesses another workspace's customer by changing an ID.
+Mitigation: tenant-aware queries, server-side permission checks, RLS where
+appropriate and BOLA/IDOR security tests.
+
+Risk: Offline data disappears when the app is removed or device is lost.
+Mitigation: transparent pending-sync warning and secure server sync; do not
+claim recovery for data that never left the device.
+
+Risk: PDF does not match the balance screen.
+Mitigation: render PDF from the same immutable calculation snapshot/run.
+
+Risk: Notification provider fails or sends twice.
+Mitigation: outbox, delivery records, provider idempotency where available,
+retry policy and opt-out controls.
+
+Risk: Support logs leak customer financial data.
+Mitigation: structured log allowlist, masking, short retention and user-
+initiated redacted diagnostics.
+
+Risk: Large transaction history makes balance queries slow.
+Mitigation: indexed postings, calculation checkpoints, cached snapshots
+with revision keys and periodic reconciliation.
+
+Risk: A new interest policy changes historic results unexpectedly.
+Mitigation: immutable effective-dated terms and calculation-engine version.
+
+Risk: App changes host stack unnecessarily.
+Mitigation: module boundary and adapters; extend working host services first.
+
+======================================================================
+21. REQUIRED DECISIONS BEFORE CODING THE FINANCIAL ENGINE
+======================================================================
+
+These are not cosmetic choices. The product owner must approve them.
+
+D1. Account direction labels and sign convention.
+D2. Whether the module tracks lending only, borrowing only or both.
+D3. Supported interest rate periods: daily, monthly, yearly or others.
+D4. Simple-interest day-count method.
+D5. Monthly calculation: calendar month, anniversary month or fixed days.
+D6. Partial-month behaviour.
+D7. Compound frequency and anchor date.
+D8. Whether unpaid interest is capitalised and when.
+D9. Payment allocation waterfall.
+D10. Overpayment handling.
+D11. Installment model(s) supported.
+D12. Backdated transaction permission and limits.
+D13. Future-dated transaction handling.
+D14. Effective date rules for rate changes.
+D15. Rounding mode and rounding stage.
+D16. Closed account behaviour and re-opening policy.
+D17. Whether account-level manual adjustments are allowed.
+D18. Approval requirement for reversals and high-value entries.
+D19. Data retention and export/delete policy.
+D20. Exact role/permission matrix.
+D21. Currency and multi-currency requirements.
+D22. Offline capability and conflict policy.
+D23. Whether reminders are personal, customer-facing or both.
+D24. Communication consent/opt-out rules.
+D25. Whether the host app needs full double-entry accounting or only a
+     customer-level subledger.
+
+======================================================================
+22. FINAL RECOMMENDED ENGINEERING PRINCIPLES
+======================================================================
+
+1. Treat this as one module inside the existing app, not a replacement app.
+2. Public feature descriptions are a reference, not hidden implementation
+   documentation.
+3. Database is the source of truth for posted financial events.
+4. Financial events are append-only; corrections use reversal/audit.
+5. Amounts use integer minor units and decimal arithmetic for rates.
+6. Interest rules are explicit, versioned and approved.
+7. Backdated changes trigger deterministic replay.
+8. Payments are allocated by a clear, saved policy.
+9. Every write is idempotent and atomic.
+10. Every record is scoped to the right workspace/tenant.
+11. Server-side authorization is mandatory.
+12. Offline sync must never silently lose or duplicate financial entries.
+13. PDF statements use the same calculation snapshot as the balance view.
+14. Backups must be restored in tests, not merely configured.
+15. Scale the system based on measured bottlenecks, not user-count guesses.
+16. Privacy, security and regulatory review are release requirements.
+17. A coding agent can use this document as a technical blueprint, but
+    must inspect the existing app code and map these modules to its actual
+    stack before changing files or databases.
+
+======================================================================
+23. SOURCE NOTES AND REFERENCES
+======================================================================
+
+Public ByajKhata references checked for this specification:
+
+1. Google Play - ByajKhata: Interest Accounting
+   https://play.google.com/store/apps/details?id=com.byajkhata
+   Used for advertised customer khata, no-interest/simple/compound/
+   installment accounting, automatic interest, monthly interest, reminders,
+   PDF reports, backup and recent listing update notes.
+
+2. Official ByajKhata website
+   https://byajkhata.com/
+   Used for multiple khata per person, interest/no-interest options,
+   automated calculation, SMS/WhatsApp reminders, cloud sync and
+   transaction history claims.
+
+3. Apple App Store - ByajKhata
+   https://apps.apple.com/in/app/byajkhata/id6739860752
+   Used as an additional public listing reference for communication,
+   multilingual support, reports and backup claims.
+
+Engineering / regulatory references:
+
+4. Reserve Bank of India - Digital Lending Directions, 2025
+   https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=12848
+   Review current text and applicability with counsel before adding
+   digital lending or lending-service-provider functionality.
+
+5. Ministry of Electronics and Information Technology - DPDP Rules, 2025
+   Official Gazette document:
+   https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf
+   Check the Gazette's phased commencement schedule and current amendments.
+
+6. OWASP Top 10 (current project page)
+   https://owasp.org/www-project-top-ten/
+
+7. OWASP Mobile Application Security Verification Standard (MASVS)
+   https://mas.owasp.org/MASVS/
+
+8. OWASP API Security Project
+   https://owasp.org/www-project-api-security/
+
+9. PostgreSQL Row Security Policies
+   https://www.postgresql.org/docs/current/ddl-rowsecurity.html
+
+10. PostgreSQL Table Partitioning
+    https://www.postgresql.org/docs/current/ddl-partitioning.html
+
+11. AWS S3 pre-signed URLs documentation
+    https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html
+
+12. Firebase Cloud Messaging documentation
+    https://firebase.google.com/docs/cloud-messaging
+
+13. Transactional Outbox pattern overview
+    https://microservices.io/patterns/data/transactional-outbox.html
+
+Source limitation:
+The public ByajKhata sources above do not establish the exact formulas,
+day-count conventions, rounding rules, payment allocation, internal APIs,
+database schema, backend language, hosting provider or security design of
+ByajKhata. Those details in this document are recommendations and explicit
+implementation decisions, not claims about its private internals.
+
+======================================================================
+END OF SPECIFICATION
+======================================================================

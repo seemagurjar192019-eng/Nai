@@ -3669,6 +3669,7 @@ function BolBahiAppInner() {
               transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             >
               <InterestView
+                businessId={currentBusiness.id}
                 accounts={scopedAccounts}
                 language={language}
                 activeFyId={activeFyId}

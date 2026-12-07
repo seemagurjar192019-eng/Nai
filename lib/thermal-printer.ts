@@ -111,24 +111,48 @@ export function formatEscPosLoanReceipt(
     personName: string;
     personPhone?: string;
     principal: number;
+    currentPrincipal?: number;
+    ratePct?: number;
+    ratePeriod?: string;
     startDate: string;
+    settledAt?: string;
     note?: string;
   },
   businessName: string,
-  todayStr: string
+  todayStr: string,
+  metrics?: {
+    currentPrincipal: number;
+    netInterestDue: number;
+    totalDue: number;
+    totalPaid: number;
+    shortDurationEn?: string;
+    isSettled?: boolean;
+  }
 ): Uint8Array {
+  const prin = metrics?.currentPrincipal ?? loan.currentPrincipal ?? loan.principal;
+  const intDue = metrics?.netInterestDue ?? 0;
+  const grandTotal = metrics?.totalDue ?? prin;
+  const items: ThermalReceiptLine[] = [
+    { label: `Start: ${loan.startDate}`, amount: loan.principal },
+    { label: 'Principal Bal', amount: prin },
+  ];
+  if (intDue > 0) {
+    items.push({ label: `Interest (${metrics?.shortDurationEn || ''})`, amount: intDue });
+  }
+  if (metrics && metrics.totalPaid > 0) {
+    items.push({ label: 'Total Paid', amount: metrics.totalPaid });
+  }
+
   const payload: ThermalReceiptPayload = {
     shopName: businessName,
-    docTitle: 'BYAJ KHATA SLIP',
+    docTitle: metrics?.isSettled ? 'NO-DUES SLIP' : 'BYAJ KHATA SLIP',
     dateStr: todayStr,
     partyName: loan.personName,
     partyPhone: loan.personPhone,
-    items: [
-      { label: 'Principal', amount: loan.principal },
-      { label: 'Start Date', amount: 0 },
-    ],
-    grandTotal: loan.principal,
-    footerNote: loan.note || 'Interest Accruing Daily',
+    items,
+    grandTotal,
+    statusLabel: metrics?.isSettled ? 'SETTLED (RS. 0)' : 'ACTIVE DUE',
+    footerNote: loan.note || (metrics?.isSettled ? 'Thank you! Account Closed' : 'Thank you! Powered by Ucred'),
   };
   return buildEscPosReceiptBytes(payload);
 }
