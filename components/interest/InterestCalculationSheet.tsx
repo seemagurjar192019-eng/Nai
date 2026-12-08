@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useMemo } from 'react';
-import { Calendar, Share2 } from 'lucide-react';
+import { AlertTriangle, Calendar, Share2 } from 'lucide-react';
 import {
   buildPartyCalculationBreakdown,
   buildCompoundCapitalizationMilestones,
-  formatCleanRateLabel,
+  calculateLoanMetrics,
+  getCompoundFrequencyLabel,
   getTodayIso,
   type InterestLoan,
 } from '@/lib/interest-store';
@@ -70,14 +71,7 @@ export const InterestCalculationSheet: React.FC<InterestCalculationSheetProps> =
     [loans, calcDateIso, hi]
   );
 
-  const convLabel =
-    breakdown.primaryDayCountConvention === 'mahajani_30'
-      ? hi
-        ? 'महाजनी 30-दिन'
-        : 'Mahajani 30-day'
-      : hi
-        ? 'कैलेंडर दिन'
-        : 'Calendar days';
+  const convLabel = breakdown.dayCountRuleLabel;
 
   const typeLabel =
     breakdown.primaryInterestType === 'compound'
@@ -90,13 +84,15 @@ export const InterestCalculationSheet: React.FC<InterestCalculationSheetProps> =
 
   const subtitle = [
     personName,
-    breakdown.primaryRatePct > 0
-      ? formatCleanRateLabel(breakdown.primaryRatePct, breakdown.primaryRatePeriod, hi)
-      : hi
-        ? 'बिना ब्याज'
-        : 'No Interest',
-    convLabel,
-    typeLabel,
+    breakdown.hasMixedRates
+      ? breakdown.rateSummaryLabel
+      : breakdown.primaryRatePct > 0
+        ? breakdown.rateSummaryLabel
+        : hi
+          ? 'बिना ब्याज'
+          : 'No Interest',
+    breakdown.hasMixedRates ? '' : convLabel,
+    breakdown.hasMixedRates ? '' : typeLabel,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -137,6 +133,31 @@ export const InterestCalculationSheet: React.FC<InterestCalculationSheetProps> =
       footer={footerNode}
     >
       <div className="space-y-4 pb-2">
+        {breakdown.shadowMismatchCount > 0 && (
+          <div
+            role="alert"
+            className="rounded-2xl bg-[var(--credit-tint)] border border-[var(--credit-red)] px-3.5 py-2.5 text-xs text-[var(--credit-red)] font-bold flex items-start gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <span className="block">Calculation mismatch, do not trust this number</span>
+              {breakdown.shadowMismatchDetails.map((det, idx) => (
+                <span key={idx} className="block font-normal text-[10px] mt-0.5 break-words opacity-90">
+                  {det}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {breakdown.totalOverpayment > 0 && (
+          <div className="rounded-2xl bg-[var(--alert-tint)] border border-[var(--alert-amber)]/40 px-3.5 py-2 text-[11px] text-[var(--alert-amber)] font-semibold">
+            {hi
+              ? `अतिरिक्त भुगतान (Overpayment): ${formatExactINR(breakdown.totalOverpayment)}`
+              : `Overpayment warning: ${formatExactINR(breakdown.totalOverpayment)} exceeds due balance.`}
+          </div>
+        )}
+
         {/* Interactive Calculation Date Selector */}
         <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -186,61 +207,118 @@ export const InterestCalculationSheet: React.FC<InterestCalculationSheetProps> =
           </p>
         </div>
 
-        {/* Compound Interest Capitalization Transparency Notice */}
-        {breakdown.primaryInterestType === 'compound' && (
-          <div className="rounded-2xl bg-amber-500/15 border border-amber-500/35 px-3.5 py-3 space-y-1.5 text-xs">
-            <div className="flex items-center gap-2 font-bold text-amber-800 dark:text-amber-300">
-              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-              <span>{hi ? 'चक्रवृद्धि ब्याज (Compound Interest) विवरण' : 'Compound Interest & Capitalization Transparency'}</span>
+        {/* Compound Interest Capitalization Schedule (Strict Outcome & Date Breakdown) */}
+        {breakdown.compoundCycles.length > 0 && (
+          <div className="rounded-3xl bg-[var(--surface-subtle)] border border-amber-500/30 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-amber-500/20">
+              <div className="min-w-0">
+                <h4 className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                  {hi ? 'चक्रवृद्धि ब्याज चक्र व तारीख (Compound Schedule)' : 'Compound Settlement Schedule'}
+                </h4>
+                <p className="text-[10px] text-[var(--ink-muted)] mt-0.5">
+                  {hi
+                    ? 'समय पर ब्याज देने पर ₹0 जुड़ता है; बाकी बचा ब्याज तय तारीख पर मूलधन में जुड़ जाता है।'
+                    : 'Paying full interest by due date compounds ₹0; unpaid cycle interest capitalizes on rollover date.'}
+                </p>
+              </div>
             </div>
-            <p className="text-[11px] text-[var(--ink-muted)] leading-relaxed">
-              {hi
-                ? 'इस खाते में चक्रवृद्धि नियम सक्रिय है — नियत अवधि पूर्ण होने पर अर्जित ब्याज स्वतः मूलधन में जुड़ जाता है (Capitalize होता है) और आगे का ब्याज बढ़े हुए कुल मूलधन पर गणना किया जाता है।'
-                : 'Compound interest is active: Accrued interest automatically capitalizes into the principal at scheduled compounding intervals, compounding future calculations.'}
-            </p>
-          </div>
-        )}
 
-        {/* Compound Interest Capitalization Milestones Timeline */}
-        {breakdown.primaryInterestType === 'compound' && loans.some(l => l.interestType === 'compound' && !l.reversedAt) && (
-          <div className="rounded-3xl bg-[var(--surface-subtle)] border border-amber-500/30 p-3.5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h4 className="text-xs font-bold text-amber-800 dark:text-amber-300">
-                {hi ? '🔄 चक्रवृद्धि ब्याज चक्र (Compound Capitalization Schedule)' : '🔄 Compound Capitalization Schedule'}
-              </h4>
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300">
-                {hi ? 'ऑटो-कैपिटलाइजेशन' : 'Auto-Capitalized'}
-              </span>
-            </div>
-            <div className="space-y-2">
-              {loans.filter(l => l.interestType === 'compound' && !l.reversedAt).map(loan => {
-                const milestones = buildCompoundCapitalizationMilestones(loan, calcDateIso);
-                if (milestones.length === 0) return null;
-                return (
-                  <div key={loan.id} className="space-y-2">
-                    {milestones.map(m => (
-                      <div key={m.cycleIndex} className="rounded-2xl bg-[var(--surface)] border border-[var(--glass-border)] p-3 space-y-1.5 text-xs font-tabular">
-                        <div className="flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
-                          <span>{hi ? `चक्र #${m.cycleIndex}` : `Cycle #${m.cycleIndex}`} · {formatReadableDate(m.startDate, hi)} → {formatReadableDate(m.endDate, hi)}</span>
-                          <span className="font-bold text-[var(--brand)]">{m.frequency}</span>
-                        </div>
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="text-[var(--ink-muted)]">{hi ? 'शुरुआती मूलधन' : 'Principal Before'}</span>
-                          <span className="font-semibold text-[var(--ink)]">{formatExactINR(m.principalBefore)}</span>
-                        </div>
-                        <div className="flex items-center justify-between text-xs text-amber-700 dark:text-amber-400 font-semibold">
-                          <span>+ {hi ? 'ब्याज अर्जित & जुड़ा' : 'Interest Earned & Added'}</span>
-                          <span>{formatExactINR(m.interestEarned)}</span>
-                        </div>
-                        <div className="border-t border-[var(--glass-border)] pt-1.5 flex items-center justify-between text-xs font-bold text-[var(--ink)]">
-                          <span>= {hi ? 'नया चक्रवृद्धि मूलधन' : 'New Compounded Principal'}</span>
-                          <span className="text-[var(--brand)]">{formatExactINR(m.principalAfter)}</span>
-                        </div>
+            <div className="divide-y divide-[var(--glass-border)]">
+              {loans
+                .filter((l) => !l.reversedAt)
+                .map((loan, loanIdx) => {
+                  const milestones = buildCompoundCapitalizationMilestones(loan, calcDateIso);
+                  if (milestones.length === 0) return null;
+                  const metrics = calculateLoanMetrics(loan, calcDateIso);
+                  const freqLabel = getCompoundFrequencyLabel(
+                    metrics.activeCompoundFrequency || loan.compoundFrequency || 'half-yearly',
+                    hi
+                  );
+
+                  return (
+                    <div key={`${loan.id}_sched`} className="py-2.5 first:pt-1 last:pb-0 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                        <span>
+                          {hi ? `खाता #${loanIdx + 1}` : `Loan #${loanIdx + 1}`} · {freqLabel}
+                        </span>
+                        {metrics.nextCompoundDate && (
+                          <span className="text-[10px] font-semibold text-[var(--ink-muted)]">
+                            {hi ? 'अगली चक्रवृद्धि:' : 'Next rollover:'} {formatReadableDate(metrics.nextCompoundDate, hi)}
+                          </span>
+                        )}
                       </div>
-                    ))}
-                  </div>
-                );
-              })}
+
+                      <div className="divide-y divide-[var(--glass-border)]/70">
+                        {milestones.map((m) => {
+                          const outcomeText = !m.isCompleted
+                            ? hi
+                              ? 'चल रहा है'
+                              : 'Accruing'
+                            : m.settlementOutcome === 'paid_on_time'
+                              ? hi
+                                ? 'समय पर ब्याज जमा (₹0 जुड़ा)'
+                                : 'Paid on time (₹0 compounded)'
+                              : m.settlementOutcome === 'principal_reduced'
+                                ? hi
+                                  ? 'ब्याज + मूलधन जमा (₹0 जुड़ा)'
+                                  : 'Interest + Principal paid'
+                                : m.settlementOutcome === 'compounded_partial'
+                                  ? hi
+                                    ? 'आंशिक भुगतान · शेष जुड़ा'
+                                    : 'Partial paid · Remainder compounded'
+                                  : hi
+                                    ? 'बिना भुगतान · पूरा ब्याज जुड़ा'
+                                    : 'Unpaid · Full interest compounded';
+
+                          const outcomeTone = !m.isCompleted
+                            ? 'text-[var(--brand)]'
+                            : m.settlementOutcome === 'paid_on_time' || m.settlementOutcome === 'principal_reduced'
+                              ? 'text-[var(--debit-green)]'
+                              : 'text-amber-700 dark:text-amber-300';
+
+                          return (
+                            <div key={`${loan.id}_c${m.cycleIndex}`} className="py-2 first:pt-0.5 last:pb-0 space-y-1 text-xs font-tabular">
+                              <div className="flex items-center justify-between gap-2 text-[11px]">
+                                <span className="font-semibold text-[var(--ink)]">
+                                  {hi ? `चक्र #${m.cycleIndex}` : `Cycle #${m.cycleIndex}`} · {formatReadableDate(m.startDate, hi)} → {formatReadableDate(m.endDate, hi)}
+                                </span>
+                                <span className={`font-bold shrink-0 text-[10px] ${outcomeTone}`}>
+                                  {outcomeText}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-[11px] pt-0.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[var(--ink-muted)]">{hi ? 'शुरुआती आधार' : 'Base'}</span>
+                                  <span className="font-semibold text-[var(--ink)]">{formatExactINR(m.principalBefore)}</span>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[var(--ink-muted)]">{hi ? 'अर्जित ब्याज' : 'Earned'}</span>
+                                  <span className="font-semibold text-[var(--ink)]">{formatExactINR(m.interestEarned)}</span>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[var(--ink-muted)]">{hi ? 'चक्र में जमा' : 'Paid in cycle'}</span>
+                                  <span className="font-semibold text-[var(--debit-green)]">
+                                    {formatExactINR(m.interestPaidOrWaivedInCycle + m.principalPaidInCycle)}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[var(--ink-muted)]">{hi ? 'मूलधन में जुड़ा' : 'Compounded'}</span>
+                                  <span className={`font-bold ${m.interestCapitalized > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-[var(--debit-green)]'}`}>
+                                    +{formatExactINR(m.interestCapitalized)}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex items-center justify-between text-[11px] font-bold text-[var(--ink)] pt-0.5">
+                                <span>{m.isCompleted ? (hi ? `${formatReadableDate(m.endDate, hi)} को नया आधार` : `New base on ${formatReadableDate(m.endDate, hi)}`) : (hi ? 'अनुमानित आधार' : 'Current base + due')}</span>
+                                <span className="text-[var(--brand)]">{formatExactINR(m.principalAfter)}</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
             </div>
           </div>
         )}
@@ -290,8 +368,8 @@ export const InterestCalculationSheet: React.FC<InterestCalculationSheetProps> =
                     </p>
                   </div>
 
-                  {/* Mathematical Inner Sheet */}
-                  <div className="rounded-2xl bg-[var(--surface)]/95 border border-[var(--glass-border)] p-3 space-y-2 text-xs">
+                  {/* Hairline Mathematical Breakdown (No nested card box) */}
+                  <div className="border-t border-[var(--glass-border)] pt-2.5 space-y-2 text-xs">
                     <div className="flex items-center justify-between font-tabular">
                       <span className="text-[var(--ink-muted)]">
                         {hi ? 'मूलधन राशि' : 'Principal Amount'}
@@ -309,15 +387,7 @@ export const InterestCalculationSheet: React.FC<InterestCalculationSheetProps> =
                       </span>
                     </div>
 
-                    {step.interestAmount > 0 && (
-                      <p className="text-[11px] text-[var(--ink-muted)] leading-snug">
-                        {hi
-                          ? 'नोट: जमा किए गए ब्याज पर अलग से अतिरिक्त ब्याज नहीं लगता।'
-                          : 'Note: Additional interest is not applied on settled interest.'}
-                      </p>
-                    )}
-
-                    <div className="border-t border-[var(--glass-border)] pt-2 space-y-1">
+                    <div className="border-t border-[var(--glass-border)]/70 pt-2 space-y-1">
                       <div className="flex items-center justify-between text-[11px]">
                         <span className="font-semibold text-[var(--ink)]">
                           {hi ? 'समय की गणना' : 'Time Calculation'}
@@ -340,8 +410,8 @@ export const InterestCalculationSheet: React.FC<InterestCalculationSheetProps> =
                       </p>
                     </div>
 
-                    <div className="border-t border-[var(--glass-border)] pt-2 space-y-1 font-tabular">
-                      <p className="text-[11px] text-[var(--ink)] font-medium">
+                    <div className="border-t border-[var(--glass-border)]/70 pt-2 space-y-1 font-tabular">
+                      <p className="text-[11px] text-[var(--ink)] font-medium break-words">
                         {hi ? 'मूलधन पर ब्याज' : 'Interest on Principal'} ={' '}
                         <span className="font-bold">{step.formulaLine}</span>
                       </p>
@@ -365,7 +435,7 @@ export const InterestCalculationSheet: React.FC<InterestCalculationSheetProps> =
                   </div>
 
                   {/* Ledger Effect Attribution Footer */}
-                  <div className={`px-1 space-y-0.5 text-[11px] font-semibold font-tabular ${titleColor}`}>
+                  <div className={`border-t border-[var(--glass-border)]/70 pt-2 space-y-0.5 text-[11px] font-semibold font-tabular ${titleColor}`}>
                     <p>
                       {pDeltaSign} {formatExactINR(Math.abs(step.principalDelta))}{' '}
                       {hi ? 'मूलधन शेष में' : 'to Principal Balance'}
@@ -411,6 +481,18 @@ export const InterestCalculationSheet: React.FC<InterestCalculationSheetProps> =
             </p>
           </div>
 
+          {Math.abs(breakdown.roundingAdjustment) >= 0.005 && (
+            <div className="border-t border-current/20 pt-2.5 flex items-center justify-between text-[11px] font-tabular">
+              <span className="opacity-90">
+                {hi ? '₹1 राउंडिंग अंतर (Rounding Diff)' : 'Rounding Difference (Nearest ₹1)'}
+              </span>
+              <span className="font-bold">
+                {breakdown.roundingAdjustment >= 0 ? '+' : '-'}
+                {formatExactINR(Math.abs(breakdown.roundingAdjustment))}
+              </span>
+            </div>
+          )}
+
           <div className="border-t border-current/20 pt-3 space-y-0.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold">
@@ -422,9 +504,17 @@ export const InterestCalculationSheet: React.FC<InterestCalculationSheetProps> =
               = {formatSignedINR(breakdown.netPrincipalPending)}{' '}
               {breakdown.netInterestPending < 0 ? '-' : '+'}{' '}
               {formatExactINR(Math.abs(breakdown.netInterestPending))}
+              {Math.abs(breakdown.roundingAdjustment) >= 0.005
+                ? ` ${breakdown.roundingAdjustment < 0 ? '-' : '+'} ${formatExactINR(
+                    Math.abs(breakdown.roundingAdjustment)
+                  )} (₹1 round)`
+                : ''}
             </p>
             <p className="text-2xl font-extrabold font-tabular tracking-tight pt-0.5">
               {formatExactINR(Math.abs(breakdown.netTotalPending))}
+            </p>
+            <p className="text-[10px] opacity-85 font-tabular pt-1 border-t border-current/15 break-words">
+              {breakdown.proofEquation}
             </p>
           </div>
         </div>

@@ -46,8 +46,8 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import {
   buildUpiUri,
+  formatExactINR,
   formatINR,
-  formatINRCompact,
   formatLastBackupLabel,
   getAppCopy,
   isValidGstNumber,
@@ -57,6 +57,7 @@ import {
   verifyGstinChecksum,
   verifyStoredPin,
 } from '@/lib/i18n';
+import { runCalcSelfTestSuite, type SelfTestSuiteResult } from '@/lib/calcSelfTest';
 import { copyTextNatively, openExternalNativeUrl } from '@/lib/native-permissions';
 import {
   isGenericProfileName,
@@ -277,6 +278,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     | 'payments'
     | 'backup'
     | 'support'
+    | 'self-test'
     | 'clear-data'
     | 'delete-account'
     | 'photo'
@@ -300,6 +302,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [recoveryKeyValue, setRecoveryKeyValue] = useState('');
   const [recoveryCopied, setRecoveryCopied] = useState(false);
   const [upiCopied, setUpiCopied] = useState(false);
+  const [selfTestResult, setSelfTestResult] = useState<SelfTestSuiteResult | null>(null);
+  const [selfTestCopied, setSelfTestCopied] = useState(false);
   const restoreRef = useRef<HTMLInputElement | null>(null);
 
   const isHi = language === 'hi';
@@ -1075,6 +1079,47 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </span>
             </span>
             <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              haptics.tap();
+              setSelfTestCopied(false);
+              setSelfTestResult(runCalcSelfTestSuite());
+              setActiveSheet('self-test');
+            }}
+            className="w-full min-h-[54px] px-4 flex items-center justify-between gap-3 text-left hover:bg-[var(--surface-subtle)]/50 transition"
+          >
+            <span className="flex items-center gap-3 min-w-0">
+              <span className="w-8 h-8 rounded-[9px] bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] flex items-center justify-center shrink-0">
+                <Activity className="w-4 h-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-[var(--ink)] truncate">
+                  {isHi ? 'गणना स्व-जांच (Self-Test)' : 'Self-Test'}
+                </span>
+                <span className="block text-[11px] text-[var(--ink-muted)] truncate">
+                  {isHi
+                    ? 'गोल्डन टेस्ट, इनवैरिएंट व 1,000 रैंडम जांच चलाएं'
+                    : 'Run G1-G10, edge checks, invariants & 1,000 random scenarios'}
+                </span>
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-muted)] shrink-0">
+              {selfTestResult && (
+                <span
+                  className={
+                    selfTestResult.failedCount === 0
+                      ? 'text-[var(--debit-green)]'
+                      : 'text-[var(--credit-red)]'
+                  }
+                >
+                  {selfTestResult.passedCount}/{selfTestResult.totalTests}
+                </span>
+              )}
+              <ChevronRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
+            </span>
           </button>
 
           <div className="w-full min-h-[54px] px-4 flex items-center justify-between gap-3">
@@ -1996,6 +2041,139 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {isHi ? 'डेटा हटाने की नीति' : 'Data Deletion Policy'}
           </Link>
         </div>
+      </DetentSheetOverlay>
+
+      {/* Sheet 5b: Calculation Engine Self-Test */}
+      <DetentSheetOverlay
+        open={activeSheet === 'self-test'}
+        onClose={() => setActiveSheet(null)}
+        title={isHi ? 'गणना स्व-जांच (Self-Test)' : 'Calculation Self-Test'}
+        subtitle={
+          selfTestResult
+            ? `${selfTestResult.passedCount}/${selfTestResult.totalTests} PASS · ${selfTestResult.randomPassedCount}/${selfTestResult.randomScenarioCount} random · ${selfTestResult.durationMs}ms`
+            : isHi
+              ? 'ब्याज गणना जांच'
+              : 'Engine verification suite'
+        }
+        initialDetent="full"
+        maxWidthClass="max-w-[520px]"
+        footer={
+          selfTestResult ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  setSelfTestCopied(false);
+                  setSelfTestResult(runCalcSelfTestSuite());
+                }}
+                className="min-h-[44px] rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-bold inline-flex items-center justify-center gap-1.5 active:scale-95 transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{isHi ? 'फिर जांचें' : 'Re-run'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  haptics.tap();
+                  const ok = await copyTextNatively(selfTestResult.textReport);
+                  if (ok) {
+                    setSelfTestCopied(true);
+                    setTimeout(() => setSelfTestCopied(false), 2500);
+                  }
+                }}
+                className="min-h-[44px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 active:scale-95 transition"
+              >
+                {selfTestCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>
+                  {selfTestCopied
+                    ? isHi
+                      ? 'रिपोर्ट कॉपी हुई'
+                      : 'Copied Report'
+                    : isHi
+                      ? 'रिपोर्ट कॉपी करें'
+                      : 'Copy report'}
+                </span>
+              </button>
+            </div>
+          ) : undefined
+        }
+      >
+        {selfTestResult && (
+          <div className="space-y-3 pb-2 font-tabular text-xs">
+            <div
+              className={`rounded-2xl border p-3.5 flex items-center justify-between gap-2 ${
+                selfTestResult.failedCount === 0
+                  ? 'bg-[var(--debit-tint)] border-[var(--debit-green)]/30 text-[var(--debit-green)]'
+                  : 'bg-[var(--credit-tint)] border-[var(--credit-red)] text-[var(--credit-red)]'
+              }`}
+            >
+              <div>
+                <p className="font-extrabold text-sm">
+                  {selfTestResult.failedCount === 0
+                    ? isHi
+                      ? `${selfTestResult.passedCount}/${selfTestResult.totalTests} जांच पास`
+                      : `${selfTestResult.passedCount}/${selfTestResult.totalTests} Checks PASSED`
+                    : isHi
+                      ? `${selfTestResult.failedCount} जांच असफल`
+                      : `${selfTestResult.failedCount} Checks FAILED`}
+                </p>
+                <p className="text-[11px] opacity-90">
+                  {isHi
+                    ? `रैंडम केस: ${selfTestResult.randomPassedCount}/${selfTestResult.randomScenarioCount} पास · समय: ${selfTestResult.durationMs}ms`
+                    : `Random Shadow Checks: ${selfTestResult.randomPassedCount}/${selfTestResult.randomScenarioCount} PASS · ${selfTestResult.durationMs}ms`}
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-[var(--surface)] border border-current/20">
+                {selfTestResult.failedCount === 0 ? 'PASS' : 'FAIL'}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {selfTestResult.items.map((item) => (
+                <div
+                  key={item.id}
+                  className={`rounded-2xl border p-3 space-y-1 ${
+                    item.passed
+                      ? 'bg-[var(--surface-subtle)] border-[var(--glass-border)]'
+                      : 'bg-[var(--credit-tint)] border-[var(--credit-red)]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)] mr-1.5">
+                        {item.id}
+                      </span>
+                      <span className="font-bold text-[var(--ink)]">{item.name}</span>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
+                        item.passed
+                          ? 'bg-[var(--debit-tint)] text-[var(--debit-green)]'
+                          : 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
+                      }`}
+                    >
+                      {item.passed ? 'PASS' : 'FAIL'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-0.5 text-[11px] text-[var(--ink-muted)]">
+                    <p className="break-words">
+                      <span className="font-semibold text-[var(--ink)]">Expected:</span> {item.expected}
+                    </p>
+                    <p className="break-words">
+                      <span className="font-semibold text-[var(--ink)]">Actual:</span> {item.actual}
+                    </p>
+                    {item.details && (
+                      <p className="text-[10px] text-[var(--credit-red)] font-semibold break-words">
+                        {item.details}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </DetentSheetOverlay>
 
       {/* Sheet 6: Confirm Reset Workspace Data */}
@@ -3102,7 +3280,7 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
               {isHi ? 'लेने हैं' : isPersonalMode || isAgriculture ? 'You Will Get' : 'Receivable'}
             </p>
             <p className="text-base sm:text-xl font-extrabold text-[var(--debit-green)] mt-0.5 truncate whitespace-nowrap">
-              {custDue >= 10000000 ? formatINRCompact(custDue) : formatINR(custDue)}
+              {formatExactINR(custDue)}
             </p>
           </div>
           <div className="min-w-0 rounded-2xl ios-liquid-glass-regular p-4">
@@ -3110,7 +3288,7 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
               {isHi ? 'जमा / एडवांस' : isPersonalMode || isAgriculture ? 'Advance Paid' : 'Advance'}
             </p>
             <p className="text-base sm:text-xl font-extrabold text-[var(--ink)] mt-0.5 truncate whitespace-nowrap">
-              {custAdv >= 10000000 ? formatINRCompact(custAdv) : formatINR(custAdv)}
+              {formatExactINR(custAdv)}
             </p>
           </div>
         </div>
@@ -3134,7 +3312,7 @@ export const AccountSummaryView: React.FC<AccountSummaryViewProps> = ({
           </span>
         </div>
         <p className="text-base sm:text-2xl font-extrabold font-tabular text-[var(--credit-red)] truncate whitespace-nowrap">
-          {suppDue >= 10000000 ? formatINRCompact(suppDue) : formatINR(suppDue)}
+          {formatExactINR(suppDue)}
         </p>
         <p className="text-xs text-[var(--ink-muted)] font-tabular">
           {isHi ? `कुल एंट्री: ${transactions.length}` : `Total recorded entries: ${transactions.length}`}

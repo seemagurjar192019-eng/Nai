@@ -35,6 +35,8 @@ import {
   updateInterestLoanDetails,
   type InterestLoan,
 } from './interest-store';
+import { runCalcSelfTestSuite } from './calcSelfTest';
+import { shadowCalculateLoan } from './calcEngine';
 
 function makeLoan(overrides: Partial<InterestLoan> = {}): InterestLoan {
   return {
@@ -58,23 +60,25 @@ function makeLoan(overrides: Partial<InterestLoan> = {}): InterestLoan {
 }
 
 describe('Byaj Khata Compounding, Saikda & Borrow/Lend Separation', () => {
-  it('calculates discrete Half-Yearly (180d palti) compounding accurately with rollover slices', () => {
+  it('calculates discrete Half-Yearly calendar-anchored compounding accurately with rollover slices', () => {
     const loan = makeLoan({
       startDate: '2026-01-01',
       interestType: 'compound',
       compoundFrequency: 'half-yearly',
     });
 
-    const m = calculateLoanMetrics(loan, '2026-12-27'); // 360 days exact
+    // Calendar-anchored half-yearly rollover is 2026-07-01 (181 days @ 2%/mo = 1206.67 -> base 11206.67)
+    // Remainder 2026-07-01 -> 2026-12-27 is 179 days (11206.67 * 2% * 179/30 = 1337.33); total = 1206.67 + 1337.33 = 2544.00
+    const m = calculateLoanMetrics(loan, '2026-12-27'); // 360 days total
     assert.equal(m.daysElapsed, 360);
     assert.equal(m.slices.length, 2);
     assert.equal(m.slices[1].isCompoundRollover, true);
-    assert.equal(m.slices[1].compoundedBase, 11200);
+    assert.equal(m.slices[1].compoundedBase, 11206.67);
     assert.equal(m.accruedInterest, 2544);
     assert.equal(m.totalDue, 12544);
   });
 
-  it('calculates Yearly (365d palti) compounding strictly after 1st year', () => {
+  it('calculates Yearly compounding accurately under Actual/365 and Mahajani', () => {
     const loan = makeLoan({
       principal: 100000,
       currentPrincipal: 100000,
@@ -82,6 +86,7 @@ describe('Byaj Khata Compounding, Saikda & Borrow/Lend Separation', () => {
       ratePeriod: 'year',
       interestType: 'compound',
       compoundFrequency: 'yearly',
+      dayCountConvention: 'actual_365',
       startDate: '2025-01-01',
     });
 
@@ -93,7 +98,7 @@ describe('Byaj Khata Compounding, Saikda & Borrow/Lend Separation', () => {
   });
 
   it('calculates backdated rateRevisions across simple->compound and compound->simple segments accurately', () => {
-    // 100 days simple @ 2%/mo (10000 * 0.02/30 * 100 = 666.67) + 180 days compound @ 3%/mo half-yearly starting on revision date
+    // 100 days simple @ 2%/mo (10000 * 0.02/30 * 100 = 666.67); compound half-yearly anchored to startDate (2026-01-01 -> 2026-07-01, 2027-01-01)
     const loan = makeLoan({
       principal: 10000,
       currentPrincipal: 10000,
@@ -114,13 +119,14 @@ describe('Byaj Khata Compounding, Saikda & Borrow/Lend Separation', () => {
       ],
     });
 
-    // Advance 360 days from revision date (2026-04-11 + 360d = 2027-04-06)
     const m = calculateLoanMetrics(loan, '2027-04-06');
     assert.equal(m.activeRatePct, 3);
     assert.equal(m.activeInterestType, 'compound');
-    assert.ok(m.slices.some((s) => s.isCompoundRollover && s.fromDate >= '2026-10-08'));
-    // Segment 1 simple: 666.67. Segment 2: 180d @ 3%/mo = 1800, rolls to 12466.67, next 180d = 2244 -> total = 666.67 + 1800 + 2244 = 4710.67
-    assert.ok(Math.abs(m.accruedInterest - 4710.67) < 0.05);
+    assert.ok(m.slices.some((s) => s.isCompoundRollover && s.fromDate === '2026-07-01'));
+    assert.ok(m.shadowCheck.matched);
+    // 666.67 + 810.00 + 2111.71 + 1290.90 = 4879.28
+    assert.equal(m.accruedInterest, 4879.28);
+    assert.equal(m.totalDue, round2Test(10000 + m.accruedInterest));
   });
 
   it('supports Mahajani 30/360 month day counts, Day-0 includeStartDay, includeEndDay, and minimumInterestDays floor', () => {
@@ -275,10 +281,9 @@ describe('Byaj Khata Compounding, Saikda & Borrow/Lend Separation', () => {
     assert.equal(formatSaikdaRate(24, 'year', false), '24%/yr · ₹2/100 mo');
 
     const calDurEn = formatHumanDuration('2026-01-15', '2026-04-29', 'calendar', false);
-    assert.equal(calDurEn.months, 3);
-    assert.equal(calDurEn.days, 14);
-    assert.equal(calDurEn.label, '3 months 14 days');
-    assert.equal(calDurEn.shortLabel, '3m 14d');
+    assert.equal(calDurEn.totalDays, 104);
+    assert.equal(calDurEn.label, '104 days');
+    assert.equal(calDurEn.shortLabel, '104d');
 
     const mahHi = formatHumanDuration('2026-01-15', '2026-04-29', 'mahajani_30', true);
     assert.equal(mahHi.months, 3);
@@ -510,7 +515,7 @@ describe('Byaj Khata Compounding, Saikda & Borrow/Lend Separation', () => {
       businessName: 'Ucred Store',
       tone: 'polite',
     });
-    assert.ok(msg.includes('3 months 14 days'));
+    assert.ok(msg.includes('104 days'));
     assert.ok(msg.includes('upi://pay?pa=merchant%40upi'));
   });
 
@@ -865,10 +870,10 @@ describe('Byaj Khata Compounding, Saikda & Borrow/Lend Separation', () => {
       assert.equal(groupAfterMarEdit.takenDue, 0);
 
       // 6. Insert a backdated You Got ₹200 on Jan 16 (before Feb 1 & Mar 1!)
-      // Replay:
+      // Replay under Mahajani whole calendar months + actual leftover days:
       // - Jan 1 -> Jan 16 (15d on ₹1,000 = ₹10 int): Got ₹200 -> ₹10 Int + ₹190 Prin -> ₹810 left!
-      // - Jan 16 -> Feb 1 (15d on ₹810 = ₹8.10 int): Got ₹150 -> ₹8.10 Int + ₹141.90 Prin -> ₹668.10 left!
-      // - Feb 1 -> Mar 1 (30d on ₹668.10 = ₹13.36 int): Got ₹500 -> ₹13.36 Int + ₹486.64 Prin -> ₹181.46 left!
+      // - Jan 16 -> Feb 1 (16 actual days on ₹810 = ₹8.64 int): Got ₹150 -> ₹8.64 Int + ₹141.36 Prin -> ₹668.64 left!
+      // - Feb 1 -> Mar 1 (1m = 30u on ₹668.64 = ₹13.37 int): Got ₹500 -> ₹13.37 Int + ₹486.63 Prin -> ₹182.01 left!
       const backdated = recordPartyGaveOrGotEntry({
         businessId: biz,
         personName: 'Waterfall Party',
@@ -882,8 +887,226 @@ describe('Byaj Khata Compounding, Saikda & Borrow/Lend Separation', () => {
       const groupAfterBackdate = groupLoansByPerson(loadInterestLoans(), '2026-03-01')[0];
       const proofAfterBackdate = buildPartyCalculationBreakdown(loadInterestLoans(), '2026-03-01', false);
       assert.equal(groupAfterBackdate.netDirection, 'given');
-      assert.ok(Math.abs(groupAfterBackdate.givenPrincipal - 181.46) <= 0.02);
+      assert.equal(groupAfterBackdate.givenPrincipal, 182.01);
       assert.equal(proofAfterBackdate.netTotalPending, round2Test(groupAfterBackdate.givenDue - groupAfterBackdate.takenDue));
+    } finally {
+      clearInterestLoansForTests();
+      delete (globalThis as unknown as { window?: unknown }).window;
+      delete (globalThis as unknown as { CustomEvent?: unknown }).CustomEvent;
+    }
+  });
+
+  it('passes all Golden Tests G1-G10, Edge Tests E1-E10, Invariants I1-I7, and 1,000 random shadow checks', () => {
+    const suite = runCalcSelfTestSuite();
+    const failures = suite.items.filter((x) => !x.passed);
+    assert.equal(suite.failedCount, 0, `Self-test failures: ${failures.map((f) => `${f.id}: expected=${f.expected} actual=${f.actual} (${f.details || ''})`).join('; ')}`);
+    assert.equal(suite.randomPassedCount, 1000);
+    assert.equal(suite.randomFailedCount, 0);
+  });
+
+  it('handles all 4 ByajKhata compound settlement outcomes, emits auto passbook entries, isolates mixed simple/compound, and matches shadow check', () => {
+    const baseSpec: Partial<InterestLoan> = {
+      principal: 100000,
+      currentPrincipal: 100000,
+      startDate: '2026-01-01',
+      ratePct: 2,
+      ratePeriod: 'month',
+      interestType: 'compound',
+      khataType: 'compound',
+      compoundFrequency: 'half-yearly',
+      dayCountConvention: 'mahajani_30',
+    };
+
+    // 1) Unpaid on rollover -> full cycle interest (₹12,000) compounded into base (₹1,12,000)
+    const unpaidLoan = makeLoan({ ...baseSpec, id: 'comp_unpaid' });
+    const unpaidM = calculateLoanMetrics(unpaidLoan, '2026-07-02');
+    assert.equal(unpaidM.compoundCycles[0].settlementOutcome, 'compounded_full');
+    assert.equal(unpaidM.compoundCycles[0].interestCapitalized, 12000);
+    assert.equal(unpaidM.compoundCycles[0].principalAfter, 112000);
+    assert.equal(unpaidM.nextCompoundDate, '2027-01-01');
+    assert.equal(unpaidM.shadowCheck.matched, true);
+    assert.equal(shadowCalculateLoan(unpaidLoan, '2026-07-02').totalDue, unpaidM.totalDue);
+
+    const unpaidEntries = buildPartyPassbookEntries([unpaidLoan], '2026-07-02');
+    const autoUnpaid = unpaidEntries.find((e) => e.type === 'compound_auto' && e.date === '2026-07-01');
+    assert.ok(autoUnpaid);
+    assert.equal(autoUnpaid.entrySide, 'system');
+    assert.equal(autoUnpaid.amount, 12000);
+    assert.equal(autoUnpaid.interestType, 'compound');
+    assert.equal(autoUnpaid.compoundCycleMeta?.settlementOutcome, 'compounded_full');
+    assert.equal(autoUnpaid.compoundCycleMeta?.principalAfter, 112000);
+
+    // 2) Full interest paid ON exact settlement date -> ₹0 compounded (paid_on_time)
+    const paidOnTimeLoan = reconcileLoanTimeline(
+      makeLoan({
+        ...baseSpec,
+        id: 'comp_ontime',
+        payments: [
+          {
+            id: 'p_ontime',
+            loanId: 'comp_ontime',
+            paymentDate: '2026-07-01',
+            amount: 12000,
+            allocation: 'interest-first',
+            interestDeducted: 0,
+            principalDeducted: 0,
+            createdAt: '2026-07-01T00:00:00Z',
+          },
+        ],
+      })
+    );
+    const onTimeM = calculateLoanMetrics(paidOnTimeLoan, '2027-01-01');
+    assert.equal(onTimeM.compoundCycles[0].settlementOutcome, 'paid_on_time');
+    assert.equal(onTimeM.compoundCycles[0].interestCapitalized, 0);
+    assert.equal(onTimeM.compoundCycles[0].principalAfter, 100000);
+    // Cycle 2 earns ₹12,000 simple on ₹1,00,000, NOT ₹13,440!
+    assert.equal(onTimeM.compoundCycles[1].interestEarned, 12000);
+    assert.equal(onTimeM.totalDue, 112000);
+    assert.equal(onTimeM.shadowCheck.matched, true);
+    assert.equal(shadowCalculateLoan(paidOnTimeLoan, '2027-01-01').totalDue, onTimeM.totalDue);
+
+    const autoOnTime = buildPartyPassbookEntries([paidOnTimeLoan], '2026-07-02').find(
+      (e) => e.type === 'compound_auto' && e.date === '2026-07-01'
+    );
+    assert.ok(autoOnTime);
+    assert.equal(autoOnTime.amount, 0);
+    assert.equal(autoOnTime.compoundCycleMeta?.settlementOutcome, 'paid_on_time');
+
+    // 3) Interest + Principal paid by settlement date -> ₹0 compounded, reduced principal base
+    const prinReducedLoan = reconcileLoanTimeline(
+      makeLoan({
+        ...baseSpec,
+        id: 'comp_prin_red',
+        payments: [
+          {
+            id: 'p_red',
+            loanId: 'comp_prin_red',
+            paymentDate: '2026-07-01',
+            amount: 32000,
+            allocation: 'interest-first',
+            interestDeducted: 0,
+            principalDeducted: 0,
+            createdAt: '2026-07-01T00:00:00Z',
+          },
+        ],
+      })
+    );
+    const prinRedM = calculateLoanMetrics(prinReducedLoan, '2027-01-01');
+    assert.equal(prinRedM.compoundCycles[0].settlementOutcome, 'principal_reduced');
+    assert.equal(prinRedM.compoundCycles[0].interestCapitalized, 0);
+    assert.equal(prinRedM.compoundCycles[0].principalAfter, 80000);
+    assert.equal(prinRedM.compoundCycles[1].interestEarned, 9600);
+    assert.equal(prinRedM.shadowCheck.matched, true);
+    assert.equal(shadowCalculateLoan(prinReducedLoan, '2027-01-01').totalDue, prinRedM.totalDue);
+
+    // 4) Partial interest paid -> only remaining unpaid interest compounded
+    const partialLoan = reconcileLoanTimeline(
+      makeLoan({
+        ...baseSpec,
+        id: 'comp_partial',
+        payments: [
+          {
+            id: 'p_part',
+            loanId: 'comp_partial',
+            paymentDate: '2026-05-01',
+            amount: 5000,
+            allocation: 'interest-first',
+            interestDeducted: 0,
+            principalDeducted: 0,
+            createdAt: '2026-05-01T00:00:00Z',
+          },
+        ],
+      })
+    );
+    const partialM = calculateLoanMetrics(partialLoan, '2026-07-02');
+    assert.equal(partialM.compoundCycles[0].settlementOutcome, 'compounded_partial');
+    assert.equal(partialM.compoundCycles[0].interestCapitalized, 7000);
+    assert.equal(partialM.compoundCycles[0].principalAfter, 107000);
+    assert.equal(partialM.shadowCheck.matched, true);
+    assert.equal(shadowCalculateLoan(partialLoan, '2026-07-02').totalDue, partialM.totalDue);
+
+    // 5) Mixed party (1 Simple + 1 Compound): Simple stays strictly untagged, edit preserves Compound + frequency
+    clearInterestLoansForTests();
+    const store = new Map<string, string>();
+    const mockStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+    };
+    (globalThis as unknown as { window?: { localStorage: unknown; dispatchEvent: () => void }; CustomEvent?: unknown }).window = {
+      localStorage: mockStorage,
+      dispatchEvent: () => {},
+    };
+    (globalThis as unknown as { CustomEvent?: unknown }).CustomEvent = class {
+      constructor(public type: string) {}
+    };
+
+    try {
+      const biz = 'biz_mixed_comp';
+      recordPartyGaveOrGotEntry({
+        businessId: biz,
+        personName: 'Mixed Person',
+        entrySide: 'gave',
+        amount: 50000,
+        date: '2026-01-01',
+        ratePct: 2,
+        ratePeriod: 'month',
+        dayCountConvention: 'mahajani_30',
+        interestType: 'simple',
+      });
+      recordPartyGaveOrGotEntry({
+        businessId: biz,
+        personName: 'Mixed Person',
+        entrySide: 'gave',
+        amount: 100000,
+        date: '2026-01-01',
+        ratePct: 2,
+        ratePeriod: 'month',
+        dayCountConvention: 'mahajani_30',
+        interestType: 'compound',
+        compoundFrequency: 'half-yearly',
+      });
+
+      const loansAfterAdd = loadInterestLoans();
+      assert.equal(loansAfterAdd.length, 2);
+      const grp = groupLoansByPerson(loansAfterAdd, '2026-07-02')[0];
+      assert.equal(grp.hasAnyCompoundLoan, true);
+      assert.equal(grp.allLoansCompound, false);
+      assert.equal(grp.latestCompoundEvent?.date, '2026-07-01');
+
+      const entries = buildPartyPassbookEntries(loansAfterAdd, '2026-07-02');
+      const simpleStart = entries.find((e) => e.type === 'loan_start' && e.amount === 50000)!;
+      const compStart = entries.find((e) => e.type === 'loan_start' && e.amount === 100000)!;
+      assert.equal(simpleStart.interestType, 'simple');
+      assert.equal(compStart.interestType, 'compound');
+      assert.equal(compStart.compoundFrequency, 'half-yearly');
+
+      // Only 1 compound_auto entry for 2026-07-01 (NOT emitted for the simple loan)
+      const autoEntries = entries.filter((e) => e.type === 'compound_auto');
+      assert.equal(autoEntries.length, 1);
+      assert.equal(autoEntries[0].loanNumber, compStart.loanNumber);
+
+      // Edit amount of compound entry -> must preserve compound + half-yearly (Bug A fix)
+      const modRes = modifyPartyPassbookEntry(compStart, {
+        amount: 200000,
+        date: '2026-01-01',
+        ratePct: 2,
+        ratePeriod: 'month',
+        dayCountConvention: 'mahajani_30',
+        interestType: 'compound',
+        compoundFrequency: 'half-yearly',
+      });
+      assert.equal(modRes.success, true);
+
+      const postModLoans = loadInterestLoans();
+      const postCompLoan = postModLoans.find((l) => l.interestType === 'compound')!;
+      assert.ok(postCompLoan);
+      assert.equal(postCompLoan.khataType, 'compound');
+      assert.equal(postCompLoan.compoundFrequency, 'half-yearly');
+      const postAuto = buildPartyPassbookEntries(postModLoans, '2026-07-02').find(
+        (e) => e.type === 'compound_auto'
+      )!;
+      assert.equal(postAuto.amount, 24000);
     } finally {
       clearInterestLoansForTests();
       delete (globalThis as unknown as { window?: unknown }).window;

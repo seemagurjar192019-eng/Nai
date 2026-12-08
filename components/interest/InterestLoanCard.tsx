@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   Calendar,
@@ -26,6 +27,7 @@ import {
 import {
   formatSaikdaRate,
   getCompoundFrequencyLabel,
+  getDayCountRuleLabel,
   getKhataTypeLabel,
   type InstallmentStatus,
   type InterestLoan,
@@ -127,30 +129,50 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
     }
   };
 
-  const ruleTags: string[] = [];
-  if (loan.dayCountConvention === 'mahajani_30') {
-    ruleTags.push(hi ? 'महाजनी 30 दिन' : 'Mahajani 30d');
-  }
+  const ruleMetaParts: string[] = [getDayCountRuleLabel(loan.dayCountConvention, hi)];
   if (loan.includeStartDay) {
-    ruleTags.push(hi ? 'शुरू दिन शामिल' : 'Start-day incl.');
+    ruleMetaParts.push(hi ? 'शुरू दिन शामिल' : 'Start-day incl.');
   }
   if (loan.includeEndDay) {
-    ruleTags.push(hi ? 'अंतिम दिन शामिल' : 'End-day incl.');
+    ruleMetaParts.push(hi ? 'अंतिम दिन शामिल' : 'End-day incl.');
   }
   if (loan.minimumInterestDays && loan.minimumInterestDays > 0) {
-    ruleTags.push(
+    ruleMetaParts.push(
       hi ? `न्यूनतम ${loan.minimumInterestDays} दिन` : `Min ${loan.minimumInterestDays}d`
     );
   }
   if (loan.roundingMode === 'nearest_rupee') {
-    ruleTags.push(hi ? '₹1 राउंडिंग' : '₹1 Rounding');
+    ruleMetaParts.push(hi ? '₹1 राउंडिंग' : 'Nearest ₹1');
   }
+
+  const completedCompoundCycles = metrics.compoundCycles.filter((c) => c.isCompleted);
+  const latestCompletedCycle =
+    completedCompoundCycles.length > 0
+      ? completedCompoundCycles[completedCompoundCycles.length - 1]
+      : undefined;
 
   return (
     <div className="rounded-[22px] ios27-ceramic-tile p-4 space-y-3 font-tabular">
+      {!metrics.shadowCheck.matched && (
+        <div
+          role="alert"
+          className="rounded-xl bg-[var(--credit-tint)] border border-[var(--credit-red)] px-3 py-2 text-[11px] text-[var(--credit-red)] font-bold flex items-start gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <span className="block">Calculation mismatch, do not trust this number</span>
+            {metrics.shadowCheck.diffDetails && (
+              <span className="block font-normal opacity-90 text-[10px] mt-0.5 break-words">
+                {metrics.shadowCheck.diffDetails}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
             <span className="font-bold text-[var(--ink)]">
               {hi ? `खाता #${index + 1}` : `Loan #${index + 1}`}
             </span>
@@ -162,69 +184,75 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
             >
               {isGiven ? (hi ? 'दिया' : 'Lent') : hi ? 'लिया' : 'Borrowed'}
             </span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]">
-              {getKhataTypeLabel(metrics.khataType, hi)}
-            </span>
+            <span className="text-[var(--ink-muted)]">·</span>
             {metrics.activeInterestType === 'compound' ? (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/30">
-                🔄 {hi ? 'चक्रवृद्धि' : 'Compound'}
+              <span className="font-bold text-amber-700 dark:text-amber-300">
+                {hi ? 'चक्रवृद्धि' : 'Compound'}
               </span>
-            ) : metrics.khataType !== 'no_interest' ? (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]">
-                {hi ? 'साधारण' : 'Simple'}
+            ) : (
+              <span className="font-medium text-[var(--ink-muted)]">
+                {getKhataTypeLabel(metrics.khataType, hi)}
               </span>
-            ) : null}
+            )}
             {metrics.isPausedNow && !metrics.isSettled && (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--alert-tint)] text-[var(--alert-amber)]">
-                {hi ? 'रुका हुआ' : 'Paused'}
+              <span className="font-semibold text-[var(--alert-amber)]">
+                · {hi ? 'रुका हुआ' : 'Paused'}
               </span>
             )}
             {metrics.isOverdue && (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--credit-tint)] text-[var(--credit-red)]">
-                {copy.overdue}
+              <span className="font-semibold text-[var(--credit-red)]">
+                · {copy.overdue}
               </span>
             )}
             {metrics.isSettled && (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--debit-tint)] text-[var(--debit-green)]">
-                {copy.settled}
+              <span className="font-semibold text-[var(--debit-green)]">
+                · {copy.settled}
               </span>
             )}
           </div>
 
-          <p className="text-[11px] text-[var(--ink-muted)] leading-snug">
-            {hi ? 'शुरू:' : 'Started'} {loan.startDate} ·{' '}
+          <p className="text-[11px] text-[var(--ink-muted)] leading-snug truncate">
+            {loan.startDate} ·{' '}
             <span className="font-semibold text-[var(--ink)]">
               {hi ? metrics.humanDurationHi : metrics.humanDurationEn}
             </span>{' '}
             ({metrics.daysElapsed}
-            {hi ? ' दिन' : 'd'})
+            {hi ? ' दि' : 'd'})
           </p>
 
-          <p className="text-[11px] text-[var(--ink-muted)]">
+          <p className="text-[11px] text-[var(--ink-muted)] leading-snug truncate">
             {metrics.khataType === 'no_interest'
-              ? hi
-                ? '0% · बिना ब्याज खाता'
-                : '0% · No-Interest Account'
+              ? `${hi ? '0% · बिना ब्याज' : '0% Free'} · ${ruleMetaParts.join(' · ')}`
               : `${formatSaikdaRate(metrics.activeRatePct, metrics.activeRatePeriod, hi)} · ${
                   metrics.activeInterestType === 'compound'
                     ? getCompoundFrequencyLabel(metrics.activeCompoundFrequency, hi)
-                    : hi
-                      ? 'साधारण ब्याज'
-                      : 'Simple Interest'
+                    : ruleMetaParts.join(' · ')
                 }`}
           </p>
 
-          {ruleTags.length > 0 && (
-            <div className="flex flex-wrap gap-1 pt-0.5">
-              {ruleTags.map((tag) => (
-                <span
-                  key={tag}
-                  className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)]"
-                >
-                  {tag}
-                </span>
-              ))}
-            </div>
+          {(metrics.activeInterestType === 'compound' || latestCompletedCycle) && (
+            <p className="text-[11px] text-amber-800 dark:text-amber-300 font-medium leading-snug">
+              {latestCompletedCycle
+                ? latestCompletedCycle.interestCapitalized > 0
+                  ? hi
+                    ? `अंतिम चक्रवृद्धि ${latestCompletedCycle.endDate}: +${formatExactINR(latestCompletedCycle.interestCapitalized)}`
+                    : `Last compounded ${latestCompletedCycle.endDate}: +${formatExactINR(latestCompletedCycle.interestCapitalized)}`
+                  : hi
+                    ? `चक्र #${latestCompletedCycle.cycleIndex} (${latestCompletedCycle.endDate}): समय पर चुकता (₹0 जुड़ा)`
+                    : `Cycle #${latestCompletedCycle.cycleIndex} (${latestCompletedCycle.endDate}): Paid on time (₹0 compounded)`
+                : hi
+                  ? `चक्रवृद्धि नियम: ${getCompoundFrequencyLabel(metrics.activeCompoundFrequency, true)}`
+                  : `Compounding: ${getCompoundFrequencyLabel(metrics.activeCompoundFrequency, false)}`}
+              {metrics.nextCompoundDate && !metrics.isSettled
+                ? ` · ${hi ? 'अगला:' : 'Next:'} ${metrics.nextCompoundDate}`
+                : ''}
+            </p>
+          )}
+
+          {metrics.activeInterestType === 'compound' && ruleMetaParts.length > 0 && (
+            <p className="text-[10px] text-[var(--ink-muted)] truncate">
+              {ruleMetaParts.join(' · ')}
+            </p>
           )}
 
           {loan.note && (
@@ -232,19 +260,15 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
           )}
 
           {loan.girviCollateral && (
-            <div className="mt-1.5 p-2 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <span className="font-bold text-[var(--ink)] block">
-                  {hi ? 'गिरवी:' : 'Collateral:'} {loan.girviCollateral.description}
-                </span>
-                <span className="text-[10px] text-[var(--ink-muted)]">
-                  {loan.girviCollateral.weightGrams ? `${loan.girviCollateral.weightGrams}g` : ''}
-                  {loan.girviCollateral.estimatedValue
-                    ? ` · ${formatExactINR(loan.girviCollateral.estimatedValue)}`
-                    : ''}
-                </span>
-              </div>
-            </div>
+            <p className="text-[11px] text-[var(--ink-muted)] pt-0.5 truncate">
+              <span className="font-semibold text-[var(--ink)]">
+                {hi ? 'गिरवी:' : 'Collateral:'} {loan.girviCollateral.description}
+              </span>
+              {loan.girviCollateral.weightGrams ? ` · ${loan.girviCollateral.weightGrams}g` : ''}
+              {loan.girviCollateral.estimatedValue
+                ? ` · ${formatExactINR(loan.girviCollateral.estimatedValue)}`
+                : ''}
+            </p>
           )}
         </div>
 
@@ -288,17 +312,17 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
         </div>
       </div>
 
-      {/* 3-Metric Row */}
-      <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-2.5 text-xs">
-        <div className="min-w-0">
+      {/* Hairline 3-Metric Strip (Zero Box Nesting) */}
+      <div className="grid grid-cols-3 divide-x divide-[var(--glass-border)] border-y border-[var(--glass-border)] py-2.5 text-xs">
+        <div className="min-w-0 pr-2">
           <span className="text-[10px] text-[var(--ink-muted)] block">
             {hi ? 'मूलधन' : 'Principal'}
           </span>
-          <span className="font-bold text-[var(--ink)] truncate block">
+          <span className="font-bold text-[var(--ink)] truncate block mt-0.5">
             {formatExactINR(metrics.currentPrincipal)}
           </span>
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0 px-2">
           <span className="text-[10px] text-[var(--ink-muted)] block">
             {isGiven
               ? hi
@@ -309,7 +333,7 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
                 : 'Interest Owe'}
           </span>
           <span
-            className={`font-bold truncate block ${
+            className={`font-bold truncate block mt-0.5 ${
               metrics.khataType === 'no_interest'
                 ? 'text-[var(--ink-muted)]'
                 : isGiven
@@ -322,12 +346,12 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
               : `${isGiven ? '+' : '-'}${formatExactINR(metrics.netInterestDue)}`}
           </span>
         </div>
-        <div className="min-w-0 text-right">
+        <div className="min-w-0 pl-2 text-right">
           <span className="text-[10px] text-[var(--ink-muted)] block">
             {isGiven ? (hi ? 'कुल लेना' : 'Total Get') : hi ? 'कुल देना' : 'Total Owe'}
           </span>
           <span
-            className={`font-extrabold truncate block ${
+            className={`font-extrabold truncate block mt-0.5 ${
               metrics.isSettled
                 ? 'text-[var(--ink)]'
                 : isGiven
@@ -340,9 +364,26 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
         </div>
       </div>
 
+      {Math.abs(metrics.roundingAdjustment) >= 0.005 && (
+        <div className="flex items-center justify-between text-[10px] text-[var(--ink-muted)] px-1">
+          <span>{hi ? '₹1 राउंडिंग अंतर' : 'Rounding Difference (Nearest ₹1)'}</span>
+          <span className="font-semibold text-[var(--ink)]">
+            {metrics.roundingAdjustment >= 0 ? '+' : '-'}
+            {formatExactINR(Math.abs(metrics.roundingAdjustment))}
+          </span>
+        </div>
+      )}
+
+      {metrics.totalOverpayment > 0 && (
+        <div className="flex items-center justify-between text-[10px] text-[var(--alert-amber)] font-semibold px-1">
+          <span>{hi ? 'अतिरिक्त भुगतान (Overpayment)' : 'Overpayment excess'}</span>
+          <span>{formatExactINR(metrics.totalOverpayment)}</span>
+        </div>
+      )}
+
       {/* Installment (EMI) Schedule Drawer */}
       {emiSummary && (
-        <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-3 space-y-2">
+        <div className="border-t border-[var(--glass-border)] pt-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
@@ -419,6 +460,11 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
                       <span className="font-bold text-[var(--ink)] block">
                         {formatExactINR(item.expectedAmount)}
                       </span>
+                      {(item.principalComponent > 0 || item.interestComponent > 0) && (
+                        <span className="text-[10px] text-[var(--ink-muted)] block">
+                          P: {formatExactINR(item.principalComponent)} + I: {formatExactINR(item.interestComponent)}
+                        </span>
+                      )}
                       {item.paidAmount > 0 && item.remainingAmount > 0 && (
                         <span className="text-[10px] text-[var(--ink-muted)] block">
                           {hi ? 'बाकी:' : 'Left:'} {formatExactINR(item.remainingAmount)}
@@ -460,44 +506,49 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
                   key={`${sl.fromDate}-${sl.toDate}-${sIdx}`}
                   className="flex items-center justify-between gap-2 text-[11px] text-[var(--ink-muted)]"
                 >
-                  <div className="min-w-0 pr-2">
-                    <span className="text-[var(--ink)] font-medium">
-                      {sl.fromDate} → {sl.toDate}
-                    </span>{' '}
-                    <span>
-                      ({sl.days}
-                      {hi ? ' दिन' : 'd'})
-                    </span>
-                    <div className="text-[10px]">
-                      {sl.isPaused
-                        ? hi
-                          ? 'ब्याज रुका (₹0/दिन)'
-                          : 'Paused (₹0/day)'
-                        : `${hi ? 'आधार' : 'Base'} ${formatExactINR(
-                            sl.compoundedBase ?? sl.principal
-                          )} @ ${sl.ratePct}%/${
-                            hi ? (sl.ratePeriod === 'month' ? 'माह' : 'साल') : sl.ratePeriod
-                          }`}
+                    <div className="min-w-0 pr-2">
+                      <span className="text-[var(--ink)] font-medium">
+                        {sl.fromDate} → {sl.toDate}
+                      </span>{' '}
+                      <span>
+                        ({sl.timeFractionLabel || `${sl.days}${hi ? ' दिन' : 'd'}`})
+                      </span>
+                      <div className="text-[10px]">
+                        {sl.isPaused
+                          ? hi
+                            ? 'ब्याज रुका (₹0/दिन)'
+                            : 'Paused (₹0/day)'
+                          : sl.formulaText ||
+                            `${hi ? 'आधार' : 'Base'} ${formatExactINR(
+                              sl.compoundedBase ?? sl.principal
+                            )} @ ${sl.ratePct}%/${
+                              hi ? (sl.ratePeriod === 'month' ? 'माह' : 'साल') : sl.ratePeriod
+                            }`}
+                      </div>
                     </div>
+                    <span
+                      className={`font-semibold shrink-0 ${
+                        sl.isPaused
+                          ? 'text-[var(--alert-amber)]'
+                          : isGiven
+                            ? 'text-[var(--debit-green)]'
+                            : 'text-[var(--credit-red)]'
+                      }`}
+                    >
+                      {isGiven ? '+' : '-'}
+                      {formatExactINR(sl.interestAccrued)}
+                    </span>
                   </div>
-                  <span
-                    className={`font-semibold shrink-0 ${
-                      sl.isPaused
-                        ? 'text-[var(--alert-amber)]'
-                        : isGiven
-                          ? 'text-[var(--debit-green)]'
-                          : 'text-[var(--credit-red)]'
-                    }`}
-                  >
-                    {isGiven ? '+' : '-'}
-                    {formatExactINR(sl.interestAccrued)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+      {/* Proof Equation Line */}
+      <p className="border-t border-[var(--glass-border)]/70 pt-2 text-[10px] text-[var(--ink-muted)] font-tabular break-words leading-relaxed">
+        {metrics.proofEquation}
+      </p>
 
       {/* Active Loan Controls OR Settled Loan No-Dues / Re-open Strip */}
       {!metrics.isSettled ? (

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from 'react';
 import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowLeft,
   ArrowUpRight,
@@ -24,6 +25,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
+import { previewPaymentAllocation } from '@/lib/calcEngine';
 import {
   addDaysToIso,
   addLoanPrincipal,
@@ -44,6 +46,8 @@ import {
   generateInterestWhatsAppText,
   generateNoDuesCertificateText,
   generatePersonCombinedWhatsAppText,
+  getCompoundFrequencyLabel,
+  getDayCountRuleLabel,
   getKhataTypeLabel,
   getMonthlyEquivalentRate,
   getPortfolioDueReminders,
@@ -107,6 +111,7 @@ import { OdometerNumber } from '../motion/OdometerNumber';
 import { SmoothListContainer, SmoothListItem } from '../motion/SmoothListContainer';
 import { SwipeActionRow } from '../motion/SwipeActionRow';
 import { InterestCalculationSheet } from './InterestCalculationSheet';
+import { InterestLoanCard } from './InterestLoanCard';
 import {
   InterestModals,
   type EditRulesFormState,
@@ -222,8 +227,15 @@ export const InterestView: React.FC<InterestViewProps> = ({
     useState<InterestRatePeriod>('month');
   const [youGaveGotDayConv, setYouGaveGotDayConv] =
     useState<DayCountConvention>('mahajani_30');
+  const [youGaveGotInterestType, setYouGaveGotInterestType] =
+    useState<InterestType>('simple');
+  const [youGaveGotCompoundFreq, setYouGaveGotCompoundFreq] =
+    useState<CompoundFrequency>('half-yearly');
   const [youGaveGotNote, setYouGaveGotNote] = useState('');
   const [editingPassbookEntry, setEditingPassbookEntry] = useState<PartyPassbookEntry | null>(null);
+  const [showPassbookLoanCards, setShowPassbookLoanCards] = useState(false);
+  const [expandedLoanSlicesMap, setExpandedLoanSlicesMap] = useState<Record<string, boolean>>({});
+  const [expandedLoanToolsMap, setExpandedLoanToolsMap] = useState<Record<string, boolean>>({});
   const [deleteTargetLoan, setDeleteTargetLoan] = useState<InterestLoan | null>(null);
   const [reverseTarget, setReverseTarget] = useState<{
     entry: ReturnType<typeof buildPartyPassbookEntries>[number];
@@ -370,6 +382,22 @@ export const InterestView: React.FC<InterestViewProps> = ({
     [fyLoans, portfolioEvalDate]
   );
 
+  const portfolioShadowMismatches = useMemo(() => {
+    const issues: string[] = [];
+    for (const g of personGroups) {
+      if (g.shadowMismatchCount > 0) {
+        issues.push(...g.shadowMismatchDetails);
+      }
+    }
+    return issues;
+  }, [personGroups]);
+
+  useEffect(() => {
+    if (portfolioShadowMismatches.length > 0) {
+      console.error('[calcEngine shadow check mismatch]', portfolioShadowMismatches);
+    }
+  }, [portfolioShadowMismatches]);
+
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const filtered = personGroups.filter((group) => {
@@ -451,32 +479,15 @@ export const InterestView: React.FC<InterestViewProps> = ({
   }, [actionLoan, paymentDate]);
 
   const paymentPreview = useMemo(() => {
-    if (!actionLoan || !actionLoanMetrics) return null;
+    if (!actionLoan) return null;
     const amt = Math.max(0, parseFloat(paymentAmount) || 0);
-    let interestCut = 0;
-    let principalCut = 0;
-
-    if (actionLoanMetrics.khataType === 'no_interest') {
-      principalCut = Math.min(amt, actionLoanMetrics.currentPrincipal);
-    } else if (paymentAllocation === 'interest-first') {
-      interestCut = Math.min(amt, actionLoanMetrics.netInterestDue);
-      principalCut = Math.min(amt - interestCut, actionLoanMetrics.currentPrincipal);
-    } else if (paymentAllocation === 'principal-only') {
-      principalCut = Math.min(amt, actionLoanMetrics.currentPrincipal);
-    } else if (paymentAllocation === 'interest-only') {
-      interestCut = Math.min(amt, actionLoanMetrics.netInterestDue);
-    }
-
-    const remDue = Math.max(
-      0,
-      Math.round((actionLoanMetrics.totalDue - interestCut - principalCut) * 100) / 100
-    );
-    return {
-      interestCut: Math.round(interestCut * 100) / 100,
-      principalCut: Math.round(principalCut * 100) / 100,
-      remDue,
-    };
-  }, [actionLoan, actionLoanMetrics, paymentAmount, paymentAllocation]);
+    return previewPaymentAllocation({
+      loan: actionLoan,
+      paymentAmount: amt,
+      allocation: paymentAllocation,
+      paymentDate: paymentDate || getTodayIso(),
+    });
+  }, [actionLoan, paymentAmount, paymentAllocation, paymentDate]);
 
   const youGaveGotPreview = useMemo(() => {
     if (!selectedGroup || !youGaveGotSide) return null;
@@ -496,6 +507,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
         ratePct: canEditRate ? rateNum : undefined,
         ratePeriod: canEditRate ? youGaveGotRatePeriod : undefined,
         dayCountConvention: canEditRate ? youGaveGotDayConv : undefined,
+        interestType: canEditRate ? youGaveGotInterestType : undefined,
+        compoundFrequency:
+          canEditRate && youGaveGotInterestType === 'compound' ? youGaveGotCompoundFreq : undefined,
         note: youGaveGotNote.trim() || undefined,
       });
       if (!editRes.success) return null;
@@ -529,6 +543,11 @@ export const InterestView: React.FC<InterestViewProps> = ({
       ratePct: youGaveGotSide === 'gave' ? rateNum : undefined,
       ratePeriod: youGaveGotRatePeriod,
       dayCountConvention: youGaveGotDayConv,
+      interestType: youGaveGotSide === 'gave' ? youGaveGotInterestType : undefined,
+      compoundFrequency:
+        youGaveGotSide === 'gave' && youGaveGotInterestType === 'compound'
+          ? youGaveGotCompoundFreq
+          : undefined,
     });
     const projectedGroup = groupLoansByPerson(res.nextLoans, refDate)[0];
     const projectedNetBalance =
@@ -554,6 +573,8 @@ export const InterestView: React.FC<InterestViewProps> = ({
     youGaveGotRatePct,
     youGaveGotRatePeriod,
     youGaveGotDayConv,
+    youGaveGotInterestType,
+    youGaveGotCompoundFreq,
     youGaveGotNote,
     editingPassbookEntry,
     passbookAsOfDate,
@@ -566,12 +587,14 @@ export const InterestView: React.FC<InterestViewProps> = ({
     setPassbookAsOfDate(portfolioAsOfDate || getTodayIso());
     setShowPassbookAsOfBar(false);
     setIncludeReversedPassbook(false);
+    setShowPassbookLoanCards(false);
   };
 
   const openYouGaveGotSheet = (side: 'gave' | 'got') => {
     if (!selectedGroup) return;
     haptics.tap();
     const leadLoan = selectedGroup.loans[0]?.loan;
+    const leadMetrics = leadLoan ? calculateLoanMetrics(leadLoan) : null;
     setEditingPassbookEntry(null);
     setYouGaveGotSide(side);
     setYouGaveGotAmount('');
@@ -582,6 +605,10 @@ export const InterestView: React.FC<InterestViewProps> = ({
     setYouGaveGotRatePct(leadLoan ? String(leadLoan.ratePct) : '2');
     setYouGaveGotRatePeriod(leadLoan?.ratePeriod || 'month');
     setYouGaveGotDayConv(leadLoan?.dayCountConvention || 'mahajani_30');
+    setYouGaveGotInterestType(leadMetrics?.activeInterestType || leadLoan?.interestType || 'simple');
+    setYouGaveGotCompoundFreq(
+      leadMetrics?.activeCompoundFrequency || leadLoan?.compoundFrequency || 'half-yearly'
+    );
     setYouGaveGotNote('');
   };
 
@@ -590,6 +617,14 @@ export const InterestView: React.FC<InterestViewProps> = ({
     haptics.tap();
     const leadLoan =
       selectedGroup.loans.find((x) => x.loan.id === entry.loanId)?.loan || selectedGroup.loans[0]?.loan;
+    const leadMetrics = leadLoan ? calculateLoanMetrics(leadLoan) : null;
+    const resolvedIntType =
+      entry.interestType || leadMetrics?.activeInterestType || leadLoan?.interestType || 'simple';
+    const resolvedCompFreq =
+      entry.compoundFrequency ||
+      leadMetrics?.activeCompoundFrequency ||
+      leadLoan?.compoundFrequency ||
+      'half-yearly';
     setEditingPassbookEntry(entry);
     setYouGaveGotSide(entry.entrySide === 'got' ? 'got' : 'gave');
     setYouGaveGotAmount(String(entry.amount));
@@ -602,6 +637,8 @@ export const InterestView: React.FC<InterestViewProps> = ({
     );
     setYouGaveGotRatePeriod(entry.ratePeriod || leadLoan?.ratePeriod || 'month');
     setYouGaveGotDayConv(entry.dayCountConvention || leadLoan?.dayCountConvention || 'mahajani_30');
+    setYouGaveGotInterestType(resolvedIntType);
+    setYouGaveGotCompoundFreq(resolvedCompFreq);
     setYouGaveGotNote(entry.note || '');
   };
 
@@ -979,6 +1016,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
         ratePct: canEditRate ? rateNum : undefined,
         ratePeriod: canEditRate ? youGaveGotRatePeriod : undefined,
         dayCountConvention: canEditRate ? youGaveGotDayConv : undefined,
+        interestType: canEditRate ? youGaveGotInterestType : undefined,
+        compoundFrequency:
+          canEditRate && youGaveGotInterestType === 'compound' ? youGaveGotCompoundFreq : undefined,
         note: youGaveGotNote.trim(),
       });
       if (!editRes.success) {
@@ -1013,6 +1053,11 @@ export const InterestView: React.FC<InterestViewProps> = ({
       ratePct: rateNum,
       ratePeriod: youGaveGotRatePeriod,
       dayCountConvention: youGaveGotDayConv,
+      interestType: youGaveGotSide === 'gave' ? youGaveGotInterestType : undefined,
+      compoundFrequency:
+        youGaveGotSide === 'gave' && youGaveGotInterestType === 'compound'
+          ? youGaveGotCompoundFreq
+          : undefined,
       note: youGaveGotNote.trim() || undefined,
     });
     haptics.success();
@@ -1293,6 +1338,8 @@ export const InterestView: React.FC<InterestViewProps> = ({
         return hi ? 'अतिरिक्त मूलधन' : 'Principal Top Up';
       case 'capitalized':
         return hi ? 'ब्याज मूलधन में जुड़ा' : 'Interest Capitalized';
+      case 'compound_auto':
+        return hi ? 'चक्रवृद्धि ब्याज (ऑटो)' : 'Auto Compounded';
       case 'payment':
         return direction === 'given'
           ? hi
@@ -1523,6 +1570,23 @@ export const InterestView: React.FC<InterestViewProps> = ({
             </div>
           )}
 
+          {selectedGroup.shadowMismatchCount > 0 && (
+            <div
+              role="alert"
+              className="rounded-2xl bg-[var(--credit-tint)] border border-[var(--credit-red)] px-3.5 py-2.5 text-xs text-[var(--credit-red)] font-bold flex items-start gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <span className="block">Calculation mismatch, do not trust this number</span>
+                {selectedGroup.shadowMismatchDetails.map((det, idx) => (
+                  <span key={idx} className="block font-normal text-[10px] mt-0.5 break-words opacity-90">
+                    {det}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* ByajKhata-Clarity Passbook Balance Card + See Calculation Proof Trigger */}
           {(() => {
             const netDueSigned = selectedGroup.netDue;
@@ -1577,7 +1641,6 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   >
                     <OdometerNumber
                       value={Math.abs(netDueSigned)}
-                      compact={Math.abs(netDueSigned) >= 10000000}
                       exact
                     />
                   </span>
@@ -1639,6 +1702,36 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   </div>
                 </div>
 
+                {Math.abs(selectedGroup.roundingAdjustment) >= 0.005 && (
+                  <div className="flex items-center justify-between text-[10px] text-[var(--ink-muted)] pt-1 border-t border-[var(--glass-border)]/60">
+                    <span>{hi ? '₹1 राउंडिंग अंतर' : 'Rounding Difference (Nearest ₹1)'}</span>
+                    <span className="font-semibold text-[var(--ink)]">
+                      {selectedGroup.roundingAdjustment >= 0 ? '+' : '-'}
+                      {formatExactINR(Math.abs(selectedGroup.roundingAdjustment))}
+                    </span>
+                  </div>
+                )}
+
+                {selectedGroup.totalOverpayment > 0 && (
+                  <div className="flex items-center justify-between text-[10px] text-[var(--alert-amber)] font-semibold">
+                    <span>{hi ? 'अतिरिक्त भुगतान (Overpayment)' : 'Overpayment excess'}</span>
+                    <span>{formatExactINR(selectedGroup.totalOverpayment)}</span>
+                  </div>
+                )}
+
+                {selectedGroup.nextCompoundDate && (
+                  <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 pt-1 border-t border-[var(--glass-border)]/60">
+                    {hi
+                      ? `अगली चक्रवृद्धि तारीख: ${selectedGroup.nextCompoundDate}`
+                      : `Next compounding rollover: ${selectedGroup.nextCompoundDate}`}
+                  </p>
+                )}
+
+                {/* Proof Line */}
+                <p className="text-[10px] text-[var(--ink-muted)] pt-1 border-t border-[var(--glass-border)]/60 break-words">
+                  {selectedGroup.proofEquation}
+                </p>
+
                 {/* Compact Proofsheet & Utility Row */}
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--glass-border)]">
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -1646,19 +1739,22 @@ export const InterestView: React.FC<InterestViewProps> = ({
                       <button
                         type="button"
                         onClick={() => openEditRulesModal(selectedGroup.loans[0].loan)}
-                        className="min-h-[34px] px-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)] hover:text-[var(--ink)] font-semibold text-[11px] inline-flex items-center gap-1.5 active:scale-95 transition truncate"
+                        className="min-h-[34px] text-[var(--ink-muted)] hover:text-[var(--ink)] font-semibold text-[11px] inline-flex items-center gap-1 active:scale-95 transition truncate"
                         title={hi ? 'ब्याज दर व नियम बदलें' : 'Change Rate & Rules'}
                       >
-                        <span>
-                          {formatCleanRateLabel(
-                            selectedGroup.loans[0].loan.ratePct,
-                            selectedGroup.loans[0].loan.ratePeriod,
-                            hi
-                          )}
-                          {' · '}
-                          {selectedGroup.loans[0].loan.dayCountConvention === 'mahajani_30'
-                            ? hi ? 'महाजनी 30' : '30d/mo'
-                            : hi ? 'कैलेंडर' : 'Calendar'}
+                        <span className="truncate underline decoration-dotted underline-offset-2">
+                          {selectedGroup.hasMixedRates
+                            ? hi
+                              ? selectedGroup.rateSummaryLabelHi
+                              : selectedGroup.rateSummaryLabelEn
+                            : `${formatCleanRateLabel(
+                                selectedGroup.loans[0].loan.ratePct,
+                                selectedGroup.loans[0].loan.ratePeriod,
+                                hi
+                              )} · ${getDayCountRuleLabel(
+                                selectedGroup.loans[0].loan.dayCountConvention,
+                                hi
+                              )}`}
                         </span>
                       </button>
                     )}
@@ -1783,7 +1879,121 @@ export const InterestView: React.FC<InterestViewProps> = ({
                       {passbookEntries.map((entry) => {
                         const isGave = entry.entrySide === 'gave';
                         const isGot = entry.entrySide === 'got';
+                        const isCompoundAuto = entry.type === 'compound_auto';
                         const daysBadge = `${entry.durationDaysToRef ?? 0}${hi ? 'दि' : 'D'}`;
+
+                        if (isCompoundAuto) {
+                          const meta = entry.compoundCycleMeta;
+                          const outcomeLabel =
+                            meta?.settlementOutcome === 'paid_on_time'
+                              ? hi
+                                ? 'समय पर ब्याज जमा · ₹0 जुड़ा'
+                                : 'Paid on time · ₹0 compounded'
+                              : meta?.settlementOutcome === 'principal_reduced'
+                                ? hi
+                                  ? 'ब्याज + मूलधन जमा · ₹0 जुड़ा'
+                                  : 'Interest + Principal paid · ₹0'
+                                : meta?.settlementOutcome === 'compounded_partial'
+                                  ? hi
+                                    ? 'आंशिक भुगतान · शेष ब्याज जुड़ा'
+                                    : 'Partial paid · Remainder compounded'
+                                  : hi
+                                    ? 'चक्रवृद्धि पर पूरा ब्याज जुड़ा'
+                                    : 'Unpaid · Full interest compounded';
+
+                          const freqTxt = entry.compoundFrequency
+                            ? getCompoundFrequencyLabel(entry.compoundFrequency, hi)
+                            : '';
+
+                          const showOnGaveSide = entry.direction === 'given';
+
+                          return (
+                            <div
+                              key={entry.id}
+                              className="grid grid-cols-[1.28fr_1fr_1fr] items-stretch bg-amber-500/[0.06]"
+                            >
+                              <div className="px-3 py-2.5 min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-xs font-bold text-[var(--ink)]">
+                                    {entry.date}
+                                  </span>
+                                  <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                    · {hi ? `चक्र #${meta?.cycleIndex || 1}` : `Cycle #${meta?.cycleIndex || 1}`}
+                                  </span>
+                                </div>
+                                <p className="text-[10px] font-bold text-amber-800 dark:text-amber-200 truncate">
+                                  #{entry.loanNumber} · {hi ? 'चक्रवृद्धि' : 'Compound'}
+                                  {freqTxt ? ` (${freqTxt})` : ''}
+                                </p>
+                                <p className="text-[10px] font-semibold text-[var(--ink-muted)] leading-snug">
+                                  {outcomeLabel}
+                                </p>
+                                {meta && (
+                                  <p className="text-[10px] text-[var(--ink-muted)] truncate">
+                                    {hi ? 'आधार:' : 'Base:'} {formatExactINR(meta.principalBefore)} →{' '}
+                                    <span className="font-bold text-[var(--ink)]">
+                                      {formatExactINR(meta.principalAfter)}
+                                    </span>
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="px-2.5 py-2.5 text-right border-l border-[var(--glass-border)] bg-[var(--credit-tint)]/25 flex flex-col justify-center">
+                                {showOnGaveSide ? (
+                                  <>
+                                    <span
+                                      className={`text-xs font-extrabold block ${
+                                        entry.amount > 0
+                                          ? 'text-amber-700 dark:text-amber-300'
+                                          : 'text-[var(--debit-green)]'
+                                      }`}
+                                    >
+                                      {entry.amount > 0 ? `+${formatExactINR(entry.amount)}` : '₹0'}
+                                    </span>
+                                    <span className="text-[10px] text-[var(--ink-muted)] block mt-0.5">
+                                      {entry.amount > 0
+                                        ? hi
+                                          ? 'मूलधन में जुड़ा'
+                                          : 'Into base'
+                                        : hi
+                                          ? 'समय पर जमा'
+                                          : 'Cleared'}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span className="text-xs text-[var(--ink-muted)]/40">—</span>
+                                )}
+                              </div>
+
+                              <div className="px-2.5 py-2.5 text-right border-l border-[var(--glass-border)] bg-[var(--debit-tint)]/25 flex flex-col justify-center">
+                                {!showOnGaveSide ? (
+                                  <>
+                                    <span
+                                      className={`text-xs font-extrabold block ${
+                                        entry.amount > 0
+                                          ? 'text-amber-700 dark:text-amber-300'
+                                          : 'text-[var(--debit-green)]'
+                                      }`}
+                                    >
+                                      {entry.amount > 0 ? `+${formatExactINR(entry.amount)}` : '₹0'}
+                                    </span>
+                                    <span className="text-[10px] text-[var(--ink-muted)] block mt-0.5">
+                                      {entry.amount > 0
+                                        ? hi
+                                          ? 'मूलधन में जुड़ा'
+                                          : 'Into base'
+                                        : hi
+                                          ? 'समय पर जमा'
+                                          : 'Cleared'}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span className="text-xs text-[var(--ink-muted)]/40">—</span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        }
 
                         return (
                           <div
@@ -1798,12 +2008,12 @@ export const InterestView: React.FC<InterestViewProps> = ({
                                 <span className="text-xs font-bold text-[var(--ink)]">
                                   {entry.date}
                                 </span>
-                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--surface-subtle)] text-[var(--ink-muted)]">
-                                  {daysBadge}
+                                <span className="text-[10px] font-semibold text-[var(--ink-muted)]">
+                                  · {daysBadge}
                                 </span>
                                 {entry.isReversed && (
-                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--credit-tint)] text-[var(--credit-red)]">
-                                    {hi ? 'रद्द' : 'Rev'}
+                                  <span className="text-[10px] font-bold text-[var(--credit-red)]">
+                                    · {hi ? 'रद्द' : 'Rev'}
                                   </span>
                                 )}
                               </div>
@@ -1816,6 +2026,15 @@ export const InterestView: React.FC<InterestViewProps> = ({
                                         ? ` · ${formatCleanRateLabel(entry.ratePct, entry.ratePeriod, hi)}`
                                         : ''
                                     }`}
+                                {entry.interestType === 'compound' && (
+                                  <span className="text-amber-700 dark:text-amber-300 font-bold">
+                                    {' '}
+                                    · {hi ? 'चक्रवृद्धि' : 'Compound'}
+                                    {entry.compoundFrequency
+                                      ? ` (${getCompoundFrequencyLabel(entry.compoundFrequency, hi)})`
+                                      : ''}
+                                  </span>
+                                )}
                               </p>
 
                               {entry.note && (
@@ -1919,6 +2138,112 @@ export const InterestView: React.FC<InterestViewProps> = ({
               </div>
             );
           })()}
+
+          {/* Collapsible Individual Loan Accounts & Actions Drawer (Strictly Tags Compound Loans Only) */}
+          {selectedGroup.loans.length > 0 && (
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  setShowPassbookLoanCards((v) => !v);
+                }}
+                className="w-full min-h-[44px] rounded-[20px] ios-liquid-glass-regular px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Layers className="w-4 h-4 text-[var(--brand)] shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-[var(--ink)] block truncate">
+                      {hi
+                        ? `खाता नियम व व्यक्तिगत ऋण (${selectedGroup.loans.length})`
+                        : `Loan Accounts & Rules (${selectedGroup.loans.length})`}
+                    </span>
+                    <span className="text-[10px] text-[var(--ink-muted)] block truncate">
+                      {selectedGroup.hasAnyCompoundLoan
+                        ? hi
+                          ? 'चक्रवृद्धि नियम, ब्याज रोक, दर बदलाव व PDF'
+                          : 'Compound schedules, pause, revise rate & documents'
+                        : hi
+                          ? 'ब्याज रोक, दर बदलाव, चुकता व PDF'
+                          : 'Pause interest, revise rate, settle & PDF'}
+                    </span>
+                  </div>
+                </div>
+                {showPassbookLoanCards ? (
+                  <ChevronUp className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
+                )}
+              </button>
+
+              {showPassbookLoanCards && (
+                <div className="space-y-2.5">
+                  {selectedGroup.loans.map(({ loan, metrics }, idx) => (
+                    <InterestLoanCard
+                      key={loan.id}
+                      loan={loan}
+                      metrics={metrics}
+                      index={idx}
+                      hi={hi}
+                      copy={copy}
+                      asOfDate={passbookAsOfDate || todayIso}
+                      expandedSlices={Boolean(expandedLoanSlicesMap[loan.id])}
+                      expandedTools={Boolean(expandedLoanToolsMap[loan.id])}
+                      onToggleSlices={() =>
+                        setExpandedLoanSlicesMap((prev) => ({
+                          ...prev,
+                          [loan.id]: !prev[loan.id],
+                        }))
+                      }
+                      onToggleTools={() =>
+                        setExpandedLoanToolsMap((prev) => ({
+                          ...prev,
+                          [loan.id]: !prev[loan.id],
+                        }))
+                      }
+                      onOpenPayment={openPaymentModal}
+                      onOpenTopUp={openAddPrincipal}
+                      onOpenReviseRate={openReviseRate}
+                      onOpenEditRules={openEditRulesModal}
+                      onOpenPause={openPauseModal}
+                      onOpenSettle={openSettleModal}
+                      onOpenReopen={(target) => setReopenTargetLoan(target)}
+                      onDelete={(target) => setDeleteTargetLoan(target)}
+                      onExportPdf={(target, cardIndex) =>
+                        void handleExportInterestPdf(
+                          [target],
+                          `${target.personName}-loan-${cardIndex + 1}`,
+                          `${target.personName} · Loan #${cardIndex + 1}`
+                        )
+                      }
+                      onShareWhatsApp={(target) =>
+                        shareText(
+                          generateInterestWhatsAppText(
+                            target,
+                            passbookAsOfDate || todayIso,
+                            hi,
+                            { upiId, businessName }
+                          ),
+                          target.personPhone
+                        )
+                      }
+                      onBahiBadli={handleBahiBadli}
+                      onPrintThermal={(target) => void handlePrintThermalReceipt(target)}
+                      onExportPromissory={(target) => void handleExportPromissoryNote(target)}
+                      onExportNotice={(target) => void handleExportLegalNotice(target)}
+                      onExportNoDuesPdf={(target) => void handleExportNoDuesPdf(target)}
+                      onShareNoDuesText={(target) =>
+                        shareText(
+                          generateNoDuesCertificateText(target, businessName, hi),
+                          target.personPhone
+                        )
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </motion.div>
       ) : (
         /* PORTFOLIO VIEW */
@@ -1990,6 +2315,21 @@ export const InterestView: React.FC<InterestViewProps> = ({
             </div>
           </div>
 
+          {portfolioShadowMismatches.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-2xl bg-[var(--credit-tint)] border border-[var(--credit-red)] px-3.5 py-2.5 text-xs text-[var(--credit-red)] font-bold flex items-start gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <span className="block">Calculation mismatch, do not trust this number</span>
+                <span className="block font-normal text-[10px] mt-0.5 break-words opacity-90">
+                  {portfolioShadowMismatches[0]}
+                </span>
+              </div>
+            </div>
+          )}
+
           {/* Portfolio Hero Card (Strictly Separated Lent vs Borrowed + Integrated As-Of Toggle) */}
           <div className="rounded-[24px] ios-liquid-glass-thick p-4 space-y-3 font-tabular">
             <div className="flex items-baseline justify-between gap-2 border-b border-[var(--glass-border)] pb-3">
@@ -2024,7 +2364,6 @@ export const InterestView: React.FC<InterestViewProps> = ({
                 >
                   <OdometerNumber
                     value={heroSummary.headlineAmount}
-                    compact={heroSummary.headlineAmount >= 10000000}
                     exact
                   />
                 </span>
@@ -2088,11 +2427,10 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   }`}
                 >
                   {activeFilter === 'settled' ? (
-                    `${heroSummary.principalAmount}`
+                    formatExactINR(heroSummary.principalAmount)
                   ) : (
                     <OdometerNumber
                       value={heroSummary.principalAmount}
-                      compact={heroSummary.principalAmount >= 10000000}
                       exact
                     />
                   )}
@@ -2115,7 +2453,6 @@ export const InterestView: React.FC<InterestViewProps> = ({
                 >
                   <OdometerNumber
                     value={heroSummary.interestAmount}
-                    compact={heroSummary.interestAmount >= 10000000}
                     exact
                   />
                 </span>
@@ -2125,18 +2462,18 @@ export const InterestView: React.FC<InterestViewProps> = ({
             {activeFilter === 'all' ? (
               (heroSummary.givenDailyRate > 0 || heroSummary.takenDailyRate > 0) && (
                 <div
-                  className={`grid gap-2 pt-2 border-t border-[var(--glass-border)] text-[11px] ${
+                  className={`grid pt-2 border-t border-[var(--glass-border)] text-[11px] ${
                     heroSummary.givenDailyRate > 0 && heroSummary.takenDailyRate > 0
-                      ? 'grid-cols-2'
+                      ? 'grid-cols-2 divide-x divide-[var(--glass-border)]'
                       : 'grid-cols-1'
                   }`}
                 >
                   {heroSummary.givenDailyRate > 0 && (
                     <div
-                      className={`rounded-xl bg-[var(--debit-tint)]/55 px-2.5 py-1.5 min-w-0 ${
+                      className={`min-w-0 ${
                         heroSummary.takenDailyRate <= 0
                           ? 'flex items-center justify-between gap-2'
-                          : ''
+                          : 'pr-2'
                       }`}
                     >
                       <span className="text-[10px] font-semibold text-[var(--ink-muted)] block truncate">
@@ -2149,10 +2486,10 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   )}
                   {heroSummary.takenDailyRate > 0 && (
                     <div
-                      className={`rounded-xl bg-[var(--credit-tint)]/55 px-2.5 py-1.5 min-w-0 ${
+                      className={`min-w-0 ${
                         heroSummary.givenDailyRate <= 0
                           ? 'flex items-center justify-between gap-2'
-                          : 'text-right'
+                          : 'pl-2 text-right'
                       }`}
                     >
                       <span className="text-[10px] font-semibold text-[var(--ink-muted)] block truncate">
@@ -2410,9 +2747,13 @@ export const InterestView: React.FC<InterestViewProps> = ({
                 const nonZeroRates = group.loans
                   .filter(({ metrics }) => metrics.khataType !== 'no_interest' && metrics.activeRatePct > 0)
                   .map(({ metrics }) => formatSaikdaRate(metrics.activeRatePct, metrics.activeRatePeriod, hi));
-                const rateLabels = nonZeroRates.length > 0
-                  ? Array.from(new Set(nonZeroRates)).join(' · ')
-                  : hi ? 'बिना ब्याज (0%)' : '0% Free';
+                const rateLabels = group.hasMixedRates
+                  ? hi
+                    ? group.rateSummaryLabelHi
+                    : group.rateSummaryLabelEn
+                  : nonZeroRates.length > 0
+                    ? Array.from(new Set(nonZeroRates)).join(' · ')
+                    : hi ? 'बिना ब्याज (0%)' : '0% Free';
 
 
 
@@ -2461,16 +2802,17 @@ export const InterestView: React.FC<InterestViewProps> = ({
                               openPersonPassbook(group.personKey);
                             }
                           }}
-                          className="w-full p-3.5 text-left transition flex items-center justify-between gap-3 font-tabular cursor-pointer active:bg-[var(--surface-subtle)]/50"
+                          className="w-full p-3.5 text-left transition flex items-center justify-between gap-3 font-tabular cursor-pointer active:bg-[var(--surface-subtle)]/50 overflow-hidden"
                         >
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                              <span className="font-semibold text-sm text-[var(--ink)] truncate">
+                          <div className="min-w-0 flex-1 overflow-hidden space-y-1">
+                            {/* Line 1: Name + Direction + Duration + concise inline flags */}
+                            <div className="flex items-center gap-1.5 text-xs min-w-0">
+                              <span className="font-semibold text-sm text-[var(--ink)] truncate min-w-0">
                                 {group.personName}
                               </span>
-                              <span className="text-[var(--ink-muted)]">·</span>
+                              <span className="text-[var(--ink-muted)] shrink-0">·</span>
                               <span
-                                className={`font-semibold ${
+                                className={`font-semibold shrink-0 ${
                                   isMixed
                                     ? group.netDue < -0.005
                                       ? 'text-[var(--credit-red)]'
@@ -2484,10 +2826,10 @@ export const InterestView: React.FC<InterestViewProps> = ({
                                   ? group.netDue < -0.005
                                     ? hi
                                       ? 'देना है'
-                                      : 'You Borrowed'
+                                      : 'Borrowed'
                                     : hi
                                       ? 'लेना है'
-                                      : 'You Lent'
+                                      : 'Lent'
                                   : isPureBorrow
                                     ? hi
                                       ? 'देना है'
@@ -2497,54 +2839,64 @@ export const InterestView: React.FC<InterestViewProps> = ({
                                       : 'Lent'}
                               </span>
                               {primaryMetrics && (
-                                <>
-                                  <span className="text-[var(--ink-muted)]">·</span>
-                                  <span className="text-[11px] font-medium text-[var(--ink-muted)]">
-                                    {hi ? primaryMetrics.shortDurationHi : primaryMetrics.shortDurationEn}
-                                  </span>
-                                </>
+                                <span className="text-[11px] font-medium text-[var(--ink-muted)] shrink-0">
+                                  · {hi ? primaryMetrics.shortDurationHi : primaryMetrics.shortDurationEn}
+                                </span>
                               )}
-
                               {group.hasInstallment && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--brand-tint)] text-[var(--brand)]">
-                                  {getKhataTypeLabel('installment', hi)}
+                                <span className="text-[10px] font-bold text-[var(--brand)] shrink-0">
+                                  · {getKhataTypeLabel('installment', hi)}
                                 </span>
                               )}
                               {group.isAllPaused && (
-                                <span className="text-[var(--alert-amber)] font-semibold">
+                                <span className="text-[var(--alert-amber)] font-semibold shrink-0">
                                   · {hi ? 'रुका' : 'Paused'}
                                 </span>
                               )}
                               {group.overdueCount > 0 && (
-                                <span className="text-[var(--credit-red)] font-semibold">
+                                <span className="text-[var(--credit-red)] font-semibold shrink-0">
                                   · {copy.overdue}
                                 </span>
                               )}
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--ink-muted)]">
-                              <span className="shrink-0">{formatExactINR(group.totalPrincipal)}</span>
-                              <span>·</span>
-                              <span className="shrink-0">{rateLabels}</span>
+                            {/* Line 2: Clean single-line truncating Principal + Rate + Daily + Compound Date (never wraps or collides) */}
+                            <p className="text-[11px] text-[var(--ink-muted)] truncate">
+                              <span>{formatExactINR(group.totalPrincipal)}</span>
+                              <span> · {rateLabels}</span>
                               {group.totalDailyRate > 0 && (
-                                <>
-                                  <span>·</span>
-                                  <span
-                                    className={`shrink-0 font-semibold ${
-                                      isPureBorrow || (isMixed && group.netDue < -0.005)
-                                        ? 'text-[var(--credit-red)]'
-                                        : 'text-[var(--debit-green)]'
-                                    }`}
-                                  >
-                                    {isPureBorrow || (isMixed && group.netDue < -0.005) ? '-' : '+'}
-                                    {formatExactINR(group.totalDailyRate)}/{hi ? 'दि' : 'd'}
-                                  </span>
-                                </>
+                                <span
+                                  className={`font-semibold ${
+                                    isPureBorrow || (isMixed && group.netDue < -0.005)
+                                      ? 'text-[var(--credit-red)]'
+                                      : 'text-[var(--debit-green)]'
+                                  }`}
+                                >
+                                  {' · '}
+                                  {isPureBorrow || (isMixed && group.netDue < -0.005) ? '-' : '+'}
+                                  {formatExactINR(group.totalDailyRate)}/{hi ? 'दि' : 'd'}
+                                </span>
                               )}
-                            </div>
+                              {group.hasAnyCompoundLoan && (
+                                <span className="text-amber-700 dark:text-amber-300 font-semibold">
+                                  {' · '}
+                                  {group.latestCompoundEvent
+                                    ? hi
+                                      ? `चक्रवृद्धि ${group.latestCompoundEvent.date}`
+                                      : `Comp ${group.latestCompoundEvent.date}`
+                                    : group.nextCompoundDate
+                                      ? hi
+                                        ? `चक्रवृद्धि ${group.nextCompoundDate}`
+                                        : `Comp ${group.nextCompoundDate}`
+                                      : hi
+                                        ? 'चक्रवृद्धि'
+                                        : 'Compound'}
+                                </span>
+                              )}
+                            </p>
                           </div>
 
-                          <div className="text-right shrink-0 flex items-center gap-2">
+                          <div className="text-right shrink-0 flex items-center gap-2 pl-1">
                             <div>
                               <span className="text-[10px] font-medium text-[var(--ink-muted)] block">
                                 {group.isAllSettled
@@ -2564,7 +2916,6 @@ export const InterestView: React.FC<InterestViewProps> = ({
                               >
                                 <OdometerNumber
                                   value={Math.abs(group.netDue)}
-                                  compact={Math.abs(group.netDue) >= 10000000}
                                   exact
                                 />
                               </span>
@@ -2698,6 +3049,10 @@ export const InterestView: React.FC<InterestViewProps> = ({
         setYouGaveGotRatePeriod={setYouGaveGotRatePeriod}
         youGaveGotDayConv={youGaveGotDayConv}
         setYouGaveGotDayConv={setYouGaveGotDayConv}
+        youGaveGotInterestType={youGaveGotInterestType}
+        setYouGaveGotInterestType={setYouGaveGotInterestType}
+        youGaveGotCompoundFreq={youGaveGotCompoundFreq}
+        setYouGaveGotCompoundFreq={setYouGaveGotCompoundFreq}
         youGaveGotNote={youGaveGotNote}
         setYouGaveGotNote={setYouGaveGotNote}
         youGaveGotPreview={youGaveGotPreview}

@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { formatExactINR, formatINR, formatINRCompact } from '@/lib/i18n';
+import { formatExactINR } from '@/lib/i18n';
 
 export interface OdometerNumberProps {
   value: number;
@@ -51,28 +51,26 @@ const DigitReel: React.FC<DigitReelProps> = ({ digit, reducedMotion }) => {
 /**
  * 60fps True Per-Digit Vertical Slot Odometer Numerals.
  * Renders discrete 0–9 vertical reels translated solely via GPU `transform` (`translateY`),
- * eliminating float-jitter while preserving exact Indian comma grouping and screen-reader fidelity.
+ * always preserving exact full rupee amounts with Indian comma grouping.
  */
 export const OdometerNumber: React.FC<OdometerNumberProps> = ({
   value,
   hidden = false,
   prefix = '',
   className = '',
-  compact = false,
-  exact = false,
+  compact: _compact = false,
+  exact: _exact = true,
 }) => {
+  void _compact;
+  void _exact;
   const prefersReducedMotion = Boolean(useReducedMotion());
   const safeVal = Number.isFinite(value) ? value : 0;
   const formattedText = hidden
     ? '₹••••'
-    : compact || Math.abs(safeVal) >= 10000000
-      ? `${prefix}${formatINRCompact(safeVal)}`
-      : exact
-        ? `${prefix}${formatExactINR(safeVal)}`
-        : `${prefix}${formatINR(safeVal)}`;
+    : `${prefix}${formatExactINR(safeVal)}`;
   const chars = formattedText.split('');
 
-  if (prefersReducedMotion || chars.length > 8 || formattedText.includes('e')) {
+  if (prefersReducedMotion || chars.length > 10 || formattedText.includes('e')) {
     return (
       <span className={`inline-block font-tabular whitespace-nowrap ${className}`}>
         {formattedText}

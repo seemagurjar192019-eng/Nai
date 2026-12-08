@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   Calendar,
@@ -13,6 +14,10 @@ import {
   RotateCcw,
   Scale,
 } from 'lucide-react';
+import {
+  computeStandardEmiPaise,
+  previewRateAccrual,
+} from '@/lib/calcEngine';
 import {
   calculateLoanMetrics,
   formatSaikdaRate,
@@ -128,7 +133,12 @@ export interface InterestModalsProps {
   setPaymentNote: (v: string) => void;
   paymentWaiveDust: boolean;
   setPaymentWaiveDust: (v: boolean) => void;
-  paymentPreview: { interestCut: number; principalCut: number; remDue: number } | null;
+  paymentPreview: {
+    interestCut: number;
+    principalCut: number;
+    overpayment?: number;
+    remDue: number;
+  } | null;
   onRecordPayment: (e: React.FormEvent) => void;
 
   // Top Up Sheet
@@ -218,6 +228,10 @@ export interface InterestModalsProps {
   setYouGaveGotRatePct: (v: string) => void;
   youGaveGotRatePeriod: InterestRatePeriod;
   setYouGaveGotRatePeriod: (v: InterestRatePeriod) => void;
+  youGaveGotInterestType: InterestType;
+  setYouGaveGotInterestType: (v: InterestType) => void;
+  youGaveGotCompoundFreq: CompoundFrequency;
+  setYouGaveGotCompoundFreq: (v: CompoundFrequency) => void;
   youGaveGotDayConv: DayCountConvention;
   setYouGaveGotDayConv: (v: DayCountConvention) => void;
   youGaveGotNote: string;
@@ -347,6 +361,10 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
   setYouGaveGotRatePeriod,
   youGaveGotDayConv,
   setYouGaveGotDayConv,
+  youGaveGotInterestType,
+  setYouGaveGotInterestType,
+  youGaveGotCompoundFreq,
+  setYouGaveGotCompoundFreq,
   youGaveGotNote,
   setYouGaveGotNote,
   youGaveGotPreview,
@@ -361,9 +379,17 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
     const p = parseFloat(newForm.principal) || 0;
     const c = Math.max(1, parseInt(newForm.installmentCount || '1', 10) || 1);
     if (p <= 0) return;
+    const r = parseFloat(newForm.ratePct) || 0;
+    const emiAmt = computeStandardEmiPaise(
+      p,
+      r,
+      newRatePeriod,
+      newForm.installmentFrequency,
+      c
+    );
     setNewForm((prev) => ({
       ...prev,
-      installmentAmount: String(Math.ceil((p / c) * 100) / 100),
+      installmentAmount: String(emiAmt),
     }));
   };
 
@@ -635,11 +661,15 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                   {(() => {
                     const p = parseFloat(newForm.principal) || 0;
                     const r = parseFloat(newForm.ratePct) || 0;
-                    const monthlyAmt = newRatePeriod === 'month' ? (p * r) / 100 : (p * r) / 100 / 12;
-                    const dailyAmt = monthlyAmt / 30;
-                    return `${formatSaikdaRate(r, newRatePeriod, hi)} · +${formatExactINR(dailyAmt)}/${
+                    const prev = previewRateAccrual({
+                      principal: p,
+                      ratePct: r,
+                      ratePeriod: newRatePeriod,
+                      dayCountConvention: newForm.dayCountConvention,
+                    });
+                    return `${formatSaikdaRate(r, newRatePeriod, hi)} · +${formatExactINR(prev.dailyAmount)}/${
                       hi ? 'दिन' : 'day'
-                    } (${formatExactINR(Math.round(monthlyAmt))}/${hi ? 'माह' : 'mo'})`;
+                    } (${formatExactINR(prev.monthlyAmount)}/${hi ? 'माह' : 'mo'})`;
                   })()}
                 </div>
               )}
@@ -787,54 +817,95 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
 
             {showNewRules && (
               <div className="px-3 pb-3 pt-2 border-t border-[var(--glass-border)] space-y-2.5 text-[11px]">
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setNewForm((p) => ({ ...p, dayCountConvention: 'calendar' }))}
-                    className={`min-h-[36px] rounded-xl px-2 font-semibold transition ${
-                      newForm.dayCountConvention === 'calendar'
-                        ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                        : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
-                    }`}
-                  >
-                    {hi ? 'कैलेंडर (असली दिन)' : 'Calendar (Actual)'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNewForm((p) => ({ ...p, dayCountConvention: 'mahajani_30' }))}
-                    className={`min-h-[36px] rounded-xl px-2 font-semibold transition ${
-                      newForm.dayCountConvention === 'mahajani_30'
-                        ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                        : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
-                    }`}
-                  >
-                    {hi ? 'महाजनी (30 दिन/माह)' : 'Mahajani (30d/mo)'}
-                  </button>
+                <div className="space-y-1">
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setNewForm((p) => ({ ...p, dayCountConvention: 'calendar' }))}
+                      className={`min-h-[36px] rounded-xl px-1.5 font-semibold text-[10px] transition ${
+                        newForm.dayCountConvention === 'calendar' ||
+                        newForm.dayCountConvention === 'actual_30'
+                          ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                          : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      {hi ? 'असली दिन / 30' : 'Actual / 30'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewForm((p) => ({ ...p, dayCountConvention: 'mahajani_30' }))}
+                      className={`min-h-[36px] rounded-xl px-1.5 font-semibold text-[10px] transition ${
+                        newForm.dayCountConvention === 'mahajani_30'
+                          ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                          : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      {hi ? 'महाजनी 30' : 'Mahajani'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewForm((p) => ({ ...p, dayCountConvention: 'actual_365' }))}
+                      className={`min-h-[36px] rounded-xl px-1.5 font-semibold text-[10px] transition ${
+                        newForm.dayCountConvention === 'actual_365'
+                          ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                          : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      {hi ? 'असली / 365' : 'Actual / 365'}
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-[var(--ink-muted)] leading-snug">
+                    {newForm.dayCountConvention === 'mahajani_30'
+                      ? hi
+                        ? 'पूरे कैलेंडर महीने + बचे दिन ÷ 30 से ब्याज गिनती।'
+                        : 'Mahajani: whole calendar months + leftover days / 30.'
+                      : newForm.dayCountConvention === 'actual_365'
+                        ? hi
+                          ? 'सालाना दर पर असली दिन ÷ 365 से ब्याज गिनती।'
+                          : 'Actual / 365: exact calendar days divided by 365 for yearly rates.'
+                        : hi
+                          ? 'तारीखों के बीच असली दिन ÷ 30 से ब्याज गिनती।'
+                          : 'Actual days / 30: exact days between dates divided by 30.'}
+                  </p>
                 </div>
 
-                <label className="flex items-center justify-between cursor-pointer">
-                  <span className="text-[var(--ink)] font-medium">
-                    {hi ? 'शुरू दिन भी ब्याज में जोड़ें (Day-0)' : 'Include Start Day in Interest'}
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={newForm.includeStartDay}
-                    onChange={(e) => setNewForm((p) => ({ ...p, includeStartDay: e.target.checked }))}
-                    className="rounded accent-[var(--brand)]"
-                  />
-                </label>
+                <div>
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="text-[var(--ink)] font-medium">
+                      {hi ? 'शुरू दिन भी ब्याज में जोड़ें (Day-0)' : 'Include Start Day in Interest'}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={newForm.includeStartDay}
+                      onChange={(e) => setNewForm((p) => ({ ...p, includeStartDay: e.target.checked }))}
+                      className="rounded accent-[var(--brand)]"
+                    />
+                  </label>
+                  <p className="text-[10px] text-[var(--ink-muted)]">
+                    {hi
+                      ? 'कर्ज देने वाले दिन (Day-0) को भी 1 ब्याज दिन मानें।'
+                      : 'Counts the loan start date itself as +1 extra interest day.'}
+                  </p>
+                </div>
 
-                <label className="flex items-center justify-between cursor-pointer">
-                  <span className="text-[var(--ink)] font-medium">
-                    {hi ? 'अंतिम दिन भी ब्याज में जोड़ें' : 'Include Closing Day in Interest'}
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={newForm.includeEndDay}
-                    onChange={(e) => setNewForm((p) => ({ ...p, includeEndDay: e.target.checked }))}
-                    className="rounded accent-[var(--brand)]"
-                  />
-                </label>
+                <div>
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="text-[var(--ink)] font-medium">
+                      {hi ? 'अंतिम दिन भी ब्याज में जोड़ें' : 'Include Closing Day in Interest'}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={newForm.includeEndDay}
+                      onChange={(e) => setNewForm((p) => ({ ...p, includeEndDay: e.target.checked }))}
+                      className="rounded accent-[var(--brand)]"
+                    />
+                  </label>
+                  <p className="text-[10px] text-[var(--ink-muted)]">
+                    {hi
+                      ? 'हिसाब या चुकता होने की अंतिम तारीख को भी +1 ब्याज दिन जोड़ें।'
+                      : 'Adds +1 extra day for the closing/as-of date.'}
+                  </p>
+                </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -855,6 +926,11 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                       }
                       className="w-full min-h-[36px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
                     />
+                    <p className="text-[9.5px] text-[var(--ink-muted)] mt-0.5 leading-tight">
+                      {hi
+                        ? 'चाहे कम दिन हों, कम से कम इतने दिन का ब्याज लगेगा।'
+                        : 'Charges at least this many days even if settled sooner.'}
+                    </p>
                   </div>
                   <div>
                     <label className="block text-[10px] text-[var(--ink-muted)] mb-1">
@@ -1061,57 +1137,98 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => setEditRulesForm((p) => ({ ...p, dayCountConvention: 'calendar' }))}
-              className={`min-h-[38px] rounded-xl font-semibold transition ${
-                editRulesForm.dayCountConvention === 'calendar'
-                  ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                  : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
-              }`}
-            >
-              {hi ? 'कैलेंडर (असली दिन)' : 'Calendar (Actual)'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setEditRulesForm((p) => ({ ...p, dayCountConvention: 'mahajani_30' }))}
-              className={`min-h-[38px] rounded-xl font-semibold transition ${
-                editRulesForm.dayCountConvention === 'mahajani_30'
-                  ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
-                  : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
-              }`}
-            >
-              {hi ? 'महाजनी (30 दिन/माह)' : 'Mahajani (30d/mo)'}
-            </button>
+          <div className="space-y-1">
+            <div className="grid grid-cols-3 gap-1">
+              <button
+                type="button"
+                onClick={() => setEditRulesForm((p) => ({ ...p, dayCountConvention: 'calendar' }))}
+                className={`min-h-[38px] rounded-xl px-1.5 text-[11px] font-semibold transition ${
+                  editRulesForm.dayCountConvention === 'calendar' ||
+                  editRulesForm.dayCountConvention === 'actual_30'
+                    ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                    : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
+                }`}
+              >
+                {hi ? 'असली दिन / 30' : 'Actual / 30'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditRulesForm((p) => ({ ...p, dayCountConvention: 'mahajani_30' }))}
+                className={`min-h-[38px] rounded-xl px-1.5 text-[11px] font-semibold transition ${
+                  editRulesForm.dayCountConvention === 'mahajani_30'
+                    ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                    : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
+                }`}
+              >
+                {hi ? 'महाजनी 30' : 'Mahajani'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditRulesForm((p) => ({ ...p, dayCountConvention: 'actual_365' }))}
+                className={`min-h-[38px] rounded-xl px-1.5 text-[11px] font-semibold transition ${
+                  editRulesForm.dayCountConvention === 'actual_365'
+                    ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                    : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
+                }`}
+              >
+                {hi ? 'असली / 365' : 'Actual / 365'}
+              </button>
+            </div>
+            <p className="text-[10px] text-[var(--ink-muted)] px-0.5 leading-snug">
+              {editRulesForm.dayCountConvention === 'mahajani_30'
+                ? hi
+                  ? 'पूरे कैलेंडर महीने + बचे दिन ÷ 30 से ब्याज गिनती।'
+                  : 'Mahajani: whole calendar months + leftover days / 30.'
+                : editRulesForm.dayCountConvention === 'actual_365'
+                  ? hi
+                    ? 'सालाना दर पर असली दिन ÷ 365 से ब्याज गिनती।'
+                    : 'Actual / 365: exact calendar days divided by 365 for yearly rates.'
+                  : hi
+                    ? 'तारीखों के बीच असली दिन ÷ 30 से ब्याज गिनती।'
+                    : 'Actual days / 30: exact days between dates divided by 30.'}
+            </p>
           </div>
 
-          <label className="flex items-center justify-between cursor-pointer p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)]">
-            <span className="font-medium text-[var(--ink)]">
-              {hi ? 'शुरू दिन ब्याज में जोड़ें' : 'Include Start Day'}
+          <label className="block cursor-pointer p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] space-y-0.5">
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-[var(--ink)]">
+                {hi ? 'शुरू दिन ब्याज में जोड़ें' : 'Include Start Day'}
+              </span>
+              <input
+                type="checkbox"
+                checked={editRulesForm.includeStartDay}
+                onChange={(e) =>
+                  setEditRulesForm((p) => ({ ...p, includeStartDay: e.target.checked }))
+                }
+                className="rounded accent-[var(--brand)]"
+              />
+            </div>
+            <span className="block text-[10px] text-[var(--ink-muted)]">
+              {hi
+                ? 'कर्ज शुरू होने वाले दिन (Day-0) को +1 अतिरिक्त ब्याज दिन मानता है।'
+                : 'Adds +1 extra day to count the loan start date itself.'}
             </span>
-            <input
-              type="checkbox"
-              checked={editRulesForm.includeStartDay}
-              onChange={(e) =>
-                setEditRulesForm((p) => ({ ...p, includeStartDay: e.target.checked }))
-              }
-              className="rounded accent-[var(--brand)]"
-            />
           </label>
 
-          <label className="flex items-center justify-between cursor-pointer p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)]">
-            <span className="font-medium text-[var(--ink)]">
-              {hi ? 'अंतिम दिन ब्याज में जोड़ें' : 'Include Closing Day'}
+          <label className="block cursor-pointer p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] space-y-0.5">
+            <div className="flex items-center justify-between">
+              <span className="font-medium text-[var(--ink)]">
+                {hi ? 'अंतिम दिन ब्याज में जोड़ें' : 'Include Closing Day'}
+              </span>
+              <input
+                type="checkbox"
+                checked={editRulesForm.includeEndDay}
+                onChange={(e) =>
+                  setEditRulesForm((p) => ({ ...p, includeEndDay: e.target.checked }))
+                }
+                className="rounded accent-[var(--brand)]"
+              />
+            </div>
+            <span className="block text-[10px] text-[var(--ink-muted)]">
+              {hi
+                ? 'अंतिम / हिसाब की तारीख को भी +1 अतिरिक्त दिन में गिनता है।'
+                : 'Adds +1 extra day for the closing/settlement date.'}
             </span>
-            <input
-              type="checkbox"
-              checked={editRulesForm.includeEndDay}
-              onChange={(e) =>
-                setEditRulesForm((p) => ({ ...p, includeEndDay: e.target.checked }))
-              }
-              className="rounded accent-[var(--brand)]"
-            />
           </label>
 
           <div className="grid grid-cols-2 gap-2">
@@ -1132,6 +1249,11 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 }
                 className="w-full min-h-[40px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
               />
+              <p className="text-[10px] text-[var(--ink-muted)] mt-0.5 leading-tight">
+                {hi
+                  ? 'जल्दी चुकता होने पर भी कम से कम इतने दिनों का ब्याज लगेगा।'
+                  : 'Minimum number of days billed if settled earlier.'}
+              </p>
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
@@ -1376,6 +1498,17 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                   </span>
                 </div>
 
+                {(paymentPreview.overpayment ?? 0) > 0 && (
+                  <div className="rounded-lg bg-[var(--alert-tint)] border border-[var(--alert-amber)]/40 px-2.5 py-1.5 text-[11px] text-[var(--alert-amber)] font-semibold flex items-start gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      {hi
+                        ? `सावधान: यह भुगतान कुल बकाया से ${formatExactINR(paymentPreview.overpayment!)} अधिक है (Overpayment)।`
+                        : `Overpayment warning: exceeds total due by ${formatExactINR(paymentPreview.overpayment!)}.`}
+                    </span>
+                  </div>
+                )}
+
                 {paymentPreview.remDue > 0 && (
                   <label className="flex items-center gap-2 pt-1 cursor-pointer text-[11px] text-[var(--alert-amber)] font-semibold">
                     <input
@@ -1513,9 +1646,12 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
         {actionLoan && (() => {
           const prevMetrics = calculateLoanMetrics(actionLoan, revEffectiveDate || getTodayIso());
           const nextRate = Math.max(0, parseFloat(revRatePct) || 0);
-          const newDaily =
-            prevMetrics.currentPrincipal *
-            (revRatePeriod === 'month' ? nextRate / 100 / 30 : nextRate / 100 / 365);
+          const newDaily = previewRateAccrual({
+            principal: prevMetrics.currentPrincipal,
+            ratePct: nextRate,
+            ratePeriod: revRatePeriod,
+            dayCountConvention: actionLoan.dayCountConvention,
+          }).dailyAmount;
 
           return (
             <form id="byaj-revise-rate-form" onSubmit={onReviseRate} className="space-y-3 text-xs">
@@ -2099,15 +2235,25 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                             : '0% No Interest'
                           : `${youGaveGotRatePct}% / ${
                               youGaveGotRatePeriod === 'month' ? (hi ? 'माह' : 'mo') : hi ? 'साल' : 'yr'
-                            } (${
+                            } · ${
+                              youGaveGotInterestType === 'compound'
+                                ? `${hi ? 'चक्रवृद्धि' : 'Compound'} (${getCompoundFrequencyLabel(youGaveGotCompoundFreq, hi)})`
+                                : hi
+                                  ? 'साधारण'
+                                  : 'Simple'
+                            } · ${
                               youGaveGotDayConv === 'mahajani_30'
                                 ? hi
                                   ? 'महाजनी 30'
-                                  : '30d/mo'
-                                : hi
-                                  ? 'कैलेंडर'
-                                  : 'Calendar'
-                            })`}
+                                  : 'Mahajani 30'
+                                : youGaveGotDayConv === 'actual_365'
+                                  ? hi
+                                    ? 'असली / 365'
+                                    : 'Actual / 365'
+                                  : hi
+                                    ? 'असली दिन / 30'
+                                    : 'Actual / 30'
+                            }`}
                       </span>
                     </div>
 
@@ -2140,7 +2286,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                     </div>
                   </div>
 
-                  {/* Collapsible Rate Editor only if explicitly opened */}
+                  {/* Collapsible Rate & Compounding Editor */}
                   {showRateEdit && (
                     <div className="pt-2 border-t border-[var(--glass-border)] space-y-2 font-tabular">
                       <div className="grid grid-cols-3 gap-1.5">
@@ -2185,10 +2331,49 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                             }
                             className="w-full min-h-[36px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-1.5 text-xs text-[var(--ink)] outline-none"
                           >
-                            <option value="mahajani_30">{hi ? 'महाजनी 30' : '30-Day'}</option>
-                            <option value="calendar">{hi ? 'कैलेंडर' : 'Calendar'}</option>
+                            <option value="mahajani_30">{hi ? 'महाजनी 30' : 'Mahajani'}</option>
+                            <option value="calendar">{hi ? 'असली दिन / 30' : 'Actual / 30'}</option>
+                            <option value="actual_365">{hi ? 'असली / 365' : 'Actual / 365'}</option>
                           </select>
                         </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div>
+                          <label className="block text-[10px] text-[var(--ink-muted)] mb-0.5">
+                            {hi ? 'ब्याज प्रकार' : 'Interest Type'}
+                          </label>
+                          <select
+                            value={youGaveGotInterestType}
+                            onChange={(e) =>
+                              setYouGaveGotInterestType(e.target.value as InterestType)
+                            }
+                            className="w-full min-h-[36px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-1.5 text-xs font-semibold text-[var(--ink)] outline-none"
+                          >
+                            <option value="simple">{hi ? 'साधारण (Simple)' : 'Simple'}</option>
+                            <option value="compound">{hi ? 'चक्रवृद्धि (Compound)' : 'Compound'}</option>
+                          </select>
+                        </div>
+
+                        {youGaveGotInterestType === 'compound' && (
+                          <div>
+                            <label className="block text-[10px] text-[var(--ink-muted)] mb-0.5">
+                              {hi ? 'चक्रवृद्धि समय' : 'Compounding'}
+                            </label>
+                            <select
+                              value={youGaveGotCompoundFreq}
+                              onChange={(e) =>
+                                setYouGaveGotCompoundFreq(e.target.value as CompoundFrequency)
+                              }
+                              className="w-full min-h-[36px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-1.5 text-xs font-semibold text-[var(--ink)] outline-none"
+                            >
+                              <option value="monthly">{hi ? 'मासिक' : 'Monthly'}</option>
+                              <option value="quarterly">{hi ? 'तिमाही' : 'Quarterly'}</option>
+                              <option value="half-yearly">{hi ? 'छमाही (6 माह)' : 'Half-Yearly'}</option>
+                              <option value="yearly">{hi ? 'सालाना' : 'Yearly'}</option>
+                            </select>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}

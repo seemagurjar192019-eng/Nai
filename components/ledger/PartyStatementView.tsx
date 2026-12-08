@@ -656,7 +656,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       totalDue: account.balance,
       referenceSummary: `Ledger statement balance for ${account.name}`,
       noticeDays: 15,
-      generatedDate: new Date().toISOString().slice(0, 10),
+      generatedDate: getLocalDateKey(),
     });
     if (!base64) {
       dispatchIslandToast({ kind: 'error', title: 'Could not create legal notice' });
@@ -2052,21 +2052,21 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               <div className="rounded-2xl bg-[var(--app-bg)] p-3.5 space-y-1.5 font-tabular">
                 <div className="flex justify-between text-xs text-[var(--ink-muted)]">
                   <span>{copy.isHindi ? 'मूलधन बकाया' : 'Principal Due'}</span>
-                  <span className="font-bold text-[var(--ink)]">{formatINR(res.principal)}</span>
+                  <span className="font-bold text-[var(--ink)]">{formatExactINR(res.principal)}</span>
                 </div>
                 <div className="flex justify-between text-xs text-[var(--ink-muted)]">
                   <span>
                     {copy.isHindi
-                      ? `ब्याज (${res.monthsElapsed} माह @ ${res.monthlyRatePct}%/माह)`
-                      : `Interest (${res.monthsElapsed} mo @ ${res.monthlyRatePct}%/mo)`}
+                      ? `ब्याज (${res.timeFractionLabel} माह @ ${res.monthlyRatePct}%/माह)`
+                      : `Interest (${res.timeFractionLabel} mo @ ${res.monthlyRatePct}%/mo)`}
                   </span>
                   <span className="font-bold text-[var(--credit-red)]">
-                    +{formatINR(res.interestAmount)}
+                    +{formatExactINR(res.interestAmount)}
                   </span>
                 </div>
                 <div className="flex justify-between text-base font-extrabold border-t border-[var(--glass-border)] pt-1.5">
                   <span>{copy.isHindi ? 'कुल देय' : 'Total Payable'}</span>
-                  <span className="text-[var(--ink)]">{formatINR(res.totalPayable)}</span>
+                  <span className="text-[var(--ink)]">{formatExactINR(res.totalPayable)}</span>
                 </div>
               </div>
 
@@ -2077,9 +2077,8 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   </label>
                   <input
                     type="number"
-                    step="0.5"
+                    step="0.01"
                     min="0"
-                    max="25"
                     value={vyaajRatePct}
                     onChange={(e) => setVyaajRatePct(e.target.value)}
                     className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-bold font-tabular text-[var(--ink)] outline-none"
@@ -2087,12 +2086,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                    {copy.isHindi ? 'बीते दिन' : 'Elapsed Days'}
+                    {copy.isHindi ? 'बीते दिन (Actual/30)' : 'Elapsed Days (Actual/30)'}
                   </label>
                   <input
                     type="number"
                     min="0"
-                    max="3650"
                     value={vyaajDays}
                     onChange={(e) => setVyaajDays(e.target.value)}
                     className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-bold font-tabular text-[var(--ink)] outline-none"
@@ -2147,8 +2145,8 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 {vyaajPosting
                   ? (copy.isHindi ? 'जोड़ रहे हैं...' : 'Posting...')
                   : (copy.isHindi
-                      ? `${formatINR(res.interestAmount)} ब्याज खाते में जोड़ें`
-                      : `Post ${formatINR(res.interestAmount)} Interest as Credit`)}
+                      ? `${formatExactINR(res.interestAmount)} ब्याज खाते में जोड़ें`
+                      : `Post ${formatExactINR(res.interestAmount)} Interest as Credit`)}
               </button>
             </div>
           );

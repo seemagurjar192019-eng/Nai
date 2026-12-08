@@ -11,6 +11,7 @@ import {
   calculateLoanMetrics,
   computeInterestPortfolioSummary,
   getCompoundFrequencyLabel,
+  getDayCountRuleLabel,
   type InterestLoan,
 } from './interest-store';
 import { formatExactINR } from './i18n';
@@ -323,7 +324,7 @@ export function buildPromissoryNotePdfBase64(params: {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.text(
-    `Interest Rate: ${loan.ratePct}% per ${loan.ratePeriod} (${loan.interestType === 'compound' ? 'Compound / Chakravriddhi' : 'Simple / Sadharan'}${loan.dayCountConvention === 'mahajani_30' ? ' · 30-Day Mahajani' : ''})`,
+    `Interest Rate: ${loan.ratePct}% per ${loan.ratePeriod} (${loan.interestType === 'compound' ? 'Compound / Chakravriddhi' : 'Simple / Sadharan'} · ${getDayCountRuleLabel(loan.dayCountConvention, false)})`,
     18,
     y + 16
   );
@@ -375,7 +376,12 @@ export function buildPromissoryNotePdfBase64(params: {
     14,
     y
   );
-  y += 22;
+  y += 5.5;
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(toPdfSafeText(`Proof: ${metrics.proofEquation}`), 14, y);
+  doc.setTextColor(15, 23, 42);
+  y += 16.5;
 
   // Signature blocks
   doc.setDrawColor(148, 163, 184);
@@ -587,10 +593,27 @@ export function buildInterestStatementPdfBase64(params: {
   ]);
 
   const singleLoan = loans.length === 1 ? loans[0] : null;
+  const activeStatementLoans = loans.filter((l) => !l.reversedAt);
+  const rateKeys = new Set(
+    activeStatementLoans.map((l) => {
+      const m = calculateLoanMetrics(l, refDateIso);
+      if (m.khataType === 'no_interest') return 'no_interest';
+      return `${m.activeRatePct}:${m.activeRatePeriod}:${m.activeInterestType}:${l.dayCountConvention || 'calendar'}`;
+    })
+  );
+  const statementHasMixedRates = rateKeys.size > 1;
+  if (statementHasMixedRates) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(180, 83, 9);
+    doc.text('Rate Summary: Mixed rates (rules & rates listed per loan row below)', 14, y - 1);
+    doc.setTextColor(15, 23, 42);
+    y += 4;
+  }
 
   const cols = [
     { label: 'Name & Type', x: 16 },
-    { label: 'Start / Days', x: 64 },
+    { label: 'Start / Duration', x: 64 },
     { label: 'Rate & Mode', x: 96 },
     { label: 'Principal', x: 142, align: 'right' as const },
     { label: 'Interest Due', x: 169, align: 'right' as const },
@@ -599,7 +622,7 @@ export function buildInterestStatementPdfBase64(params: {
   y = drawTableHeader(doc, y, cols);
 
   for (const loan of loans) {
-    y = ensurePageSpace(doc, y, 12, `Byaj Khata Statement (${fyLabel})`);
+    y = ensurePageSpace(doc, y, 16, `Byaj Khata Statement (${fyLabel})`);
     if (y === 26) y = drawTableHeader(doc, y, cols);
 
     const m = calculateLoanMetrics(loan, refDateIso);
@@ -612,7 +635,7 @@ export function buildInterestStatementPdfBase64(params: {
           : m.activeInterestType === 'compound'
             ? getCompoundFrequencyLabel(m.activeCompoundFrequency, false).split(' ')[0]
             : 'Simple';
-    const convTag = loan.dayCountConvention === 'mahajani_30' ? ' · 30d' : '';
+    const convTag = getDayCountRuleLabel(loan.dayCountConvention, false);
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
@@ -632,7 +655,7 @@ export function buildInterestStatementPdfBase64(params: {
     doc.text(
       m.khataType === 'no_interest'
         ? `0% · ${typeTag}`
-        : `${m.activeRatePct}%/${m.activeRatePeriod === 'month' ? 'mo' : 'yr'} · ${typeTag}${convTag}`,
+        : `${m.activeRatePct}%/${m.activeRatePeriod === 'month' ? 'mo' : 'yr'} · ${typeTag} · ${convTag}`,
       96,
       y + 1.5
     );
@@ -647,24 +670,106 @@ export function buildInterestStatementPdfBase64(params: {
     doc.setFont('helvetica', 'bold');
     doc.text(formatPdfRs(m.totalDue), 194, y + 1.5, { align: 'right' });
 
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
+    doc.setTextColor(100, 116, 139);
+    const proofText = m.roundingAdjustment !== 0
+      ? `Proof: ${m.proofEquation} (Rounding Adj: ${m.roundingAdjustment >= 0 ? '+' : ''}${formatPdfRs(m.roundingAdjustment)})`
+      : `Proof: ${m.proofEquation}`;
+    doc.text(toPdfSafeText(proofText).slice(0, 96), 64, y + 5.8);
+
     doc.setDrawColor(241, 245, 249);
-    doc.line(14, y + 6.5, 196, y + 6.5);
-    y += 10.5;
+    doc.line(14, y + 8.5, 196, y + 8.5);
+    y += 12.5;
   }
 
   // When generating for a single loan, include detailed Date Slices / Rollover Milestones + Installments
   if (singleLoan) {
     const m = calculateLoanMetrics(singleLoan, refDateIso);
-    const rulesNote = `Rules: ${
-      singleLoan.dayCountConvention === 'mahajani_30' ? '30-Day Mahajani' : 'Calendar Actual'
-    }${singleLoan.includeStartDay ? ' · Start Day Inclusive' : ''}${
-      singleLoan.includeEndDay ? ' · End Day Inclusive' : ''
+    const rulesNote = `Rules: ${getDayCountRuleLabel(singleLoan.dayCountConvention, false)}${
+      singleLoan.includeStartDay ? ' · Start Day Inclusive' : ''
+    }${singleLoan.includeEndDay ? ' · Closing Day Inclusive' : ''}${
+      singleLoan.minimumInterestDays ? ` · Min ${singleLoan.minimumInterestDays}d` : ''
     }${singleLoan.roundingMode === 'nearest_rupee' ? ' · Rounded to Rs.1' : ''}`;
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
     doc.text(toPdfSafeText(rulesNote), 14, y);
     y += 5;
+
+    if (m.roundingAdjustment !== 0) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(71, 85, 105);
+      doc.text(
+        `Rounding Adjustment (Nearest Rs. 1): ${m.roundingAdjustment >= 0 ? '+' : ''}${formatPdfRs(m.roundingAdjustment)}`,
+        14,
+        y
+      );
+      y += 5;
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(15, 23, 42);
+    doc.text(toPdfSafeText(`Proof Equation: ${m.proofEquation}`), 14, y);
+    y += 5;
+
+    if (m.compoundCycles.length > 0) {
+      y += 2;
+      y = ensurePageSpace(doc, y, 24, `${singleLoan.personName} · Compound Rollovers`);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(15, 23, 42);
+      doc.text(
+        `Compound Settlement History (${getCompoundFrequencyLabel(m.activeCompoundFrequency, false)})`,
+        14,
+        y
+      );
+      y += 4;
+      const compCols = [
+        { label: 'Rollover Date', x: 16 },
+        { label: 'Cycle', x: 48 },
+        { label: 'Outcome', x: 64 },
+        { label: 'Earned', x: 124, align: 'right' as const },
+        { label: 'Paid', x: 146, align: 'right' as const },
+        { label: 'Compounded', x: 170, align: 'right' as const },
+        { label: 'New Base', x: 194, align: 'right' as const },
+      ];
+      y = drawTableHeader(doc, y, compCols);
+      for (const cyc of m.compoundCycles) {
+        y = ensurePageSpace(doc, y, 8, `${singleLoan.personName} · Compound Rollovers`);
+        if (y === 26) y = drawTableHeader(doc, y, compCols);
+        const outcomeLabel = !cyc.isCompleted
+          ? 'Accruing'
+          : cyc.settlementOutcome === 'paid_on_time'
+            ? 'Paid on time'
+            : cyc.settlementOutcome === 'principal_reduced'
+              ? 'Prin reduced'
+              : cyc.settlementOutcome === 'compounded_partial'
+                ? 'Partial comp.'
+                : 'Compounded';
+        doc.setFont('helvetica', cyc.isCompleted ? 'bold' : 'normal');
+        doc.setFontSize(7.8);
+        doc.setTextColor(15, 23, 42);
+        doc.text(cyc.isCompleted ? cyc.endDate : `Due ${m.nextCompoundDate || '-'}`, 16, y);
+        doc.text(`#${cyc.cycleIndex}`, 48, y);
+        doc.text(outcomeLabel, 64, y);
+        doc.text(formatPdfRs(cyc.interestEarned), 124, y, { align: 'right' });
+        doc.text(formatPdfRs(cyc.interestPaidOrWaivedInCycle), 146, y, { align: 'right' });
+        doc.text(formatPdfRs(cyc.interestCapitalized), 170, y, { align: 'right' });
+        doc.text(formatPdfRs(cyc.principalAfter), 194, y, { align: 'right' });
+        y += 6;
+      }
+      if (m.nextCompoundDate) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.8);
+        doc.setTextColor(71, 85, 105);
+        doc.text(`Next scheduled compounding date: ${m.nextCompoundDate}`, 16, y);
+        doc.setTextColor(15, 23, 42);
+        y += 5;
+      }
+    }
 
     if (m.slices.length > 0) {
       y += 2;
@@ -676,7 +781,7 @@ export function buildInterestStatementPdfBase64(params: {
       y += 4;
       const sliceCols = [
         { label: 'From - To', x: 16 },
-        { label: 'Days', x: 76, align: 'right' as const },
+        { label: 'Time / Days', x: 76, align: 'right' as const },
         { label: 'Base Principal', x: 122, align: 'right' as const },
         { label: 'Mode', x: 154 },
         { label: 'Interest', x: 194, align: 'right' as const },
@@ -689,7 +794,12 @@ export function buildInterestStatementPdfBase64(params: {
         doc.setFontSize(8);
         doc.setTextColor(15, 23, 42);
         doc.text(`${sl.fromDate} -> ${sl.toDate}`, 16, y);
-        doc.text(String(sl.days), 76, y, { align: 'right' });
+        doc.text(
+          sl.timeNum && sl.timeDen ? `${sl.timeNum}/${sl.timeDen} (${sl.timeDecimalStr || ''})` : String(sl.days),
+          76,
+          y,
+          { align: 'right' }
+        );
         doc.text(formatPdfRs(sl.compoundedBase ?? sl.principal), 122, y, { align: 'right' });
         doc.text(
           sl.isPaused ? 'Paused' : sl.isCompoundRollover ? 'Rollover' : sl.interestType === 'compound' ? 'Compound' : 'Simple',
@@ -711,24 +821,28 @@ export function buildInterestStatementPdfBase64(params: {
       y += 4;
       const emiCols = [
         { label: '#', x: 16 },
-        { label: 'Due Date', x: 36 },
-        { label: 'Status', x: 86 },
-        { label: 'Expected', x: 132, align: 'right' as const },
-        { label: 'Paid', x: 164, align: 'right' as const },
-        { label: 'Balance', x: 194, align: 'right' as const },
+        { label: 'Due Date', x: 26 },
+        { label: 'Status', x: 54 },
+        { label: 'Principal', x: 96, align: 'right' as const },
+        { label: 'Interest', x: 124, align: 'right' as const },
+        { label: 'EMI Total', x: 150, align: 'right' as const },
+        { label: 'Paid', x: 172, align: 'right' as const },
+        { label: 'Left', x: 194, align: 'right' as const },
       ];
       y = drawTableHeader(doc, y, emiCols);
       for (const item of m.installmentSummary.items) {
         y = ensurePageSpace(doc, y, 8, `${singleLoan.personName} · Installment Schedule`);
         if (y === 26) y = drawTableHeader(doc, y, emiCols);
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8);
+        doc.setFontSize(7.8);
         doc.setTextColor(15, 23, 42);
         doc.text(String(item.sequence), 16, y);
-        doc.text(item.dueDate, 36, y);
-        doc.text(item.status.toUpperCase(), 86, y);
-        doc.text(formatPdfRs(item.expectedAmount), 132, y, { align: 'right' });
-        doc.text(formatPdfRs(item.paidAmount), 164, y, { align: 'right' });
+        doc.text(item.dueDate, 26, y);
+        doc.text(item.status.toUpperCase(), 54, y);
+        doc.text(formatPdfRs(item.principalComponent), 96, y, { align: 'right' });
+        doc.text(formatPdfRs(item.interestComponent), 124, y, { align: 'right' });
+        doc.text(formatPdfRs(item.expectedAmount), 150, y, { align: 'right' });
+        doc.text(formatPdfRs(item.paidAmount), 172, y, { align: 'right' });
         doc.text(formatPdfRs(item.remainingAmount), 194, y, { align: 'right' });
         y += 6;
       }

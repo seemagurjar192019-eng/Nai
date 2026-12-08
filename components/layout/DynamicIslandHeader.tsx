@@ -20,8 +20,7 @@ import {
 import { haptics } from '@/utils/haptics';
 import {
   UCRED_LOGO_PATH,
-  formatINR,
-  formatINRCompact,
+  formatExactINR,
   getAppCopy,
   localizeWorkspaceLabel,
 } from '@/lib/i18n';
@@ -530,7 +529,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                                 : 'text-[var(--ink)]'
                           }`}
                         >
-                          {hideBalance ? '₹••••' : `${netSign}${formatINRCompact(absNet)}`}
+                          {hideBalance ? '₹••••' : `${netSign}${formatExactINR(absNet)}`}
                         </span>
                         <ChevronDown
                           className={`w-3 h-3 text-[var(--ink-muted)] shrink-0 transition-transform ${
@@ -676,11 +675,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                   <span className="truncate">{capabilities.lenaLabel}</span>
                 </div>
                 <p className="font-display text-xs font-semibold font-tabular text-[var(--debit-green)] mt-0.5 truncate">
-                  {hideBalance
-                    ? '₹••••'
-                    : totalReceivable >= 1000000
-                      ? formatINRCompact(totalReceivable)
-                      : formatINR(totalReceivable)}
+                  {hideBalance ? '₹••••' : formatExactINR(totalReceivable)}
                 </p>
               </div>
 
@@ -690,11 +685,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                   <span className="truncate">{capabilities.denaLabel}</span>
                 </div>
                 <p className="font-display text-xs font-semibold font-tabular text-[var(--credit-red)] mt-0.5 truncate">
-                  {hideBalance
-                    ? '₹••••'
-                    : totalPayable >= 1000000
-                      ? formatINRCompact(totalPayable)
-                      : formatINR(totalPayable)}
+                  {hideBalance ? '₹••••' : formatExactINR(totalPayable)}
                 </p>
               </div>
 
@@ -705,11 +696,7 @@ export const DynamicIslandHeader: React.FC<DynamicIslandHeaderProps> = ({
                     <span className="truncate">{capabilities.gallaSegmentLabel || copy.galla}</span>
                   </div>
                   <p className="font-display text-xs font-semibold font-tabular text-[var(--ink)] mt-0.5 truncate">
-                    {hideBalance
-                      ? '₹••••'
-                      : gallaBalance >= 1000000
-                        ? formatINRCompact(gallaBalance)
-                        : formatINR(gallaBalance)}
+                    {hideBalance ? '₹••••' : formatExactINR(gallaBalance)}
                   </p>
                 </div>
               )}

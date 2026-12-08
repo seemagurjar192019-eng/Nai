@@ -1,10 +1,13 @@
 import type { LedgerAccount, LedgerTransaction } from './types';
+import { addDaysIso, calculateLoanWithEngine, paiseToNumber, toPaiseBig } from './calcEngine';
 
 export interface VyaajInterestResult {
   principal: number;
   monthlyRatePct: number;
   daysElapsed: number;
   monthsElapsed: number;
+  timeDecimalStr: string;
+  timeFractionLabel: string;
   interestAmount: number;
   totalPayable: number;
 }
@@ -25,7 +28,7 @@ function parseIsoDayMs(value: string): number | null {
 }
 
 /**
- * Computes Indian Vyapari simple monthly interest (Vyaaj):
+ * Computes Indian Vyapari simple monthly interest (Vyaaj) strictly via calcEngine:
  * interest = principal * (monthlyRatePct / 100) * (daysElapsed / 30)
  */
 export function calculateMonthlySimpleInterest(params: {
@@ -33,21 +36,39 @@ export function calculateMonthlySimpleInterest(params: {
   monthlyRatePct: number;
   daysElapsed: number;
 }): VyaajInterestResult {
-  const principal = Math.max(0, Number(params.principal) || 0);
-  const monthlyRatePct = Math.max(0, Math.min(25, Number(params.monthlyRatePct) || 0));
-  const daysElapsed = Math.max(0, Math.min(3650, Math.round(Number(params.daysElapsed) || 0)));
-  const monthsElapsed = Math.round((daysElapsed / 30) * 100) / 100;
-  const interestAmount =
-    Math.round(principal * (monthlyRatePct / 100) * (daysElapsed / 30) * 100) / 100;
-  const totalPayable = Math.round((principal + interestAmount) * 100) / 100;
+  const principal = paiseToNumber(toPaiseBig(Math.max(0, Number(params.principal) || 0)));
+  const monthlyRatePct = Math.max(0, Number(params.monthlyRatePct) || 0);
+  const daysElapsed = Math.max(0, Math.round(Number(params.daysElapsed) || 0));
+  const monthsElapsed = Math.round((daysElapsed / 30) * 10000) / 10000;
+  const timeDecimalStr = (daysElapsed / 30).toFixed(4);
+  const timeFractionLabel = `${daysElapsed}/30 (= ${timeDecimalStr})`;
+
+  const startIso = '2026-01-01';
+  const refIso = addDaysIso(startIso, daysElapsed);
+  const engineRes = calculateLoanWithEngine(
+    {
+      id: 'vyaaj_calc',
+      personName: 'Calculator',
+      direction: 'given',
+      principal,
+      ratePct: monthlyRatePct,
+      ratePeriod: 'month',
+      interestType: 'simple',
+      dayCountConvention: 'actual_30',
+      startDate: startIso,
+    },
+    refIso
+  );
 
   return {
     principal,
     monthlyRatePct,
     daysElapsed,
     monthsElapsed,
-    interestAmount,
-    totalPayable,
+    timeDecimalStr,
+    timeFractionLabel,
+    interestAmount: engineRes.accruedInterest,
+    totalPayable: engineRes.totalDue,
   };
 }
 

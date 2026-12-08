@@ -11,7 +11,7 @@ import {
 } from 'framer-motion';
 import { ArrowDown, ArrowUp, Calendar, Eye, EyeOff, Volume2, Wallet } from 'lucide-react';
 import type { FilterAdaptiveHeroSummary } from '@/lib/fy-session';
-import { formatINR, formatINRCompact, getAppCopy } from '@/lib/i18n';
+import { formatExactINR, formatINRCompact, getAppCopy } from '@/lib/i18n';
 import type { PersonaAdaptation, PersonaCapabilities } from '@/lib/persona';
 import type { LanguageCode } from '@/lib/types';
 import type { NetCashflowSummary } from '@/lib/ucred-intelligence';
@@ -164,18 +164,18 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
 
   const displayedHeadlineText = hideBalance
     ? '₹••••'
-    : absNet >= 10000000
-      ? formatINRCompact(absNet)
-      : formatINR(absNet);
+    : formatExactINR(absNet);
   const headlineChars = displayedHeadlineText.length;
   const balanceFontSize =
-    headlineChars >= 12
-      ? 'text-[22px] sm:text-[26px]'
-      : headlineChars >= 10
-        ? 'text-[24px] sm:text-[30px]'
-        : headlineChars >= 8
-          ? 'text-[28px] sm:text-[36px]'
-          : 'text-[34px] sm:text-[44px]';
+    headlineChars >= 15
+      ? 'text-[19px] sm:text-[24px]'
+      : headlineChars >= 12
+        ? 'text-[22px] sm:text-[26px]'
+        : headlineChars >= 10
+          ? 'text-[24px] sm:text-[30px]'
+          : headlineChars >= 8
+            ? 'text-[28px] sm:text-[36px]'
+            : 'text-[34px] sm:text-[44px]';
 
   const headlineColorClass =
     adaptiveHero && adaptiveHero.headlineAmount > 0
@@ -309,9 +309,14 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
                 value={absNet}
                 hidden={hideBalance}
                 prefix={netNegative && (!adaptiveHero || adaptiveHero.headlineAmount > 0) ? '-' : ''}
-                compact={absNet >= 10000000}
+                exact
               />
             </p>
+            {!hideBalance && absNet >= 10000000 && (
+              <p className="text-[10px] font-medium font-tabular text-[var(--ink-muted)] mt-0.5">
+                ({netNegative && (!adaptiveHero || adaptiveHero.headlineAmount > 0) ? '-' : ''}{formatINRCompact(absNet)})
+              </p>
+            )}
           </div>
 
           <p className="text-[11px] font-medium font-tabular text-[var(--ink-muted)] shrink-0 whitespace-nowrap">
@@ -321,11 +326,11 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
               <>
                 {copy.today}{' '}
                 <span className="text-[var(--debit-green)] font-semibold">
-                  +{formatINRCompact(todayInflow)}
+                  +{formatExactINR(todayInflow)}
                 </span>
                 {' · '}
                 <span className="text-[var(--credit-red)] font-semibold">
-                  -{formatINRCompact(todayOutflow)}
+                  -{formatExactINR(todayOutflow)}
                 </span>
               </>
             ) : adaptiveHero ? (
@@ -346,13 +351,13 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
             {copy.isHindi ? 'पिछला शेष:' : 'Carried B/F:'}{' '}
             {openingBalanceSummary.receivable > 0 && (
               <span className="text-[var(--debit-green)] font-semibold">
-                +{formatINRCompact(openingBalanceSummary.receivable)}
+                +{formatExactINR(openingBalanceSummary.receivable)}
               </span>
             )}
             {openingBalanceSummary.receivable > 0 && openingBalanceSummary.payable > 0 && ' · '}
             {openingBalanceSummary.payable > 0 && (
               <span className="text-[var(--credit-red)] font-semibold">
-                -{formatINRCompact(openingBalanceSummary.payable)}
+                -{formatExactINR(openingBalanceSummary.payable)}
               </span>
             )}{' '}
             <span>({openingBalanceSummary.count})</span>
@@ -422,11 +427,11 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
             <ArrowDown className="w-3 h-3 shrink-0" strokeWidth={1.6} />
             <span className="truncate">{lenaLabel}</span>
           </span>
-          <p className="font-display font-tabular text-[14px] sm:text-base font-semibold text-[var(--debit-green)] truncate mt-0.5 whitespace-nowrap">
+          <p className="font-display font-tabular text-[13px] sm:text-base font-semibold text-[var(--debit-green)] truncate mt-0.5 whitespace-nowrap">
             <OdometerNumber
               value={displayRec}
               hidden={hideBalance}
-              compact={displayRec >= 100000}
+              exact
             />
           </p>
         </motion.button>
@@ -447,11 +452,11 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
               <ArrowUp className="w-3 h-3 shrink-0" strokeWidth={1.6} />
               <span className="truncate">{denaLabel}</span>
             </span>
-            <p className="font-display font-tabular text-[14px] sm:text-base font-semibold text-[var(--credit-red)] truncate mt-0.5 whitespace-nowrap">
+            <p className="font-display font-tabular text-[13px] sm:text-base font-semibold text-[var(--credit-red)] truncate mt-0.5 whitespace-nowrap">
               <OdometerNumber
                 value={displayPay}
                 hidden={hideBalance}
-                compact={displayPay >= 100000}
+                exact
               />
             </p>
           </motion.button>
@@ -473,11 +478,11 @@ export const HeroBalanceCard: React.FC<HeroBalanceCardProps> = ({
               <Wallet className="w-3 h-3 shrink-0" strokeWidth={1.6} />
               <span className="truncate">{copy.isHindi ? 'गल्ला' : 'Cash Drawer'}</span>
             </span>
-            <p className="font-display font-tabular text-[14px] sm:text-base font-semibold text-[var(--ink)] truncate mt-0.5 whitespace-nowrap">
+            <p className="font-display font-tabular text-[13px] sm:text-base font-semibold text-[var(--ink)] truncate mt-0.5 whitespace-nowrap">
               <OdometerNumber
                 value={cashDrawerBalance}
                 hidden={hideBalance}
-                compact={cashDrawerBalance >= 100000}
+                exact
               />
             </p>
           </motion.button>

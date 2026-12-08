@@ -3,7 +3,7 @@
 import React from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowRight, Info, X } from 'lucide-react';
-import { formatINRCompact } from '@/lib/i18n';
+import { formatExactINR } from '@/lib/i18n';
 import type { LanguageCode } from '@/lib/types';
 import { haptics } from '@/utils/haptics';
 import { APPLE_EASE, SNAPPY_SPRING } from '../motion/SpatialMotionEngine';
@@ -69,8 +69,8 @@ export const NoticeBoardBanner: React.FC<NoticeBoardBannerProps> = ({
       ? `${overdueCount} पार्टियां आज बकाया`
       : `${overdueCount} ${overdueCount === 1 ? 'party' : 'parties'} due today`;
     body = isHi
-      ? `${formatINRCompact(overdueTotal)} वसूली बाकी।`
-      : `${formatINRCompact(overdueTotal)} pending collection.`;
+      ? `${formatExactINR(overdueTotal)} वसूली बाकी।`
+      : `${formatExactINR(overdueTotal)} pending collection.`;
     actionLabel = isHi ? 'देखें' : 'Review';
     onAction = onReviewOverdue;
   } else if (backupNeeded && onExportBackup) {
@@ -93,8 +93,8 @@ export const NoticeBoardBanner: React.FC<NoticeBoardBannerProps> = ({
     noticeKey = `today-${Math.round(todayInflow)}-${Math.round(todayOutflow)}`;
     title = isHi ? 'आज का लेन-देन' : "Today's Counter";
     body = isHi
-      ? `आज आया ${formatINRCompact(todayInflow)} · गया ${formatINRCompact(todayOutflow)}।`
-      : `In ${formatINRCompact(todayInflow)} · Out ${formatINRCompact(todayOutflow)} today.`;
+      ? `आज आया ${formatExactINR(todayInflow)} · गया ${formatExactINR(todayOutflow)}।`
+      : `In ${formatExactINR(todayInflow)} · Out ${formatExactINR(todayOutflow)} today.`;
     actionLabel = isHi ? 'सुनें' : 'Listen';
     onAction = onListenSummary;
   }

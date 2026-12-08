@@ -89,6 +89,7 @@ import {
   computeUnifiedAppPulse,
   formatFinancialYearLabel,
   getFinancialYearId,
+  getFinancialYearRange,
   isIsoDateInFinancialYear,
   listAvailableFinancialYears,
   projectAccountsForFinancialYear,
@@ -719,10 +720,14 @@ function BolBahiAppInner() {
     [interestLoans, currentBusiness.id]
   );
 
-  const fyInterestLoans = useMemo(
-    () => filterLoansByFinancialYear(interestLoans, activeFyId, currentBusiness.id),
-    [interestLoans, activeFyId, currentBusiness.id]
-  );
+  const fyInterestLoans = useMemo(() => {
+    const fyRange = getFinancialYearRange(activeFyId);
+    return filterLoansByFinancialYear(
+      bizInterestLoans,
+      fyRange?.startIso ?? null,
+      fyRange?.endIso ?? null
+    );
+  }, [bizInterestLoans, activeFyId]);
 
   const interestSummary = useMemo(
     () => computeInterestPortfolioSummary(fyInterestLoans),
