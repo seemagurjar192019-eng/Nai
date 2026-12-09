@@ -732,7 +732,7 @@ export async function createAccount(params: {
     dueDate: parsed.data.dueDate,
     ...(limitVal > 0 ? { creditLimit: limitVal } : {}),
     balance: 0,
-    lastNote: 'Added Today',
+    lastNote: '',
     lastActivityAt: nowIso,
   };
   try {
@@ -740,7 +740,7 @@ export async function createAccount(params: {
       ...plain,
       name: await encRequired(params.dek, plain.name, 100, 'Customer'),
       phone: await enc(params.dek, plain.phone, 20),
-      lastNote: await encRequired(params.dek, plain.lastNote, 160, 'Added Today'),
+      lastNote: await enc(params.dek, plain.lastNote, 160),
     };
     await setDoc(doc(db, 'accounts', id), {
       ...stored,
@@ -810,9 +810,7 @@ export async function addTransactionAtomic(params: {
   const nowIso = params.billDate || new Date().toISOString();
   const delta = params.direction === 'given' ? cleanAmount : -cleanAmount;
   const txId = makeSafeId('tx');
-  const noteSummary =
-    clampStr(params.note, 160) ||
-    `${params.direction === 'given' ? 'Credit' : 'Payment'} ${formatExactINR(cleanAmount)}`;
+  const userNote = clampStr(params.note, 160);
 
   const shouldSyncGalla = Boolean(params.syncToGalla);
   const resolvedContext = params.personaContext || params.existingAccount?.personaContext;
@@ -822,7 +820,7 @@ export async function addTransactionAtomic(params: {
     let accountId: string;
     let newBalance: number;
     let accountCreated = false;
-    const encryptedLastNote = await encRequired(params.dek, noteSummary, 160, 'Updated');
+    const encryptedLastNote = await enc(params.dek, userNote, 160);
 
     if (params.existingAccount) {
       accountId = params.existingAccount.id;
@@ -906,7 +904,11 @@ export async function addTransactionAtomic(params: {
         mode: params.syncToGalla.mode,
         category: await encRequired(params.dek, category, 40, 'General'),
         amount: cleanAmount,
-        note: await enc(params.dek, `${params.customerName}: ${noteSummary}`, 200),
+        note: await enc(
+          params.dek,
+          userNote ? `${params.customerName}: ${userNote}` : params.customerName,
+          200
+        ),
         entryDate: clampStr(nowIso, 40),
         linkedRefId: txId,
         ...(params.createdByName
@@ -979,14 +981,11 @@ export async function updateTransactionAtomic(params: {
     }
     nextBalance = Math.round(nextBalance * 100) / 100;
     const latestIso = sorted[0]?.billDate || params.account.lastActivityAt;
-    const lastNotePlain = sorted[0]
-      ? clampStr(sorted[0].note, 160) ||
-        `${sorted[0].direction === 'given' ? 'Credit' : 'Payment'} ${formatExactINR(sorted[0].amount)}`
-      : 'No recent transactions';
+    const lastNotePlain = sorted[0] ? clampStr(sorted[0].note, 160) : '';
 
     batch.update(doc(db, 'accounts', params.account.id), {
       balance: nextBalance,
-      lastNote: await encRequired(params.dek, lastNotePlain, 160, 'No recent transactions'),
+      lastNote: await enc(params.dek, lastNotePlain, 160),
       lastActivityAt: latestIso,
       updatedAt: serverTimestamp(),
     });
@@ -1038,13 +1037,11 @@ export async function restoreTransactionAtomic(params: {
     }
     nextBalance = Math.round(nextBalance * 100) / 100;
     const latestIso = sorted[0]?.billDate || restored.billDate;
-    const lastNotePlain =
-      clampStr(sorted[0]?.note, 160) ||
-      `${sorted[0].direction === 'given' ? 'Credit' : 'Payment'} ${formatExactINR(sorted[0].amount)}`;
+    const lastNotePlain = clampStr(sorted[0]?.note, 160);
 
     batch.update(doc(db, 'accounts', params.account.id), {
       balance: nextBalance,
-      lastNote: await encRequired(params.dek, lastNotePlain, 160, 'Restored'),
+      lastNote: await enc(params.dek, lastNotePlain, 160),
       lastActivityAt: latestIso,
       updatedAt: serverTimestamp(),
     });
@@ -1067,7 +1064,7 @@ export async function deleteTransactionAtomic(params: {
 
     let nextBalance = 0;
     let latestIso = params.account.lastActivityAt;
-    let lastNotePlain = 'No recent transactions';
+    let lastNotePlain = '';
 
     if (params.remainingForAccount.length > 0) {
       const sorted = [...params.remainingForAccount].sort((a, b) =>
@@ -1078,14 +1075,12 @@ export async function deleteTransactionAtomic(params: {
       }
       nextBalance = Math.round(nextBalance * 100) / 100;
       latestIso = sorted[0].billDate;
-      lastNotePlain =
-        clampStr(sorted[0].note, 160) ||
-        `${sorted[0].direction === 'given' ? 'Credit' : 'Payment'} ${formatExactINR(sorted[0].amount)}`;
+      lastNotePlain = clampStr(sorted[0].note, 160);
     }
 
     batch.update(doc(db, 'accounts', params.account.id), {
       balance: nextBalance,
-      lastNote: await encRequired(params.dek, lastNotePlain, 160, 'No recent transactions'),
+      lastNote: await enc(params.dek, lastNotePlain, 160),
       lastActivityAt: latestIso,
       updatedAt: serverTimestamp(),
     });
@@ -1128,7 +1123,7 @@ export async function mergeAccountsInCloud(params: {
     const latest = allTargetTxs
       .slice()
       .sort((a, b) => (b.billDate || '').localeCompare(a.billDate || ''))[0];
-    const lastNotePlain = latest?.note || 'Merged Ledger';
+    const lastNotePlain = clampStr(latest?.note, 160);
     const latestIso = latest?.billDate || params.targetAccount.lastActivityAt;
 
     const batch = writeBatch(db);
@@ -1140,7 +1135,7 @@ export async function mergeAccountsInCloud(params: {
     }
     batch.update(doc(db, 'accounts', params.targetAccount.id), {
       balance: nextBalance,
-      lastNote: await encRequired(params.dek, lastNotePlain, 160, 'Merged Ledger'),
+      lastNote: await enc(params.dek, lastNotePlain, 160),
       lastActivityAt: latestIso,
       phone: await enc(params.dek, params.targetAccount.phone || params.sourceAccount.phone, 20),
       updatedAt: serverTimestamp(),
@@ -1667,7 +1662,7 @@ export async function restoreBusinessBackup(
         ...(a.promiseDate ? { promiseDate: clampStr(String(a.promiseDate), 24) } : {}),
         ...(a.promiseNote ? { promiseNote: await enc(dek, String(a.promiseNote), 160) } : {}),
         balance,
-        lastNote: await encRequired(dek, String(a.lastNote || 'Restored'), 160, 'Restored'),
+        lastNote: await enc(dek, String(a.lastNote || ''), 160),
         lastActivityAt: clampStr(String(a.lastActivityAt || new Date().toISOString()), 40),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),

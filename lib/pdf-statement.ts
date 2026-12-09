@@ -8,10 +8,12 @@ import {
   type AgriWorkerEntry,
 } from './agriculture-store';
 import {
+  buildPartyPassbookEntries,
   calculateLoanMetrics,
   computeInterestPortfolioSummary,
   getCompoundFrequencyLabel,
   getDayCountRuleLabel,
+  monthlyRateToDailyRate,
   type InterestLoan,
 } from './interest-store';
 import { formatExactINR } from './i18n';
@@ -568,17 +570,29 @@ export function buildInterestStatementPdfBase64(params: {
   loans: InterestLoan[];
   fyLabel: string;
   refDateIso: string;
+  fromDate?: string;
+  toDate?: string;
   titleOverride?: string;
 }): string {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const { businessName, upiId, loans, fyLabel, refDateIso, titleOverride } = params;
-  const summary = computeInterestPortfolioSummary(loans, refDateIso);
+  const { businessName, upiId, loans, fyLabel, refDateIso, fromDate, toDate, titleOverride } = params;
+  const effectiveToDate = toDate && toDate >= (fromDate || '') ? toDate : refDateIso;
+  const effectiveFromDate = fromDate && fromDate <= effectiveToDate ? fromDate : '';
+  const scopedLoans = loans.filter((l) => {
+    if (l.startDate > effectiveToDate) return false;
+    if (effectiveFromDate && l.settledAt && l.settledAt < effectiveFromDate) return false;
+    return true;
+  });
+  const summary = computeInterestPortfolioSummary(scopedLoans, effectiveToDate);
+  const periodLabel = effectiveFromDate
+    ? `${effectiveFromDate} to ${effectiveToDate}`
+    : `${fyLabel}`;
 
   let y = drawDocumentHeader(doc, {
     brandTitle: businessName,
     subtitle: titleOverride || 'Byaj Khata · Interest Book Statement',
-    rightTag: fyLabel,
-    generatedDate: refDateIso,
+    rightTag: periodLabel,
+    generatedDate: effectiveToDate,
   });
 
   y = drawSummaryBoxGrid(doc, y, [
@@ -589,14 +603,14 @@ export function buildInterestStatementPdfBase64(params: {
       value: formatPdfRs(Math.abs(summary.netDue)),
       tone: summary.netDue >= 0 ? 'green' : 'red',
     },
-    { label: 'Active Accounts', value: `${summary.activeCount} Active`, tone: 'neutral' },
+    { label: 'Paid Interest', value: formatPdfRs(summary.totalPaidInterest), tone: 'neutral' },
   ]);
 
-  const singleLoan = loans.length === 1 ? loans[0] : null;
-  const activeStatementLoans = loans.filter((l) => !l.reversedAt);
+  const singleLoan = scopedLoans.length === 1 ? scopedLoans[0] : null;
+  const activeStatementLoans = scopedLoans.filter((l) => !l.reversedAt);
   const rateKeys = new Set(
     activeStatementLoans.map((l) => {
-      const m = calculateLoanMetrics(l, refDateIso);
+      const m = calculateLoanMetrics(l, effectiveToDate);
       if (m.khataType === 'no_interest') return 'no_interest';
       return `${m.activeRatePct}:${m.activeRatePeriod}:${m.activeInterestType}:${l.dayCountConvention || 'calendar'}`;
     })
@@ -621,11 +635,11 @@ export function buildInterestStatementPdfBase64(params: {
   ];
   y = drawTableHeader(doc, y, cols);
 
-  for (const loan of loans) {
-    y = ensurePageSpace(doc, y, 16, `Byaj Khata Statement (${fyLabel})`);
+  for (const loan of scopedLoans) {
+    y = ensurePageSpace(doc, y, 16, `Byaj Khata Statement (${periodLabel})`);
     if (y === 26) y = drawTableHeader(doc, y, cols);
 
-    const m = calculateLoanMetrics(loan, refDateIso);
+    const m = calculateLoanMetrics(loan, effectiveToDate);
     const dirLabel = loan.direction === 'given' ? 'LENT (Get)' : 'BORROWED (Owe)';
     const typeTag =
       m.khataType === 'no_interest'
@@ -655,7 +669,9 @@ export function buildInterestStatementPdfBase64(params: {
     doc.text(
       m.khataType === 'no_interest'
         ? `0% · ${typeTag}`
-        : `${m.activeRatePct}%/${m.activeRatePeriod === 'month' ? 'mo' : 'yr'} · ${typeTag} · ${convTag}`,
+        : loan.rateInputMode === 'pct_day' && m.activeRatePeriod === 'month'
+          ? `${monthlyRateToDailyRate(m.activeRatePct)}%/d (${m.activeRatePct}%/mo) · ${typeTag}`
+          : `${m.activeRatePct}%/${m.activeRatePeriod === 'month' ? 'mo' : 'yr'} · ${typeTag} · ${convTag}`,
       96,
       y + 1.5
     );
@@ -683,9 +699,77 @@ export function buildInterestStatementPdfBase64(params: {
     y += 12.5;
   }
 
+  // Ledger Transactions table filtered by [effectiveFromDate, effectiveToDate] with Principal/Interest split
+  const passbookRows = buildPartyPassbookEntries(scopedLoans, effectiveToDate, {
+    includeReversed: false,
+  })
+    .filter((entry) => {
+      if (effectiveFromDate && entry.date < effectiveFromDate) return false;
+      if (entry.date > effectiveToDate) return false;
+      return entry.entrySide === 'gave' || entry.entrySide === 'got';
+    })
+    .reverse();
+
+  if (passbookRows.length > 0) {
+    y += 2;
+    y = ensurePageSpace(doc, y, 24, `Ledger Transactions (${periodLabel})`);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(15, 23, 42);
+    doc.text(
+      `Passbook Ledger Transactions (${effectiveFromDate ? `${effectiveFromDate} to ${effectiveToDate}` : `Up to ${effectiveToDate}`})`,
+      14,
+      y
+    );
+    y += 4;
+    const txCols = [
+      { label: 'Date', x: 16 },
+      { label: 'Entry & Split', x: 40 },
+      { label: 'You Gave', x: 158, align: 'right' as const },
+      { label: 'You Got', x: 194, align: 'right' as const },
+    ];
+    y = drawTableHeader(doc, y, txCols);
+    for (const row of passbookRows) {
+      y = ensurePageSpace(doc, y, 9, `Ledger Transactions (${periodLabel})`);
+      if (y === 26) y = drawTableHeader(doc, y, txCols);
+      const typeLabel =
+        row.type === 'payment'
+          ? 'Payment'
+          : row.type === 'waiver'
+            ? 'Waiver'
+            : row.type === 'topup'
+              ? 'Top Up'
+              : 'Loan Start';
+      const splitLabel =
+        row.type === 'payment' || row.type === 'waiver'
+          ? `${typeLabel} (Prin ${formatPdfRs(row.principalPart || 0)} | Int ${formatPdfRs(row.interestPart || 0)})`
+          : `${typeLabel} (Principal)`;
+      const detailText = row.note ? `${splitLabel} - ${row.note}` : splitLabel;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(row.date, 16, y);
+      doc.text(toPdfSafeText(detailText).slice(0, 56), 40, y);
+
+      if (row.entrySide === 'gave') {
+        doc.setTextColor(185, 28, 28);
+        doc.text(formatPdfRs(row.amount), 158, y, { align: 'right' });
+        doc.setTextColor(148, 163, 184);
+        doc.text('-', 194, y, { align: 'right' });
+      } else {
+        doc.setTextColor(148, 163, 184);
+        doc.text('-', 158, y, { align: 'right' });
+        doc.setTextColor(21, 128, 61);
+        doc.text(formatPdfRs(row.amount), 194, y, { align: 'right' });
+      }
+      y += 6;
+    }
+  }
+
   // When generating for a single loan, include detailed Date Slices / Rollover Milestones + Installments
   if (singleLoan) {
-    const m = calculateLoanMetrics(singleLoan, refDateIso);
+    const m = calculateLoanMetrics(singleLoan, effectiveToDate);
     const rulesNote = `Rules: ${getDayCountRuleLabel(singleLoan.dayCountConvention, false)}${
       singleLoan.includeStartDay ? ' · Start Day Inclusive' : ''
     }${singleLoan.includeEndDay ? ' · Closing Day Inclusive' : ''}${

@@ -25,7 +25,7 @@ import {
 export type InterestRatePeriod = 'month' | 'year';
 export type InterestType = 'simple' | 'compound';
 export type KhataType = 'no_interest' | 'simple' | 'compound' | 'installment';
-export type RateInputMode = 'saikda_month' | 'pct_month' | 'pct_year';
+export type RateInputMode = 'saikda_month' | 'pct_month' | 'pct_day' | 'pct_year';
 export type InstallmentFrequency = 'daily' | 'weekly' | 'monthly';
 export type InstallmentStatus = 'upcoming' | 'partial' | 'paid' | 'overdue' | 'settled';
 export type RoundingMode = 'exact_paise' | 'nearest_rupee';
@@ -257,8 +257,14 @@ export interface LoanMetrics {
 export interface InterestPortfolioSummary {
   totalPrincipal: number;
   totalLiveInterest: number;
+  totalPaidInterest: number;
+  givenPaidInterest: number;
+  takenPaidInterest: number;
   totalDailyRate: number;
   totalDue: number;
+  dueTodayCount: number;
+  dueTodayAmount: number;
+  overdueAmount: number;
   givenPrincipal: number;
   givenInterest: number;
   givenDailyRate: number;
@@ -462,7 +468,7 @@ export interface PartyCalculationBreakdown {
 export interface PortfolioDueReminder {
   loan: InterestLoan;
   metrics: LoanMetrics;
-  reasonType: 'overdue_due_date' | 'installment_overdue' | 'installment_upcoming' | 'monthly_reminder';
+  reasonType: 'overdue_due_date' | 'due_today' | 'installment_overdue' | 'installment_upcoming' | 'monthly_reminder';
   dueDateIso: string;
   dueAmount: number;
   urgency: 'high' | 'medium';
@@ -650,6 +656,16 @@ export function computeLiveSecondFractionAccrual(
  * Returns normalized monthly-equivalent rate % so 2%/month > 18%/year (1.5%/month)
  * when picking Highest Interest Rate First.
  */
+export function dailyRateToMonthlyRate(dailyRatePct: number): number {
+  if (!Number.isFinite(dailyRatePct) || dailyRatePct <= 0) return 0;
+  return Math.round(dailyRatePct * 30 * 10000) / 10000;
+}
+
+export function monthlyRateToDailyRate(monthlyRatePct: number): number {
+  if (!Number.isFinite(monthlyRatePct) || monthlyRatePct <= 0) return 0;
+  return Math.round((monthlyRatePct / 30) * 10000) / 10000;
+}
+
 export function getMonthlyEquivalentRate(
   ratePct: number,
   ratePeriod: InterestRatePeriod
@@ -664,8 +680,17 @@ export function getMonthlyEquivalentRate(
 export function formatSaikdaRate(
   ratePct: number,
   ratePeriod: InterestRatePeriod,
-  hi = false
+  hi = false,
+  rateInputMode?: RateInputMode
 ): string {
+  if (rateInputMode === 'pct_day' && ratePeriod === 'month') {
+    const dailyPct = monthlyRateToDailyRate(ratePct);
+    const cleanDaily = Number.isInteger(dailyPct) ? String(dailyPct) : String(dailyPct);
+    const cleanMo = Number.isInteger(ratePct) ? String(ratePct) : String(round2(ratePct));
+    return hi
+      ? `${cleanDaily}%/दिन (${cleanMo}%/माह)`
+      : `${cleanDaily}%/day (${cleanMo}%/mo)`;
+  }
   const monthlyEq = round2(getMonthlyEquivalentRate(ratePct, ratePeriod));
   const cleanPct = Number.isInteger(ratePct) ? String(ratePct) : String(round2(ratePct));
   const cleanSaikda = Number.isInteger(monthlyEq) ? String(monthlyEq) : String(monthlyEq);
@@ -685,8 +710,15 @@ export function formatSaikdaRate(
 export function formatCleanRateLabel(
   ratePct: number,
   ratePeriod: InterestRatePeriod,
-  hi = false
+  hi = false,
+  rateInputMode?: RateInputMode
 ): string {
+  if (rateInputMode === 'pct_day' && ratePeriod === 'month') {
+    const dailyPct = monthlyRateToDailyRate(ratePct);
+    const cleanDaily = Number.isInteger(dailyPct) ? String(dailyPct) : String(dailyPct);
+    const cleanMo = Number.isInteger(ratePct) ? String(ratePct) : String(round2(ratePct));
+    return hi ? `${cleanDaily}%/दिन · ${cleanMo}%/माह` : `${cleanDaily}%/day (${cleanMo}%/mo)`;
+  }
   const monthlyEq = round2(getMonthlyEquivalentRate(ratePct, ratePeriod));
   const cleanPct = Number.isInteger(ratePct) ? String(ratePct) : String(round2(ratePct));
   const cleanMonthly = Number.isInteger(monthlyEq) ? String(monthlyEq) : String(monthlyEq);
@@ -943,12 +975,22 @@ export function groupLoansByPerson(
       ? 'Mixed rates'
       : leadItem?.metrics.khataType === 'no_interest' || (leadItem?.metrics.activeRatePct ?? 0) === 0
         ? '0% Free'
-        : formatSaikdaRate(leadItem.metrics.activeRatePct, leadItem.metrics.activeRatePeriod, false);
+        : formatSaikdaRate(
+            leadItem.metrics.activeRatePct,
+            leadItem.metrics.activeRatePeriod,
+            false,
+            leadItem.loan.rateInputMode
+          );
     const rateSummaryLabelHi = hasMixedRates
       ? 'अलग-अलग दरें · Mixed rates'
       : leadItem?.metrics.khataType === 'no_interest' || (leadItem?.metrics.activeRatePct ?? 0) === 0
         ? 'बिना ब्याज (0%)'
-        : formatSaikdaRate(leadItem.metrics.activeRatePct, leadItem.metrics.activeRatePeriod, true);
+        : formatSaikdaRate(
+            leadItem.metrics.activeRatePct,
+            leadItem.metrics.activeRatePeriod,
+            true,
+            leadItem.loan.rateInputMode
+          );
 
     const netDuePaise = givenDuePaise - takenDuePaise;
     const netDue = paiseToNumber(netDuePaise);
@@ -1404,8 +1446,14 @@ export function computeInterestPortfolioSummary(
   const Z = BigInt(0);
   let totalPrincipalP = Z;
   let totalLiveInterestP = Z;
+  let totalPaidInterestP = Z;
+  let givenPaidInterestP = Z;
+  let takenPaidInterestP = Z;
   let totalDailyRateP = Z;
   let totalDueP = Z;
+  let dueTodayCount = 0;
+  let dueTodayAmountP = Z;
+  let overdueAmountP = Z;
   let givenPrincipalP = Z;
   let givenInterestP = Z;
   let givenDailyRateP = Z;
@@ -1422,22 +1470,65 @@ export function computeInterestPortfolioSummary(
   let installmentCount = 0;
   let noInterestCount = 0;
 
+  const refMs = parseIsoDayMs(refDateIso);
+  const currentMonthPrefix = refDateIso.slice(0, 7);
+
   for (const loan of loans) {
     if (loan.reversedAt) continue;
     const m = calculateLoanMetrics(loan, refDateIso);
     if (m.totalDue > 0) activeCount++;
     else settledCount++;
-    if (m.isOverdue) overdueCount++;
+    if (m.isOverdue) {
+      overdueCount++;
+      overdueAmountP += toPaiseBig(m.totalDue);
+    }
     if (m.khataType === 'installment' && !m.isSettled) installmentCount++;
     if (m.khataType === 'no_interest' && !m.isSettled) noInterestCount++;
 
+    // Determine whether this active loan has a payment/settlement due today (`refDateIso`)
+    if (!m.isSettled && m.totalDue > 0) {
+      let isDueToday = false;
+      let dueTodayAmt = m.totalDue;
+      if (m.installmentSummary?.nextDueDate === refDateIso) {
+        isDueToday = true;
+        dueTodayAmt = m.installmentSummary.nextDueAmount;
+      } else if (loan.dueDate === refDateIso) {
+        isDueToday = true;
+        dueTodayAmt = m.totalDue;
+      } else if (
+        loan.reminderDayOfMonth &&
+        loan.reminderDayOfMonth >= 1 &&
+        loan.reminderDayOfMonth <= 28 &&
+        refMs !== null &&
+        loan.startDate <= refDateIso
+      ) {
+        const refDt = new Date(refMs);
+        const remIso = msToIsoDay(
+          Date.UTC(refDt.getUTCFullYear(), refDt.getUTCMonth(), loan.reminderDayOfMonth)
+        );
+        const paidThisMonth = (loan.payments || []).some(
+          (p) => !p.reversedAt && p.paymentDate.startsWith(currentMonthPrefix)
+        );
+        if (!paidThisMonth && remIso === refDateIso) {
+          isDueToday = true;
+          dueTodayAmt = m.netInterestDue > 0 ? m.netInterestDue : m.totalDue;
+        }
+      }
+      if (isDueToday) {
+        dueTodayCount++;
+        dueTodayAmountP += toPaiseBig(dueTodayAmt);
+      }
+    }
+
     const curPrinP = toPaiseBig(m.currentPrincipal);
     const netIntP = toPaiseBig(m.netInterestDue);
+    const paidIntP = toPaiseBig(m.totalInterestPaid);
     const dailyP = toPaiseBig(m.dailyRate);
     const dueP = toPaiseBig(m.totalDue);
 
     totalPrincipalP += curPrinP;
     totalLiveInterestP += netIntP;
+    totalPaidInterestP += paidIntP;
     totalDailyRateP += dailyP;
     totalDueP += dueP;
 
@@ -1445,12 +1536,14 @@ export function computeInterestPortfolioSummary(
       givenCount++;
       givenPrincipalP += curPrinP;
       givenInterestP += netIntP;
+      givenPaidInterestP += paidIntP;
       givenDailyRateP += dailyP;
       givenDueP += dueP;
     } else {
       takenCount++;
       takenPrincipalP += curPrinP;
       takenInterestP += netIntP;
+      takenPaidInterestP += paidIntP;
       takenDailyRateP += dailyP;
       takenDueP += dueP;
     }
@@ -1462,8 +1555,14 @@ export function computeInterestPortfolioSummary(
   return {
     totalPrincipal: paiseToNumber(totalPrincipalP),
     totalLiveInterest: paiseToNumber(totalLiveInterestP),
+    totalPaidInterest: paiseToNumber(totalPaidInterestP),
+    givenPaidInterest: paiseToNumber(givenPaidInterestP),
+    takenPaidInterest: paiseToNumber(takenPaidInterestP),
     totalDailyRate: paiseToNumber(totalDailyRateP),
     totalDue: paiseToNumber(totalDueP),
+    dueTodayCount,
+    dueTodayAmount: paiseToNumber(dueTodayAmountP),
+    overdueAmount: paiseToNumber(overdueAmountP),
     givenPrincipal: paiseToNumber(givenPrincipalP),
     givenInterest: paiseToNumber(givenInterestP),
     givenDailyRate: paiseToNumber(givenDailyRateP),
@@ -1485,7 +1584,7 @@ export function computeInterestPortfolioSummary(
 }
 
 /**
- * Automatically surfaces overdue loans, missed/upcoming EMIs, and monthly due reminders.
+ * Automatically surfaces overdue loans, due-today loans, missed/upcoming EMIs, and monthly due reminders.
  */
 export function getPortfolioDueReminders(
   loans: InterestLoan[],
@@ -1530,12 +1629,23 @@ export function getPortfolioDueReminders(
       }
     }
 
-    // 2. Overall loan repayment dueDate passed or within 3 days
+    // 2. Overall loan repayment dueDate today or passed
     if (loan.dueDate && m.isOverdue) {
       reminders.push({
         loan,
         metrics: m,
         reasonType: 'overdue_due_date',
+        dueDateIso: loan.dueDate,
+        dueAmount: m.totalDue,
+        urgency: 'high',
+      });
+      continue;
+    }
+    if (loan.dueDate === refDateIso) {
+      reminders.push({
+        loan,
+        metrics: m,
+        reasonType: 'due_today',
         dueDateIso: loan.dueDate,
         dueAmount: m.totalDue,
         urgency: 'high',
@@ -2023,6 +2133,110 @@ export function generateNoDuesCertificateText(
   );
 }
 
+export interface PostSaveNotificationParams {
+  kind: 'new_loan' | 'payment' | 'gave_entry' | 'got_entry' | 'settled';
+  businessName: string;
+  personName: string;
+  date: string;
+  amount: number;
+  principalPart?: number;
+  interestPart?: number;
+  updatedBalanceDue: number;
+  balanceDirection: 'receivable' | 'payable' | 'settled';
+  rateLabel?: string;
+  upiId?: string;
+  hi?: boolean;
+}
+
+export function buildPostSaveNotificationMessage(params: PostSaveNotificationParams): string {
+  const {
+    kind,
+    businessName,
+    personName,
+    date,
+    amount,
+    principalPart = 0,
+    interestPart = 0,
+    updatedBalanceDue,
+    balanceDirection,
+    rateLabel,
+    upiId,
+    hi = false,
+  } = params;
+
+  const payLink =
+    balanceDirection === 'receivable' && updatedBalanceDue > 0 && upiId
+      ? buildUpiPaymentLink({
+          upiId,
+          payeeName: businessName || 'Ucred',
+          amount: updatedBalanceDue,
+          note: `${personName} Khata`,
+        })
+      : null;
+
+  if (hi) {
+    const actionLine =
+      kind === 'new_loan'
+        ? `नया ब्याज खाता दर्ज: ${formatExactINR(amount)}${rateLabel ? ` (${rateLabel})` : ''}`
+        : kind === 'settled'
+          ? `हिसाब चुकता दर्ज: ${formatExactINR(amount)} प्राप्त`
+          : kind === 'gave_entry'
+            ? `आपने दिए / लेन-देन दर्ज: ${formatExactINR(amount)}`
+            : `भुगतान प्राप्त: ${formatExactINR(amount)}`;
+
+    const splitLine =
+      (kind === 'payment' || kind === 'got_entry') && (interestPart > 0 || principalPart > 0)
+        ? `समायोजन: ब्याज ${formatExactINR(interestPart)} + मूलधन ${formatExactINR(principalPart)}\n`
+        : '';
+
+    const balLabel =
+      balanceDirection === 'settled'
+        ? 'शेष बाकी: ₹0 (चुकता)'
+        : balanceDirection === 'receivable'
+          ? `नया बाकी (देय): ${formatExactINR(updatedBalanceDue)}`
+          : `नया बाकी (लेना): ${formatExactINR(updatedBalanceDue)}`;
+
+    return (
+      `नमस्ते ${personName} जी,\n` +
+      `${businessName} खाता अपडेट (${date}):\n` +
+      `${actionLine}\n` +
+      splitLine +
+      `${balLabel}` +
+      (payLink ? `\nUPI लिंक: ${payLink}` : '')
+    );
+  }
+
+  const actionLine =
+    kind === 'new_loan'
+      ? `New Khata Recorded: ${formatExactINR(amount)}${rateLabel ? ` (${rateLabel})` : ''}`
+      : kind === 'settled'
+        ? `Account Settled: ${formatExactINR(amount)} paid`
+        : kind === 'gave_entry'
+          ? `Entry Recorded (Given): ${formatExactINR(amount)}`
+          : `Payment Recorded: ${formatExactINR(amount)}`;
+
+  const splitLine =
+    (kind === 'payment' || kind === 'got_entry') && (interestPart > 0 || principalPart > 0)
+      ? `Split: Interest ${formatExactINR(interestPart)} + Principal ${formatExactINR(principalPart)}\n`
+      : '';
+
+  const balLabel =
+    balanceDirection === 'settled'
+      ? 'Remaining Balance: ₹0 (Settled)'
+      : balanceDirection === 'receivable'
+        ? `Updated Balance Due: ${formatExactINR(updatedBalanceDue)}`
+        : `Updated Balance Payable: ${formatExactINR(updatedBalanceDue)}`;
+
+  return (
+    `Dear ${personName},\n` +
+    `${businessName} Khata Update (${date}):\n` +
+    `${actionLine}\n` +
+    splitLine +
+    `${balLabel}` +
+    (payLink ? `\nPay via UPI: ${payLink}` : '')
+  );
+}
+
 let memoryLoans: InterestLoan[] = [];
 
 export function clearInterestLoansForTests(): void {
@@ -2262,7 +2476,7 @@ export function applyPaymentToLoanObject(
       interestDeducted: 0,
       principalDeducted: 0,
       entryGroupId: payload.entryGroupId,
-      note: payload.note?.trim(),
+      note: payload.note?.trim() || undefined,
       createdAt: payload.createdAt || new Date().toISOString(),
     });
   }
@@ -2289,7 +2503,7 @@ export function applyPaymentToLoanObject(
           waivedInterest: round2(waivedInt),
           waivedPrincipal: round2(waivedPrin),
           totalWaived,
-          note: payload.note?.trim() || 'Final settlement waiver',
+          note: payload.note?.trim() || undefined,
           createdAt: new Date().toISOString(),
         },
       ];
@@ -2399,7 +2613,7 @@ export function reviseLoanRate(
     ratePeriod: payload.ratePeriod,
     interestType: payload.interestType,
     compoundFrequency: payload.compoundFrequency,
-    note: payload.note?.trim(),
+    note: payload.note?.trim() || undefined,
     createdAt: new Date().toISOString(),
   };
 
@@ -2485,7 +2699,7 @@ export function settleLoanWithWaiver(
     amount: payload.paidAmount,
     allocation: payload.allocation,
     paymentDate: payload.paymentDate,
-    note: payload.note || 'Settled & waived remaining balance',
+    note: payload.note?.trim() || undefined,
     waiveRemaining: true,
   });
   if (payload.waiverCategory && updated.waivers && updated.waivers.length > 0) {
@@ -2524,7 +2738,7 @@ export function capitalizeInterestBahiBadli(
     amount: capAmt,
     isBahiBadli: true,
     interestCapitalized: capAmt,
-    note: note?.trim() || 'Bahi Badli · Interest capitalized into Principal',
+    note: note?.trim() || undefined,
     createdAt: new Date().toISOString(),
   };
 

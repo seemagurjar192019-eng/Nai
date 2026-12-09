@@ -86,13 +86,14 @@ import {
   printEscPosViaBluetooth,
 } from '@/lib/thermal-printer';
 import {
+  buildReadOnlyPartyStatementHtml,
+  buildTransactionMetaParts,
   computeDateOffsetIso,
   computeProjectedLedgerBalance,
   formatPartySummaryClipboardText,
   formatProjectedBalanceLabel,
   normalizeIndianPhoneInput,
   matchesPhoneticQuery,
-  buildReadOnlyPartyStatementHtml,
 } from '@/lib/ux-helpers';
 import type {
   Business,
@@ -523,7 +524,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
       if (e.key >= '0' && e.key <= '9') {
         e.preventDefault();
         handleKeypadPressRef.current(e.key);
-      } else if (['+', '-', '*', '/'].includes(e.key)) {
+      } else if (['+', '-', '*'].includes(e.key)) {
         e.preventDefault();
         handleKeypadPressRef.current(e.key === '*' ? '×' : e.key);
       } else if (e.key === '.') {
@@ -772,7 +773,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 onBack();
               }}
               aria-label="Back to Ledger"
-              className="min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center text-[var(--ink)] hover:bg-[var(--surface-subtle)] active:scale-95 transition shrink-0"
+              className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink)] hover:bg-[var(--surface-subtle)] active:scale-95 transition shrink-0"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -796,7 +797,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 setConfirmDeleteCustomer(false);
                 setShowProfileDrawer(true);
               }}
-              className="text-left flex-1 min-w-0 min-h-[40px] flex flex-col justify-center"
+              className="text-left flex-1 min-w-0 min-h-[44px] flex flex-col justify-center"
             >
               <h2 className="font-display text-[15px] sm:text-base font-extrabold text-[var(--ink)] truncate">
                 {account.name}
@@ -811,26 +812,6 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
-            {account.balance > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.tap();
-                  const estDays = estimateInterestDaysForParty(
-                    account,
-                    transactions,
-                    getLocalDateKey()
-                  );
-                  setVyaajDays(String(estDays));
-                  setShowVyaajModal(true);
-                }}
-                aria-label={copy.isHindi ? 'ब्याज कैलकुलेटर' : 'Interest Calculator'}
-                title={copy.isHindi ? 'मासिक ब्याज कैलकुलेटर' : 'Calculate Monthly Interest'}
-                className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
-              >
-                <Calculator className="w-4 h-4" />
-              </button>
-            )}
             <button
               type="button"
               onClick={async () => {
@@ -870,39 +851,10 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
               }}
               aria-label={copy.isHindi ? 'PDF स्टेटमेंट डाउनलोड करें' : 'Download PDF Statement'}
               title={copy.isHindi ? 'A4 PDF स्टेटमेंट डाउनलोड करें' : 'Download Standard A4 PDF Statement'}
-              className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
+              className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
             >
               <FileText className="w-4 h-4" />
             </button>
-            <button
-              type="button"
-              onClick={() => void handlePrintThermalPartyStatement()}
-              aria-label={copy.isHindi ? '58mm थर्मल रसीद प्रिंट करें' : 'Print 58mm Thermal Slip'}
-              title={copy.isHindi ? 'ब्लूटूथ से 58mm थर्मल रसीद प्रिंट करें' : 'Print 58mm Thermal Slip via Bluetooth'}
-              className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
-            >
-              <Printer className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleExportReadOnlyHtml()}
-              aria-label={copy.isHindi ? 'डिजिटल HTML स्टेटमेंट निर्यात करें' : 'Export Interactive HTML Statement'}
-              title={copy.isHindi ? 'इंटरएक्टिव HTML स्टेटमेंट निर्यात करें' : 'Export Standalone Interactive HTML Statement'}
-              className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
-            >
-              <Globe className="w-4 h-4" />
-            </button>
-            {account.balance > 0 && (
-              <button
-                type="button"
-                onClick={() => void handleExportLegalDemandNotice()}
-                aria-label={copy.isHindi ? '15-दिन कानूनी नोटिस' : '15-Day Statutory Legal Demand Notice'}
-                title={copy.isHindi ? '15-दिन कानूनी मांग नोटिस PDF' : '15-Day Statutory Legal Demand Notice PDF'}
-                className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--credit-red)] hover:bg-[var(--credit-tint)] active:scale-95 transition"
-              >
-                <Scale className="w-4 h-4" />
-              </button>
-            )}
             <button
               type="button"
               onClick={async () => {
@@ -919,11 +871,16 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 if (ok) {
                   setSummaryCopied(true);
                   setTimeout(() => setSummaryCopied(false), 2000);
+                } else {
+                  dispatchIslandToast({
+                    kind: 'error',
+                    title: copy.isHindi ? 'क्लिपबोर्ड कॉपी उपलब्ध नहीं है' : 'Clipboard copy blocked',
+                  });
                 }
               }}
               aria-label={copy.isHindi ? 'खाता सारांश कॉपी करें' : 'Copy Statement Summary'}
               title={copy.isHindi ? 'खाता सारांश कॉपी करें' : 'Copy Party Summary'}
-              className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
+              className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
             >
               {summaryCopied ? (
                 <Check className="w-4 h-4 text-[var(--debit-green)]" />
@@ -938,66 +895,92 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 setSearchOpen((v) => !v);
               }}
               aria-label={copy.isHindi ? 'लेन-देन खोजें' : 'Search entries'}
-              className="w-9 h-10 rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
+              className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] active:scale-95 transition"
             >
               <Search className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {(onToggleHideBalance || (onOpenParchiScanner && capabilities.focus !== 'personal')) && (
-          <div className="px-3 pb-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              {onOpenParchiScanner && capabilities.focus !== 'personal' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptics.tap();
-                    onOpenParchiScanner();
-                  }}
-                  aria-label={copy.isHindi ? 'रसीद स्कैन' : 'Scan Receipt'}
-                  className="min-h-[32px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 hover:bg-[var(--brand-tint)] active:scale-95 transition"
-                >
-                  <Camera className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
-                  <span>{copy.isHindi ? 'रसीद स्कैन' : 'Scan Receipt'}</span>
-                </button>
-              )}
-              {onToggleHideBalance && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptics.tap();
-                    onToggleHideBalance();
-                  }}
-                  aria-label={hideBalance ? (copy.isHindi ? 'रकम दिखाएं' : 'Show balances') : (copy.isHindi ? 'रकम छिपाएं' : 'Hide balances')}
-                  className="min-h-[32px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 hover:bg-[var(--brand-tint)] active:scale-95 transition"
-                >
-                  {hideBalance ? <EyeOff className="w-3.5 h-3.5 text-[var(--ink-muted)]" /> : <Eye className="w-3.5 h-3.5 text-[var(--ink-muted)]" />}
-                  <span>{hideBalance ? (copy.isHindi ? 'रकम दिखाएं' : 'Show ₹') : (copy.isHindi ? 'रकम छिपाएं' : 'Hide ₹')}</span>
-                </button>
-              )}
-            </div>
-            {account.balance > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.tap();
-                  const estDays = estimateInterestDaysForParty(
-                    account,
-                    transactions,
-                    getLocalDateKey()
-                  );
-                  setVyaajDays(String(estDays));
-                  setShowVyaajModal(true);
-                }}
-                className="min-h-[32px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold text-[var(--ink)] inline-flex items-center gap-1 hover:bg-[var(--brand-tint)] active:scale-95 transition"
-              >
-                <Calculator className="w-3 h-3 text-[var(--ink-muted)]" />
-                <span>{copy.isHindi ? 'ब्याज' : 'Interest'}</span>
-              </button>
-            )}
-          </div>
-        )}
+        <div className="px-3 pb-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {account.balance > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                const estDays = estimateInterestDaysForParty(
+                  account,
+                  transactions,
+                  getLocalDateKey()
+                );
+                setVyaajDays(String(estDays));
+                setShowVyaajModal(true);
+              }}
+              aria-label={copy.isHindi ? 'ब्याज कैलकुलेटर' : 'Interest Calculator'}
+              className="min-h-[40px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-[var(--brand-tint)] active:scale-95 transition"
+            >
+              <Calculator className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+              <span>{copy.isHindi ? 'ब्याज' : 'Interest'}</span>
+            </button>
+          )}
+          {onOpenParchiScanner && capabilities.focus !== 'personal' && (
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                onOpenParchiScanner();
+              }}
+              aria-label={copy.isHindi ? 'रसीद स्कैन' : 'Scan Receipt'}
+              className="min-h-[40px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-[var(--brand-tint)] active:scale-95 transition"
+            >
+              <Camera className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+              <span>{copy.isHindi ? 'रसीद स्कैन' : 'Scan Receipt'}</span>
+            </button>
+          )}
+          {onToggleHideBalance && (
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap();
+                onToggleHideBalance();
+              }}
+              aria-label={hideBalance ? (copy.isHindi ? 'रकम दिखाएं' : 'Show balances') : (copy.isHindi ? 'रकम छिपाएं' : 'Hide balances')}
+              className="min-h-[40px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-[var(--brand-tint)] active:scale-95 transition"
+            >
+              {hideBalance ? <EyeOff className="w-3.5 h-3.5 text-[var(--ink-muted)]" /> : <Eye className="w-3.5 h-3.5 text-[var(--ink-muted)]" />}
+              <span>{hideBalance ? (copy.isHindi ? 'रकम दिखाएं' : 'Show ₹') : (copy.isHindi ? 'रकम छिपाएं' : 'Hide ₹')}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handlePrintThermalPartyStatement()}
+            aria-label={copy.isHindi ? '58mm थर्मल रसीद प्रिंट करें' : 'Print 58mm Thermal Slip'}
+            className="min-h-[40px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-[var(--brand-tint)] active:scale-95 transition"
+          >
+            <Printer className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+            <span>{copy.isHindi ? 'प्रिंट स्लिप' : 'Print Slip'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExportReadOnlyHtml()}
+            aria-label={copy.isHindi ? 'डिजिटल HTML स्टेटमेंट निर्यात करें' : 'Export Interactive HTML Statement'}
+            className="min-h-[40px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-semibold text-[var(--ink)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-[var(--brand-tint)] active:scale-95 transition"
+          >
+            <Globe className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+            <span>{copy.isHindi ? 'HTML स्टेटमेंट' : 'HTML'}</span>
+          </button>
+          {account.balance > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleExportLegalDemandNotice()}
+              aria-label={copy.isHindi ? '15-दिन कानूनी नोटिस' : '15-Day Statutory Legal Demand Notice'}
+              className="min-h-[40px] px-3 rounded-full bg-[var(--credit-tint)] border border-[var(--credit-red)]/25 text-[11px] font-semibold text-[var(--credit-red)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active:scale-95 transition"
+            >
+              <Scale className="w-3.5 h-3.5" />
+              <span>{copy.isHindi ? 'कानूनी नोटिस' : 'Legal Notice'}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Credit Limit Exceeded & Low Trust Score Badges */}
@@ -1182,9 +1165,12 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                 const isGiven = tx.direction === 'given';
                 const isExpanded = expandedTxId === tx.id;
                 const delaySec = Math.min(runningRowIdx++, 10) * 0.025;
-                const metaParts: string[] = [formatTimeOnly(tx.billDate)];
-                if (tx.createdByName) metaParts.push(tx.createdByName);
-                if (tx.gallaSynced) metaParts.push('Cashbook');
+                const metaParts = buildTransactionMetaParts({
+                  timeLabel: formatTimeOnly(tx.billDate),
+                  createdByName: tx.createdByName,
+                  gallaSynced: tx.gallaSynced,
+                  showStaffAudit: capabilities.focus !== 'personal',
+                });
 
                 const slipUrl = buildWhatsAppUrl(
                   account.phone,
@@ -1914,7 +1900,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                       haptics.tap();
                       setEditDueDate(computeDateOffsetIso(preset.days));
                     }}
-                    className="min-h-[26px] px-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap active:scale-95 transition"
+                    className="min-h-[36px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap active:scale-95 transition"
                   >
                     {preset.label}
                   </button>
@@ -1926,7 +1912,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                       haptics.tap();
                       setEditDueDate('');
                     }}
-                    className="min-h-[26px] px-1.5 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
+                    className="min-h-[36px] px-2 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
                   >
                     Clear
                   </button>
@@ -2076,11 +2062,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                     {copy.isHindi ? 'मासिक दर (% / माह)' : 'Monthly Rate (% / mo)'}
                   </label>
                   <input
-                    type="number"
-                    step="0.01"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
+                    onKeyDown={blockNonNumericKeys}
                     value={vyaajRatePct}
-                    onChange={(e) => setVyaajRatePct(e.target.value)}
+                    onChange={(e) => setVyaajRatePct(sanitizeAmountInput(e.target.value, 6, 2))}
                     className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-bold font-tabular text-[var(--ink)] outline-none"
                   />
                 </div>
@@ -2089,10 +2075,11 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                     {copy.isHindi ? 'बीते दिन (Actual/30)' : 'Elapsed Days (Actual/30)'}
                   </label>
                   <input
-                    type="number"
-                    min="0"
+                    type="text"
+                    inputMode="numeric"
+                    onKeyDown={blockNonNumericKeys}
                     value={vyaajDays}
-                    onChange={(e) => setVyaajDays(e.target.value)}
+                    onChange={(e) => setVyaajDays(sanitizeAmountInput(e.target.value, 5, 0))}
                     className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] px-3 text-base font-bold font-tabular text-[var(--ink)] outline-none"
                   />
                 </div>
@@ -2107,7 +2094,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                       haptics.tap();
                       setVyaajRatePct(r);
                     }}
-                    className={`flex-1 min-h-[38px] rounded-xl text-xs font-bold ${
+                    className={`flex-1 min-h-[44px] rounded-xl text-xs font-bold ${
                       vyaajRatePct === r
                         ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                         : 'bg-[var(--app-bg)] text-[var(--ink)]'
@@ -2146,7 +2133,9 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                   ? (copy.isHindi ? 'जोड़ रहे हैं...' : 'Posting...')
                   : (copy.isHindi
                       ? `${formatExactINR(res.interestAmount)} ब्याज खाते में जोड़ें`
-                      : `Post ${formatExactINR(res.interestAmount)} Interest as Credit`)}
+                      : capabilities.focus === 'personal'
+                        ? `Add ${formatExactINR(res.interestAmount)} Interest to You Gave`
+                        : `Post ${formatExactINR(res.interestAmount)} Interest as Credit`)}
               </button>
             </div>
           );
@@ -2178,7 +2167,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                       exit={{ opacity: 0, y: 80 }}
                       transition={IOS26_SPRING}
                       onClick={(e) => e.stopPropagation()}
-                      className="pointer-events-auto w-full max-w-[460px] max-h-[96dvh] rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet flex-1 min-h-0 flex flex-col justify-between overflow-y-auto ios-bounce-scroll no-scrollbar px-4 pt-5 pb-[max(14px,var(--safe-bottom))]"
+                      className="pointer-events-auto w-full max-w-[460px] max-h-[96dvh] rounded-t-[32px] sm:rounded-[32px] ios-glass-sheet min-h-0 flex flex-col justify-between overflow-y-auto ios-bounce-scroll no-scrollbar px-4 pt-5 pb-[max(14px,var(--safe-bottom))]"
                     >
                       <div className="flex items-center justify-between gap-2 min-w-0 shrink-0">
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -2313,14 +2302,14 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                               onBlur={() => setCalcInputFocused(false)}
                               onChange={(e) => setCalcNote(e.target.value)}
                               placeholder={copy.isHindi ? 'विवरण जोड़ें (वैकल्पिक)' : 'Add note (optional)'}
-                              className="w-full bg-transparent text-base font-medium text-[var(--ink)] outline-none pr-8"
+                              className="w-full bg-transparent text-base font-medium text-[var(--ink)] outline-none pr-10"
                             />
                             {calcNote && (
                               <button
                                 type="button"
                                 onClick={() => setCalcNote('')}
                                 aria-label={copy.isHindi ? 'नोट हटाएं' : 'Clear note'}
-                                className="absolute right-0 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] flex items-center justify-center hover:text-[var(--ink)]"
+                                className="absolute right-0 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] flex items-center justify-center hover:text-[var(--ink)]"
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
@@ -2345,8 +2334,6 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                             <input
                               type="date"
                               value={calcDate}
-                              onFocus={() => setCalcInputFocused(true)}
-                              onBlur={() => setCalcInputFocused(false)}
                               onChange={(e) => setCalcDate(e.target.value)}
                               className="bg-transparent text-base font-tabular outline-none min-w-0"
                             />
@@ -2392,7 +2379,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                                     haptics.tap();
                                     setSyncGallaMode(opt.id);
                                   }}
-                                  className={`min-h-[38px] px-3 rounded-xl text-[11px] font-extrabold active:scale-95 transition ${
+                                  className={`min-h-[40px] px-3 rounded-xl text-[11px] font-extrabold active:scale-95 transition ${
                                     syncGallaMode === opt.id
                                       ? 'bg-[var(--brand)] text-[var(--brand-fg)] shadow-xs'
                                       : 'bg-[var(--app-bg)] text-[var(--ink-muted)]'
@@ -2477,7 +2464,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                                   const current = evaluateCalcExpression(calcExpr);
                                   setCalcExpr(String(Math.round((current + inc) * 100) / 100));
                                 }}
-                                className="min-h-[38px] px-3 rounded-xl liquid-glass text-xs font-extrabold font-tabular text-[var(--ink)] whitespace-nowrap"
+                                className="min-h-[44px] px-3 rounded-xl liquid-glass text-xs font-extrabold font-tabular text-[var(--ink)] whitespace-nowrap"
                               >
                                 +₹{inc}
                               </motion.button>
@@ -2521,7 +2508,7 @@ export const PartyStatementView: React.FC<PartyStatementViewProps> = ({
                               document.activeElement.blur();
                             }
                           }}
-                          className="mt-2 w-full min-h-[42px] rounded-2xl liquid-glass text-xs font-bold text-[var(--brand-accent)] shrink-0"
+                          className="mt-2 w-full min-h-[44px] rounded-2xl liquid-glass text-xs font-bold text-[var(--brand-accent)] shrink-0"
                         >
                           {copy.isHindi ? 'टाइपिंग पूरी हुई · ₹ कीपैड दिखाएं' : 'Done typing · Show ₹ Keypad'}
                         </button>

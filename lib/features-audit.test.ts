@@ -237,4 +237,44 @@ describe('Ucred Audit Pure Logic Suites', () => {
     const backupLow = isWeeklyBackupRecommended(3);
     assert.equal(backupLow.needed, false);
   });
+
+  it('preserves empty optional notes cleanly on contact creation and ₹5,000 You Gave entries', () => {
+    let vault = createInitialGuestVault();
+    const bizId = vault.businesses[0].id;
+
+    const createdRes = applyCreateAccount(vault, {
+      businessId: bizId,
+      kind: 'customer',
+      personaContext: 'personal',
+      name: 'Temp Friend',
+    });
+    vault = createdRes.vault;
+    assert.equal(createdRes.created.lastNote, '');
+
+    const txRes = applyAddTransactionAtomic(vault, {
+      businessId: bizId,
+      existingAccount: createdRes.created,
+      customerName: 'Temp Friend',
+      kind: 'customer',
+      personaContext: 'personal',
+      direction: 'given',
+      amount: 5000,
+      note: '',
+      syncToGalla: { mode: 'cash' },
+    });
+    assert.equal(txRes.tx.direction, 'given');
+    assert.equal(txRes.tx.note, '');
+    assert.equal(txRes.account.balance, 5000);
+    assert.equal(txRes.account.lastNote, '');
+    assert.equal(txRes.vault.cashbookEntries[0]?.category, 'Cash Credit');
+    assert.equal(txRes.vault.cashbookEntries[0]?.note, 'Temp Friend');
+
+    const interestPreview = calculateMonthlySimpleInterest({
+      principal: 5000,
+      monthlyRatePct: 2,
+      daysElapsed: 30,
+    });
+    assert.equal(interestPreview.interestAmount, 100);
+    assert.equal(interestPreview.totalPayable, 5100);
+  });
 });

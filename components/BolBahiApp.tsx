@@ -2614,11 +2614,7 @@ function BolBahiAppInner() {
     const resolvedKind: AccountKind = capabilities.showSuppliers
       ? match?.kind || entry.kind
       : 'customer';
-    const composedNote = entry.note
-      ? entry.note
-      : entry.voiceRaw
-        ? `Voice: ${entry.voiceRaw}`
-        : '';
+    const composedNote = entry.note || '';
 
     const res = applyAddTransactionAtomic(guestVaultRef.current, {
       businessId: currentBusiness.id,
@@ -2630,7 +2626,10 @@ function BolBahiAppInner() {
       amount: entry.amount,
       note: composedNote,
       voiceRaw: entry.voiceRaw,
-      createdByName: activeOperator.name,
+      createdByName:
+        capabilities.focus !== 'personal' && activeOperator.staffId !== 'owner'
+          ? activeOperator.name
+          : undefined,
       createdByRole: activeOperator.role,
     });
     const finalVault = applyRecordActivityLog(res.vault, {
@@ -2688,7 +2687,10 @@ function BolBahiAppInner() {
       direction: payload.direction,
       amount: payload.amount,
       note: payload.note,
-      createdByName: activeOperator.name,
+      createdByName:
+        capabilities.focus !== 'personal' && activeOperator.staffId !== 'owner'
+          ? activeOperator.name
+          : undefined,
       createdByRole: activeOperator.role,
       syncToGalla: capabilities.showGalla ? payload.syncToGalla : null,
     });
@@ -2750,7 +2752,10 @@ function BolBahiAppInner() {
       direction: payload.direction,
       amount: payload.amount,
       note: payload.note || '',
-      createdByName: activeOperator.name,
+      createdByName:
+        capabilities.focus !== 'personal' && activeOperator.staffId !== 'owner'
+          ? activeOperator.name
+          : undefined,
       createdByRole: activeOperator.role,
     });
     const finalVault = applyRecordActivityLog(res.vault, {
@@ -3578,7 +3583,10 @@ function BolBahiAppInner() {
                   amount: netBill,
                   note: `Bill ${payload.billNumber}`,
                   billDate: payload.billDate,
-                  createdByName: activeOperator.name,
+                  createdByName:
+                    capabilities.focus !== 'personal' && activeOperator.staffId !== 'owner'
+                      ? activeOperator.name
+                      : undefined,
                   createdByRole: activeOperator.role,
                 });
                 nextVault = txRes.vault;
@@ -3587,7 +3595,10 @@ function BolBahiAppInner() {
               const billRes = applySaveBillDocument(nextVault, {
                 businessId: currentBusiness.id,
                 linkedTxId,
-                createdByName: activeOperator.name,
+                createdByName:
+                  capabilities.focus !== 'personal' && activeOperator.staffId !== 'owner'
+                    ? activeOperator.name
+                    : undefined,
                 ...payload,
               });
               const loggedVault = applyRecordActivityLog(billRes.vault, {
@@ -3882,7 +3893,10 @@ function BolBahiAppInner() {
                   note: payload.note,
                   billDate: payload.billDate,
                   billImage: payload.billImage,
-                  createdByName: activeOperator.name,
+                  createdByName:
+                    capabilities.focus !== 'personal' && activeOperator.staffId !== 'owner'
+                      ? activeOperator.name
+                      : undefined,
                   createdByRole: activeOperator.role,
                   syncToGalla: capabilities.showGalla ? payload.syncToGalla : null,
                 });
@@ -4506,10 +4520,13 @@ function BolBahiAppInner() {
             personaContext: match?.personaContext || personaAdaptation.activeFocus,
             direction: payload.direction,
             amount: payload.amount,
-            note: payload.note || 'Receipt Scan',
+            note: payload.note || '',
             billDate: payload.billDate,
             billImage: payload.billImage,
-            createdByName: activeOperator.name,
+            createdByName:
+              capabilities.focus !== 'personal' && activeOperator.staffId !== 'owner'
+                ? activeOperator.name
+                : undefined,
             createdByRole: activeOperator.role,
           });
           let nextVault = res.vault;

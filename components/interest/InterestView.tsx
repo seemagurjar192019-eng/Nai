@@ -33,12 +33,14 @@ import {
   applyPartyGaveOrGotToLoansList,
   buildPartyCalculationBreakdown,
   buildPartyPassbookEntries,
+  buildPostSaveNotificationMessage,
   calculateLoanMetrics,
   capitalizeInterestBahiBadli,
   computeFilteredInterestHero,
   computeInterestPortfolioSummary,
   computeLiveSecondFractionAccrual,
   createInterestLoan,
+  dailyRateToMonthlyRate,
   deleteInterestLoan,
   filterLoansByFinancialYear,
   formatCleanRateLabel,
@@ -56,6 +58,7 @@ import {
   INTEREST_LOANS_EVENT,
   loadInterestLoans,
   modifyPartyPassbookEntry,
+  monthlyRateToDailyRate,
   previewModifyPartyPassbookEntry,
   recordCascadingPersonPayment,
   recordLoanPayment,
@@ -77,6 +80,7 @@ import {
   type PartyPassbookEntry,
   type PassbookEventType,
   type PaymentAllocation,
+  type RateInputMode,
   type LoanDirection,
 } from '@/lib/interest-store';
 import { getFinancialYearRange, type FinancialYearId } from '@/lib/fy-session';
@@ -98,7 +102,7 @@ import {
   getAppCopy,
   MAX_SAFE_MONEY_AMOUNT,
 } from '@/lib/i18n';
-import { saveAndShareDocument, shareTextNatively } from '@/lib/native-permissions';
+import { copyTextNatively, saveAndShareDocument, shareTextNatively } from '@/lib/native-permissions';
 import { useBackStack } from '@/hooks/useBackStack';
 import { haptics } from '@/utils/haptics';
 import {
@@ -225,6 +229,8 @@ export const InterestView: React.FC<InterestViewProps> = ({
   const [youGaveGotRatePct, setYouGaveGotRatePct] = useState('2');
   const [youGaveGotRatePeriod, setYouGaveGotRatePeriod] =
     useState<InterestRatePeriod>('month');
+  const [youGaveGotRateInputMode, setYouGaveGotRateInputMode] =
+    useState<RateInputMode>('saikda_month');
   const [youGaveGotDayConv, setYouGaveGotDayConv] =
     useState<DayCountConvention>('mahajani_30');
   const [youGaveGotInterestType, setYouGaveGotInterestType] =
@@ -242,6 +248,19 @@ export const InterestView: React.FC<InterestViewProps> = ({
   } | null>(null);
   const [reverseReason, setReverseReason] = useState('');
   const [reopenTargetLoan, setReopenTargetLoan] = useState<InterestLoan | null>(null);
+  const [postSavePreview, setPostSavePreview] = useState<{
+    title: string;
+    personName: string;
+    phone?: string;
+    message: string;
+  } | null>(null);
+  const [pdfExportTarget, setPdfExportTarget] = useState<{
+    loans: InterestLoan[];
+    titleSlug: string;
+    titleOverride?: string;
+  } | null>(null);
+  const [pdfFromDate, setPdfFromDate] = useState('');
+  const [pdfToDate, setPdfToDate] = useState(() => getTodayIso());
 
   useBackStack(Boolean(selectedPersonKey), () => setSelectedPersonKey(null));
   useBackStack(showAddModal, () => setShowAddModal(false));
@@ -257,6 +276,8 @@ export const InterestView: React.FC<InterestViewProps> = ({
     setYouGaveGotSide(null);
     setEditingPassbookEntry(null);
   });
+  useBackStack(Boolean(postSavePreview), () => setPostSavePreview(null));
+  useBackStack(Boolean(pdfExportTarget), () => setPdfExportTarget(null));
   useBackStack(Boolean(deleteTargetLoan), () => setDeleteTargetLoan(null));
   useBackStack(Boolean(reverseTarget), () => setReverseTarget(null));
   useBackStack(Boolean(reopenTargetLoan), () => setReopenTargetLoan(null));
@@ -270,6 +291,8 @@ export const InterestView: React.FC<InterestViewProps> = ({
     showPauseModal ||
       showCalculationSheet ||
       Boolean(youGaveGotSide) ||
+      Boolean(postSavePreview) ||
+      Boolean(pdfExportTarget) ||
       Boolean(deleteTargetLoan) ||
       Boolean(reverseTarget) ||
       Boolean(reopenTargetLoan)
@@ -495,7 +518,11 @@ export const InterestView: React.FC<InterestViewProps> = ({
     if (amt <= 0) return null;
     const bizId = selectedGroup.loans[0]?.loan.businessId || businessId;
     const rawLoans = selectedGroup.loans.map((item) => item.loan);
-    const rateNum = Math.max(0, parseFloat(youGaveGotRatePct) || 0);
+    const rawRateNum = Math.max(0, parseFloat(youGaveGotRatePct) || 0);
+    const rateNum =
+      youGaveGotRateInputMode === 'pct_day' ? dailyRateToMonthlyRate(rawRateNum) : rawRateNum;
+    const resolvedPeriod: InterestRatePeriod =
+      youGaveGotRateInputMode === 'pct_day' ? 'month' : youGaveGotRatePeriod;
     const refDate = passbookAsOfDate || getTodayIso();
 
     if (editingPassbookEntry) {
@@ -505,7 +532,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
         amount: amt,
         date: youGaveGotDate || getTodayIso(),
         ratePct: canEditRate ? rateNum : undefined,
-        ratePeriod: canEditRate ? youGaveGotRatePeriod : undefined,
+        ratePeriod: canEditRate ? resolvedPeriod : undefined,
         dayCountConvention: canEditRate ? youGaveGotDayConv : undefined,
         interestType: canEditRate ? youGaveGotInterestType : undefined,
         compoundFrequency:
@@ -541,7 +568,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
       date: youGaveGotDate || getTodayIso(),
       allocation: youGaveGotAllocation,
       ratePct: youGaveGotSide === 'gave' ? rateNum : undefined,
-      ratePeriod: youGaveGotRatePeriod,
+      ratePeriod: resolvedPeriod,
       dayCountConvention: youGaveGotDayConv,
       interestType: youGaveGotSide === 'gave' ? youGaveGotInterestType : undefined,
       compoundFrequency:
@@ -572,6 +599,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
     youGaveGotAllocation,
     youGaveGotRatePct,
     youGaveGotRatePeriod,
+    youGaveGotRateInputMode,
     youGaveGotDayConv,
     youGaveGotInterestType,
     youGaveGotCompoundFreq,
@@ -595,6 +623,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
     haptics.tap();
     const leadLoan = selectedGroup.loans[0]?.loan;
     const leadMetrics = leadLoan ? calculateLoanMetrics(leadLoan) : null;
+    const leadMode: RateInputMode =
+      leadLoan?.rateInputMode ||
+      (leadLoan?.ratePeriod === 'year' ? 'pct_year' : 'saikda_month');
     setEditingPassbookEntry(null);
     setYouGaveGotSide(side);
     setYouGaveGotAmount('');
@@ -602,7 +633,14 @@ export const InterestView: React.FC<InterestViewProps> = ({
     setYouGaveGotAllocation(
       leadLoan?.khataType === 'no_interest' ? 'principal-only' : 'interest-first'
     );
-    setYouGaveGotRatePct(leadLoan ? String(leadLoan.ratePct) : '2');
+    setYouGaveGotRateInputMode(leadMode);
+    setYouGaveGotRatePct(
+      leadLoan
+        ? leadMode === 'pct_day'
+          ? String(monthlyRateToDailyRate(leadLoan.ratePct))
+          : String(leadLoan.ratePct)
+        : '2'
+    );
     setYouGaveGotRatePeriod(leadLoan?.ratePeriod || 'month');
     setYouGaveGotDayConv(leadLoan?.dayCountConvention || 'mahajani_30');
     setYouGaveGotInterestType(leadMetrics?.activeInterestType || leadLoan?.interestType || 'simple');
@@ -625,6 +663,15 @@ export const InterestView: React.FC<InterestViewProps> = ({
       leadMetrics?.activeCompoundFrequency ||
       leadLoan?.compoundFrequency ||
       'half-yearly';
+    const entryPeriod = entry.ratePeriod || leadLoan?.ratePeriod || 'month';
+    const entryMode: RateInputMode =
+      leadLoan?.rateInputMode === 'pct_day' && entryPeriod === 'month'
+        ? 'pct_day'
+        : entryPeriod === 'year'
+          ? 'pct_year'
+          : leadLoan?.rateInputMode || 'saikda_month';
+    const baseRateVal =
+      entry.ratePct !== undefined ? entry.ratePct : leadLoan ? leadLoan.ratePct : 2;
     setEditingPassbookEntry(entry);
     setYouGaveGotSide(entry.entrySide === 'got' ? 'got' : 'gave');
     setYouGaveGotAmount(String(entry.amount));
@@ -632,10 +679,11 @@ export const InterestView: React.FC<InterestViewProps> = ({
     setYouGaveGotAllocation(
       leadLoan?.khataType === 'no_interest' ? 'principal-only' : 'interest-first'
     );
+    setYouGaveGotRateInputMode(entryMode);
     setYouGaveGotRatePct(
-      entry.ratePct !== undefined ? String(entry.ratePct) : leadLoan ? String(leadLoan.ratePct) : '2'
+      entryMode === 'pct_day' ? String(monthlyRateToDailyRate(baseRateVal)) : String(baseRateVal)
     );
-    setYouGaveGotRatePeriod(entry.ratePeriod || leadLoan?.ratePeriod || 'month');
+    setYouGaveGotRatePeriod(entryPeriod);
     setYouGaveGotDayConv(entry.dayCountConvention || leadLoan?.dayCountConvention || 'mahajani_30');
     setYouGaveGotInterestType(resolvedIntType);
     setYouGaveGotCompoundFreq(resolvedCompFreq);
@@ -782,6 +830,11 @@ export const InterestView: React.FC<InterestViewProps> = ({
 
     const ratePeriod: InterestRatePeriod =
       newForm.rateInputMode === 'pct_year' ? 'year' : 'month';
+    const storedRateNum = isZeroInt
+      ? 0
+      : newForm.rateInputMode === 'pct_day'
+        ? dailyRateToMonthlyRate(rateNum)
+        : rateNum;
     const interestType: InterestType =
       newForm.khataType === 'compound' ? 'compound' : 'simple';
 
@@ -793,7 +846,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
       khataType: newForm.khataType,
       rateInputMode: isZeroInt ? 'pct_month' : newForm.rateInputMode,
       principal: principalNum,
-      ratePct: rateNum,
+      ratePct: storedRateNum,
       ratePeriod,
       interestType,
       compoundFrequency: interestType === 'compound' ? newForm.compoundFrequency : undefined,
@@ -817,6 +870,32 @@ export const InterestView: React.FC<InterestViewProps> = ({
       'added'
     );
     openPersonPassbook(created.personName.trim().toLowerCase());
+    const createdMetrics = calculateLoanMetrics(created, passbookAsOfDate || todayIso);
+    const rateSummary = isZeroInt
+      ? undefined
+      : formatSaikdaRate(created.ratePct, created.ratePeriod, hi, created.rateInputMode);
+    setPostSavePreview({
+      title: hi ? 'नया खाता दर्ज हुआ' : 'Khata Saved · Share Update?',
+      personName: created.personName,
+      phone: created.personPhone,
+      message: buildPostSaveNotificationMessage({
+        kind: 'new_loan',
+        businessName,
+        personName: created.personName,
+        date: created.startDate,
+        amount: created.principal,
+        updatedBalanceDue: createdMetrics.totalDue,
+        balanceDirection:
+          createdMetrics.totalDue <= 0
+            ? 'settled'
+            : created.direction === 'given'
+              ? 'receivable'
+              : 'payable',
+        rateLabel: rateSummary,
+        upiId,
+        hi,
+      }),
+    });
   };
 
   const handleSaveEditRules = (e: React.FormEvent) => {
@@ -848,7 +927,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
       return;
     }
 
-    recordLoanPayment(actionLoan.id, {
+    const updatedLoan = recordLoanPayment(actionLoan.id, {
       amount: amountNum,
       allocation:
         actionLoanMetrics?.khataType === 'no_interest' ? 'principal-only' : paymentAllocation,
@@ -869,6 +948,38 @@ export const InterestView: React.FC<InterestViewProps> = ({
           : `Recorded payment of ${formatExactINR(amountNum)}`,
       'added'
     );
+    const targetLoan = updatedLoan || actionLoan;
+    const postMetrics = calculateLoanMetrics(targetLoan, passbookAsOfDate || paymentDate || todayIso);
+    const latestPay = targetLoan.payments[targetLoan.payments.length - 1];
+    setPostSavePreview({
+      title: paymentWaiveDust
+        ? hi
+          ? 'खाता चुकता हो गया'
+          : 'Loan Settled · Share Update?'
+        : hi
+          ? 'भुगतान दर्ज हुआ'
+          : 'Payment Saved · Share Update?',
+      personName: targetLoan.personName,
+      phone: targetLoan.personPhone,
+      message: buildPostSaveNotificationMessage({
+        kind: paymentWaiveDust ? 'settled' : 'payment',
+        businessName,
+        personName: targetLoan.personName,
+        date: paymentDate || todayIso,
+        amount: amountNum,
+        principalPart: latestPay?.principalDeducted ?? paymentPreview?.principalCut ?? 0,
+        interestPart: latestPay?.interestDeducted ?? paymentPreview?.interestCut ?? 0,
+        updatedBalanceDue: postMetrics.totalDue,
+        balanceDirection:
+          postMetrics.totalDue <= 0
+            ? 'settled'
+            : targetLoan.direction === 'given'
+              ? 'receivable'
+              : 'payable',
+        upiId,
+        hi,
+      }),
+    });
   };
 
   const handleAddPrincipal = (e: React.FormEvent) => {
@@ -946,22 +1057,34 @@ export const InterestView: React.FC<InterestViewProps> = ({
       paidAmount: paidNum,
       allocation: 'interest-first',
       paymentDate: settleDate,
-      note: settleNote.trim() || (hi ? 'अंतिम समझौता' : 'Final settlement waiver'),
+      note: settleNote.trim() || undefined,
       waiverCategory: settleWaiverCategory,
     });
 
     haptics.success();
     setShowSettleModal(false);
     showToast(hi ? 'खाता पूरा चुकता हो गया (₹0 बाकी)' : 'Loan settled cleanly (₹0 due)', 'added');
+    setPostSavePreview({
+      title: hi ? 'खाता चुकता हो गया' : 'Loan Settled · Share Update?',
+      personName: actionLoan.personName,
+      phone: actionLoan.personPhone,
+      message: buildPostSaveNotificationMessage({
+        kind: 'settled',
+        businessName,
+        personName: actionLoan.personName,
+        date: settleDate || todayIso,
+        amount: paidNum,
+        updatedBalanceDue: 0,
+        balanceDirection: 'settled',
+        upiId,
+        hi,
+      }),
+    });
   };
 
   const handleBahiBadli = (loanId: string) => {
     haptics.tap();
-    const updated = capitalizeInterestBahiBadli(
-      loanId,
-      getTodayIso(),
-      hi ? 'ब्याज मूलधन में जोड़ा गया' : 'Interest capitalized into principal'
-    );
+    const updated = capitalizeInterestBahiBadli(loanId, getTodayIso());
     if (updated) {
       showToast(
         hi ? 'ब्याज मूलधन में जुड़ गया' : 'Interest capitalized into principal',
@@ -993,6 +1116,41 @@ export const InterestView: React.FC<InterestViewProps> = ({
         : `Paid ${formatExactINR(amountNum)} across ${result.appliedBreakdown.length} loans`,
       'added'
     );
+    const updatedAll = loadInterestLoans();
+    const updatedGroup = groupLoansByPerson(
+      updatedAll.filter((l) => l.personName.trim().toLowerCase() === selectedGroup.personKey),
+      passbookAsOfDate || waterfallDate || todayIso
+    )[0];
+    const appliedLoanIds = new Set(result.appliedBreakdown.map((b) => b.loanId));
+    const affectedLoans = updatedAll.filter((l) => appliedLoanIds.has(l.id));
+    const totalIntCut = affectedLoans.reduce((s, l) => {
+      const lp = l.payments[l.payments.length - 1];
+      return s + (lp?.interestDeducted || 0);
+    }, 0);
+    const totalPrinCut = affectedLoans.reduce((s, l) => {
+      const lp = l.payments[l.payments.length - 1];
+      return s + (lp?.principalDeducted || 0);
+    }, 0);
+    const nextNet = updatedGroup?.netDue ?? 0;
+    setPostSavePreview({
+      title: hi ? 'भुगतान दर्ज हुआ' : 'Payment Saved · Share Update?',
+      personName: selectedGroup.personName,
+      phone: selectedGroup.personPhone,
+      message: buildPostSaveNotificationMessage({
+        kind: 'payment',
+        businessName,
+        personName: selectedGroup.personName,
+        date: waterfallDate || todayIso,
+        amount: amountNum,
+        principalPart: Math.round(totalPrinCut * 100) / 100,
+        interestPart: Math.round(totalIntCut * 100) / 100,
+        updatedBalanceDue: Math.abs(nextNet),
+        balanceDirection:
+          Math.abs(nextNet) < 0.01 ? 'settled' : nextNet > 0 ? 'receivable' : 'payable',
+        upiId,
+        hi,
+      }),
+    });
     refreshLoans();
   };
 
@@ -1005,7 +1163,11 @@ export const InterestView: React.FC<InterestViewProps> = ({
       return;
     }
     const bizId = selectedGroup.loans[0]?.loan.businessId || businessId;
-    const rateNum = Math.max(0, parseFloat(youGaveGotRatePct) || 0);
+    const rawRateNum = Math.max(0, parseFloat(youGaveGotRatePct) || 0);
+    const rateNum =
+      youGaveGotRateInputMode === 'pct_day' ? dailyRateToMonthlyRate(rawRateNum) : rawRateNum;
+    const effectiveRatePeriod: InterestRatePeriod =
+      youGaveGotRateInputMode === 'pct_day' ? 'month' : youGaveGotRatePeriod;
 
     if (editingPassbookEntry) {
       const canEditRate =
@@ -1014,12 +1176,12 @@ export const InterestView: React.FC<InterestViewProps> = ({
         amount: amountNum,
         date: youGaveGotDate || getTodayIso(),
         ratePct: canEditRate ? rateNum : undefined,
-        ratePeriod: canEditRate ? youGaveGotRatePeriod : undefined,
+        ratePeriod: canEditRate ? effectiveRatePeriod : undefined,
         dayCountConvention: canEditRate ? youGaveGotDayConv : undefined,
         interestType: canEditRate ? youGaveGotInterestType : undefined,
         compoundFrequency:
           canEditRate && youGaveGotInterestType === 'compound' ? youGaveGotCompoundFreq : undefined,
-        note: youGaveGotNote.trim(),
+        note: youGaveGotNote.trim() || undefined,
       });
       if (!editRes.success) {
         showToast(hi ? 'प्रविष्टि अपडेट नहीं हो सकी' : 'Could not update transaction', 'error');
@@ -1051,7 +1213,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
       date: youGaveGotDate || getTodayIso(),
       allocation: youGaveGotAllocation,
       ratePct: rateNum,
-      ratePeriod: youGaveGotRatePeriod,
+      ratePeriod: effectiveRatePeriod,
       dayCountConvention: youGaveGotDayConv,
       interestType: youGaveGotSide === 'gave' ? youGaveGotInterestType : undefined,
       compoundFrequency:
@@ -1061,8 +1223,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
       note: youGaveGotNote.trim() || undefined,
     });
     haptics.success();
+    const savedSide = youGaveGotSide;
     setYouGaveGotSide(null);
-    const dirLabel = youGaveGotSide === 'gave' ? (hi ? 'दिए' : 'You Gave') : hi ? 'मिले' : 'You Got';
+    const dirLabel = savedSide === 'gave' ? (hi ? 'दिए' : 'You Gave') : hi ? 'मिले' : 'You Got';
     showToast(
       res.settledAmount > 0 && res.surplusFlippedAmount > 0
         ? hi
@@ -1075,6 +1238,35 @@ export const InterestView: React.FC<InterestViewProps> = ({
           : `${dirLabel} ${formatExactINR(amountNum)}`,
       'added'
     );
+    const updatedAll = loadInterestLoans();
+    const updatedGroup = groupLoansByPerson(
+      updatedAll.filter((l) => l.personName.trim().toLowerCase() === selectedGroup.personKey),
+      passbookAsOfDate || youGaveGotDate || todayIso
+    )[0];
+    const nextNet = updatedGroup?.netDue ?? 0;
+    setPostSavePreview({
+      title: hi ? 'लेन-देन सेव हुआ' : 'Entry Saved · Share Update?',
+      personName: selectedGroup.personName,
+      phone: selectedGroup.personPhone,
+      message: buildPostSaveNotificationMessage({
+        kind: savedSide === 'gave' ? 'gave_entry' : 'got_entry',
+        businessName,
+        personName: selectedGroup.personName,
+        date: youGaveGotDate || todayIso,
+        amount: amountNum,
+        principalPart: res.totalPrincipalDeducted,
+        interestPart: res.totalInterestDeducted,
+        updatedBalanceDue: Math.abs(nextNet),
+        balanceDirection:
+          Math.abs(nextNet) < 0.01 ? 'settled' : nextNet > 0 ? 'receivable' : 'payable',
+        rateLabel:
+          savedSide === 'gave' && rateNum > 0
+            ? formatSaikdaRate(rateNum, effectiveRatePeriod, hi, youGaveGotRateInputMode)
+            : undefined,
+        upiId,
+        hi,
+      }),
+    });
     refreshLoans();
   };
 
@@ -1277,7 +1469,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
     });
   };
 
-  const handleExportInterestPdf = async (
+  const handleExportInterestPdf = (
     targetLoans: InterestLoan[],
     titleSlug: string,
     titleOverride?: string
@@ -1288,26 +1480,69 @@ export const InterestView: React.FC<InterestViewProps> = ({
       return;
     }
     const evalDate = selectedPersonKey ? passbookAsOfDate || getTodayIso() : portfolioEvalDate;
+    setPdfFromDate('');
+    setPdfToDate(evalDate);
+    setPdfExportTarget({
+      loans: targetLoans,
+      titleSlug,
+      titleOverride,
+    });
+  };
+
+  const pdfCurrentFyRange = useMemo(() => {
+    if (!activeFyId || activeFyId === 'all') return null;
+    return getFinancialYearRange(activeFyId);
+  }, [activeFyId]);
+
+  const pdfMatchStats = useMemo(() => {
+    if (!pdfExportTarget) return { loanCount: 0, txCount: 0 };
+    const evalDate = selectedPersonKey ? passbookAsOfDate || todayIso : portfolioEvalDate;
+    const effectiveTo = pdfToDate && pdfToDate >= (pdfFromDate || '') ? pdfToDate : evalDate;
+    const effectiveFrom = pdfFromDate && pdfFromDate <= effectiveTo ? pdfFromDate : '';
+    const matchingLoans = pdfExportTarget.loans.filter((l) => {
+      if (l.reversedAt) return false;
+      if (l.startDate > effectiveTo) return false;
+      if (effectiveFrom && l.settledAt && l.settledAt < effectiveFrom) return false;
+      return true;
+    });
+    const entries = buildPartyPassbookEntries(matchingLoans, effectiveTo, {
+      includeReversed: false,
+    }).filter((e) => !effectiveFrom || e.date >= effectiveFrom);
+    return { loanCount: matchingLoans.length, txCount: entries.length };
+  }, [pdfExportTarget, pdfFromDate, pdfToDate, selectedPersonKey, passbookAsOfDate, portfolioEvalDate, todayIso]);
+
+  const handleConfirmExportPdf = async () => {
+    if (!pdfExportTarget) return;
+    haptics.tap();
+    const target = pdfExportTarget;
+    const evalDate = selectedPersonKey ? passbookAsOfDate || getTodayIso() : portfolioEvalDate;
+    const effectiveTo = pdfToDate && pdfToDate >= (pdfFromDate || '') ? pdfToDate : evalDate;
+    const effectiveFrom = pdfFromDate && pdfFromDate <= effectiveTo ? pdfFromDate : undefined;
+
     const base64 = buildInterestStatementPdfBase64({
       businessName,
       upiId,
-      loans: targetLoans,
+      loans: target.loans,
       fyLabel: fyLabel || (hi ? 'सभी वर्ष' : 'All Time'),
-      refDateIso: evalDate,
-      titleOverride,
+      refDateIso: effectiveTo,
+      fromDate: effectiveFrom,
+      toDate: effectiveTo,
+      titleOverride: target.titleOverride,
     });
+    setPdfExportTarget(null);
     if (!base64) {
       showToast(hi ? 'PDF तैयार नहीं हो सकी' : 'Could not generate PDF statement', 'error');
       return;
     }
-    const cleanSlug = titleSlug.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'interest';
+    const cleanSlug = target.titleSlug.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'interest';
+    const rangeTag = effectiveFrom ? `${effectiveFrom} to ${effectiveTo}` : fyLabel || (hi ? 'सभी वर्ष' : 'All Time');
     const res = await saveAndShareDocument({
       fileName: `ucred-${cleanSlug}-interest-statement.pdf`,
       content: base64,
       isBase64: true,
       mimeType: 'application/pdf',
-      title: titleOverride || (hi ? 'ब्याज खाता विवरण' : 'Interest Statement'),
-      text: `${hi ? 'ब्याज विवरण' : 'Interest statement'} (${fyLabel || (hi ? 'सभी वर्ष' : 'All Time')})`,
+      title: target.titleOverride || (hi ? 'ब्याज खाता विवरण' : 'Interest Statement'),
+      text: `${hi ? 'ब्याज विवरण' : 'Interest statement'} (${rangeTag})`,
     });
     dispatchIslandToast({
       kind: res.success ? 'added' : 'error',
@@ -1385,9 +1620,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
                 haptics.tap();
                 setSelectedPersonKey(null);
               }}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 rounded-full ios-liquid-glass-regular text-xs font-semibold text-[var(--ink)] active:scale-[0.965] transition shrink-0"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 rounded-full ios-liquid-glass-regular text-xs font-semibold text-[var(--ink)] active:scale-[0.965] transition shrink-0"
             >
-              <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.6} />
+              <ArrowLeft className="w-4 h-4" strokeWidth={1.6} />
               <span>{hi ? 'वापस' : 'Back'}</span>
             </button>
 
@@ -1395,14 +1630,14 @@ export const InterestView: React.FC<InterestViewProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  void handleExportInterestPdf(
+                  handleExportInterestPdf(
                     selectedGroup.loans.map((item) => item.loan),
                     selectedGroup.personName,
                     `${selectedGroup.personName} · ${hi ? 'ब्याज पासबुक' : 'Interest Passbook'}`
                   )
                 }
                 aria-label={hi ? 'PDF विवरण' : 'Download PDF Statement'}
-                className="w-10 h-10 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-[0.965] transition shrink-0"
+                className="w-11 h-11 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-[0.965] transition shrink-0"
                 title={hi ? 'PDF विवरण' : 'Download PDF Statement'}
               >
                 <FileText className="w-4 h-4" strokeWidth={1.6} />
@@ -1425,7 +1660,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   )
                 }
                 aria-label={hi ? 'भेजें' : 'Share Statement'}
-                className="w-10 h-10 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-[0.965] transition shrink-0"
+                className="w-11 h-11 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-[0.965] transition shrink-0"
                 title={hi ? 'भेजें' : 'Share Statement'}
               >
                 <Share2 className="w-4 h-4" strokeWidth={1.6} />
@@ -1436,9 +1671,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   haptics.tap();
                   openAddLoanModal(selectedGroup.personName, selectedGroup.personPhone || '');
                 }}
-                className="min-h-[40px] inline-flex items-center gap-1 px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold tactile-key-primary active:scale-[0.965] transition"
+                className="min-h-[44px] inline-flex items-center gap-1 px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold tactile-key-primary active:scale-[0.965] transition"
               >
-                <Plus className="w-3.5 h-3.5" strokeWidth={1.6} />
+                <Plus className="w-4 h-4" strokeWidth={1.6} />
                 <span>{hi ? 'नया खाता' : 'Add Loan'}</span>
               </button>
             </div>
@@ -1463,9 +1698,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   <a
                     href={`tel:${selectedGroup.personPhone.replace(/\s+/g, '')}`}
                     aria-label={copy.call}
-                    className="w-9 h-9 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
+                    className="w-11 h-11 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
                   >
-                    <Phone className="w-3.5 h-3.5" strokeWidth={1.6} />
+                    <Phone className="w-4 h-4" strokeWidth={1.6} />
                   </a>
                   <a
                     href={buildSmsUrl(
@@ -1475,9 +1710,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
                         : `Ucred: Dear ${selectedGroup.personName}, your current interest balance with ${businessName} is ${formatExactINR(selectedGroup.totalDue)}.`
                     )}
                     aria-label={hi ? 'SMS भेजें' : 'Send SMS'}
-                    className="w-9 h-9 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
+                    className="w-11 h-11 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
                   >
-                    <Smartphone className="w-3.5 h-3.5" strokeWidth={1.6} />
+                    <Smartphone className="w-4 h-4" strokeWidth={1.6} />
                   </a>
                 </>
               )}
@@ -1539,7 +1774,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   value={passbookAsOfDate}
                   onChange={(e) => setPassbookAsOfDate(e.target.value || getTodayIso())}
                   aria-label={hi ? 'तारीख तक हिसाब' : 'Calculate interest as of date'}
-                  className="min-h-[32px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2 text-xs font-semibold text-[var(--ink)] outline-none"
+                  className="min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2.5 text-xs font-semibold text-[var(--ink)] outline-none"
                 />
               </div>
 
@@ -1557,7 +1792,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                       haptics.tap();
                       setPassbookAsOfDate(preset.target);
                     }}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap transition ${
+                    className={`min-h-[44px] px-3 rounded-xl text-xs font-bold whitespace-nowrap transition ${
                       preset.label === copy.today && passbookAsOfDate === todayIso
                         ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                         : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -1617,9 +1852,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowPassbookAsOfBar((v) => !v)}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--brand)] mt-0.5 hover:underline"
+                      className="min-h-[44px] -my-2 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--brand)] hover:underline"
                     >
-                      <Calendar className="w-3 h-3" />
+                      <Calendar className="w-3.5 h-3.5" />
                       <span>
                         {passbookAsOfDate === todayIso
                           ? hi
@@ -1739,7 +1974,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                       <button
                         type="button"
                         onClick={() => openEditRulesModal(selectedGroup.loans[0].loan)}
-                        className="min-h-[34px] text-[var(--ink-muted)] hover:text-[var(--ink)] font-semibold text-[11px] inline-flex items-center gap-1 active:scale-95 transition truncate"
+                        className="min-h-[44px] text-[var(--ink-muted)] hover:text-[var(--ink)] font-semibold text-[11px] inline-flex items-center gap-1 active:scale-95 transition truncate"
                         title={hi ? 'ब्याज दर व नियम बदलें' : 'Change Rate & Rules'}
                       >
                         <span className="truncate underline decoration-dotted underline-offset-2">
@@ -1750,7 +1985,8 @@ export const InterestView: React.FC<InterestViewProps> = ({
                             : `${formatCleanRateLabel(
                                 selectedGroup.loans[0].loan.ratePct,
                                 selectedGroup.loans[0].loan.ratePeriod,
-                                hi
+                                hi,
+                                selectedGroup.loans[0].loan.rateInputMode
                               )} · ${getDayCountRuleLabel(
                                 selectedGroup.loans[0].loan.dayCountConvention,
                                 hi
@@ -1766,10 +2002,10 @@ export const InterestView: React.FC<InterestViewProps> = ({
                       haptics.tap();
                       setShowCalculationSheet(true);
                     }}
-                    className="min-h-[36px] px-3 rounded-xl bg-[var(--brand-tint)] text-[var(--brand)] font-bold text-xs inline-flex items-center gap-1 active:scale-95 transition shrink-0 ml-auto"
+                    className="min-h-[44px] px-3.5 rounded-xl bg-[var(--brand-tint)] text-[var(--brand)] font-bold text-xs inline-flex items-center gap-1.5 active:scale-95 transition shrink-0 ml-auto"
                   >
-                    <Calculator className="w-3.5 h-3.5" />
-                    <span>{hi ? 'हिसाब विवरण देखें' : 'See Calculation'}</span>
+                    <Calculator className="w-4 h-4" />
+                    <span>{hi ? 'तारीख़वार हिसाब देखें' : 'See calculations'}</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -1825,7 +2061,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setIncludeReversedPassbook((v) => !v)}
-                      className="px-2.5 py-1 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--brand)] active:scale-95 transition"
+                      className="min-h-[44px] px-3.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-bold text-[var(--brand)] active:scale-95 transition"
                     >
                       {includeReversedPassbook
                         ? hi
@@ -2023,7 +2259,13 @@ export const InterestView: React.FC<InterestViewProps> = ({
                                   ? formatPassbookEventLabel(entry.type, entry.direction)
                                   : `#${entry.loanNumber}${
                                       entry.ratePct !== undefined && entry.ratePeriod
-                                        ? ` · ${formatCleanRateLabel(entry.ratePct, entry.ratePeriod, hi)}`
+                                        ? ` · ${formatCleanRateLabel(
+                                            entry.ratePct,
+                                            entry.ratePeriod,
+                                            hi,
+                                            selectedGroup.loans.find((x) => x.loan.id === entry.loanId)
+                                              ?.loan.rateInputMode
+                                          )}`
                                         : ''
                                     }`}
                                 {entry.interestType === 'compound' && (
@@ -2044,7 +2286,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                               )}
 
                               {!entry.isReversed && (
-                                <div className="flex items-center gap-2.5 flex-wrap">
+                                <div className="flex items-center gap-1 flex-wrap -ml-1.5">
                                   {entry.entrySide !== 'system' &&
                                     (entry.type === 'loan_start' ||
                                       entry.type === 'topup' ||
@@ -2053,9 +2295,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
                                         type="button"
                                         onClick={() => openEditPassbookEntry(entry)}
                                         aria-label={hi ? 'बदलें' : 'Edit entry'}
-                                        className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--brand)] hover:opacity-80 transition"
+                                        className="min-h-[44px] px-2 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--brand)] hover:opacity-80 transition"
                                       >
-                                        <Pencil className="w-2.5 h-2.5" />
+                                        <Pencil className="w-3 h-3" />
                                         <span>{hi ? 'बदलें' : 'Edit'}</span>
                                       </button>
                                     )}
@@ -2068,9 +2310,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
                                         setReverseTarget({ entry });
                                       }}
                                       aria-label={hi ? 'रद्द करें' : 'Undo entry'}
-                                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--ink-muted)] hover:text-[var(--alert-amber)] transition"
+                                      className="min-h-[44px] px-2 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--ink-muted)] hover:text-[var(--alert-amber)] transition"
                                     >
-                                      <RotateCcw className="w-2.5 h-2.5" />
+                                      <RotateCcw className="w-3 h-3" />
                                       <span>{hi ? 'रद्द' : 'Undo'}</span>
                                     </button>
                                   )}
@@ -2091,11 +2333,16 @@ export const InterestView: React.FC<InterestViewProps> = ({
                                   >
                                     {formatExactINR(entry.amount)}
                                   </span>
-                                  {((entry.principalPart || 0) > 0 || (entry.interestPart || 0) > 0) && (
+                                  {(entry.type === 'payment' ||
+                                    entry.type === 'waiver' ||
+                                    (entry.principalPart || 0) > 0 ||
+                                    (entry.interestPart || 0) > 0) && (
                                     <span className="text-[10px] text-[var(--ink-muted)] leading-tight mt-0.5 block">
-                                      {hi ? 'मूल' : 'Prin'}: {formatExactINR(entry.principalPart || 0)}
+                                      {hi ? 'मूलधन जमा' : 'Prin Paid'}:{' '}
+                                      {formatExactINR(entry.principalPart || 0)}
                                       <br />
-                                      {hi ? 'ब्याज' : 'Int'}: {formatExactINR(entry.interestPart || 0)}
+                                      {hi ? 'ब्याज जमा' : 'Int Paid'}:{' '}
+                                      {formatExactINR(entry.interestPart || 0)}
                                     </span>
                                   )}
                                 </>
@@ -2117,11 +2364,16 @@ export const InterestView: React.FC<InterestViewProps> = ({
                                   >
                                     {formatExactINR(entry.amount)}
                                   </span>
-                                  {((entry.principalPart || 0) > 0 || (entry.interestPart || 0) > 0) && (
+                                  {(entry.type === 'payment' ||
+                                    entry.type === 'waiver' ||
+                                    (entry.principalPart || 0) > 0 ||
+                                    (entry.interestPart || 0) > 0) && (
                                     <span className="text-[10px] text-[var(--ink-muted)] leading-tight mt-0.5 block">
-                                      {hi ? 'मूल' : 'Prin'}: {formatExactINR(entry.principalPart || 0)}
+                                      {hi ? 'मूलधन जमा' : 'Prin Paid'}:{' '}
+                                      {formatExactINR(entry.principalPart || 0)}
                                       <br />
-                                      {hi ? 'ब्याज' : 'Int'}: {formatExactINR(entry.interestPart || 0)}
+                                      {hi ? 'ब्याज जमा' : 'Int Paid'}:{' '}
+                                      {formatExactINR(entry.interestPart || 0)}
                                     </span>
                                   )}
                                 </>
@@ -2210,7 +2462,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                       onOpenReopen={(target) => setReopenTargetLoan(target)}
                       onDelete={(target) => setDeleteTargetLoan(target)}
                       onExportPdf={(target, cardIndex) =>
-                        void handleExportInterestPdf(
+                        handleExportInterestPdf(
                           [target],
                           `${target.personName}-loan-${cardIndex + 1}`,
                           `${target.personName} · Loan #${cardIndex + 1}`
@@ -2268,11 +2520,11 @@ export const InterestView: React.FC<InterestViewProps> = ({
                       haptics.tap();
                       fyClick?.();
                     }}
-                    className="px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap shrink-0 active:scale-95 transition inline-flex items-center gap-1"
+                    className="min-h-[44px] -my-2 px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] font-bold text-[var(--ink)] whitespace-nowrap shrink-0 active:scale-95 transition inline-flex items-center gap-1"
                     title={hi ? 'वित्तीय वर्ष चुनें' : 'Select Financial Year'}
                   >
                     <span>{fyLabel}</span>
-                    <ChevronDown className="w-3 h-3 opacity-70" />
+                    <ChevronDown className="w-3.5 h-3.5 opacity-70" />
                   </button>
                 )}
                 <p className="text-xs text-[var(--ink-muted)] truncate">
@@ -2286,7 +2538,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  void handleExportInterestPdf(
+                  handleExportInterestPdf(
                     fyLoans,
                     'all-interest',
                     `${hi ? 'ब्याज खाता विवरण' : 'Interest Statement'} (${fyLabel || (hi ? 'सभी वर्ष' : 'All Time')})`
@@ -2294,7 +2546,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                 }
                 aria-label={hi ? 'PDF विवरण' : 'Export PDF Statement'}
                 title={hi ? 'PDF विवरण' : 'Export PDF Statement'}
-                className="w-10 h-10 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-[0.965] transition shrink-0"
+                className="w-11 h-11 rounded-full ios-liquid-glass-regular text-[var(--ink)] flex items-center justify-center active:scale-[0.965] transition shrink-0"
               >
                 <FileText className="w-4 h-4" strokeWidth={1.6} />
               </button>
@@ -2307,7 +2559,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   haptics.clickFallbackTap(e.detail);
                   openAddLoanModal();
                 }}
-                className="min-h-[42px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1.5 tactile-key-primary transition shrink-0 will-change-transform"
+                className="min-h-[44px] px-4 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center gap-1.5 tactile-key-primary transition shrink-0 will-change-transform"
               >
                 <Plus className="w-4 h-4" strokeWidth={1.6} />
                 <span>{hi ? 'नया खाता' : 'Add Loan'}</span>
@@ -2342,9 +2594,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
                     type="button"
                     onClick={() => setShowPortfolioAsOfBar((v) => !v)}
                     aria-label={hi ? 'पोर्टफोलियो तारीख बदलें' : 'Toggle As Of date'}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[var(--surface-subtle)] text-[10px] font-semibold text-[var(--brand)] shrink-0"
+                    className="min-h-[44px] -my-2 inline-flex items-center gap-1 px-2 rounded-lg bg-[var(--surface-subtle)] text-[11px] font-semibold text-[var(--brand)] shrink-0"
                   >
-                    <Calendar className="w-3 h-3" />
+                    <Calendar className="w-3.5 h-3.5" />
                     <span>{isPortfolioSimulated ? portfolioEvalDate : copy.today}</span>
                   </button>
                 </div>
@@ -2378,7 +2630,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
             </div>
 
             {showPortfolioAsOfBar && (
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--glass-border)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--glass-border)]">
                 <span className="text-[11px] font-semibold text-[var(--ink-muted)]">
                   {hi ? 'दिनांक तक:' : 'Simulate As Of:'}
                 </span>
@@ -2388,7 +2640,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                     value={portfolioAsOfDate}
                     onChange={(e) => setPortfolioAsOfDate(e.target.value || getTodayIso())}
                     aria-label={hi ? 'पोर्टफोलियो तारीख' : 'Portfolio evaluation date'}
-                    className="min-h-[30px] rounded-lg bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2 text-[11px] font-semibold text-[var(--ink)] outline-none"
+                    className="min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-2.5 text-xs font-semibold text-[var(--ink)] outline-none"
                   />
                   <button
                     type="button"
@@ -2396,7 +2648,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                       haptics.tap();
                       setPortfolioAsOfDate(addMonthsToIso(portfolioEvalDate, 1));
                     }}
-                    className="min-h-[30px] px-2 rounded-lg bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] active:scale-95 transition"
+                    className="min-h-[44px] px-3 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-bold text-[var(--ink)] active:scale-95 transition"
                   >
                     +1m
                   </button>
@@ -2407,7 +2659,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                         haptics.tap();
                         setPortfolioAsOfDate(todayIso);
                       }}
-                      className="min-h-[30px] px-2 rounded-lg bg-[var(--brand-tint)] text-[var(--brand)] text-[10px] font-bold active:scale-95 transition"
+                      className="min-h-[44px] px-3 rounded-xl bg-[var(--brand-tint)] text-[var(--brand)] text-xs font-bold active:scale-95 transition"
                     >
                       {copy.today}
                     </button>
@@ -2457,6 +2709,97 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   />
                 </span>
               </div>
+            </div>
+
+            {/* Smart Portfolio Dashboard KPIs: Principal Out, Accrued Interest, Paid Interest, Total Due, Due Today & Overdue */}
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--glass-border)] text-xs">
+              <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 py-2 min-w-0">
+                <span className="text-[10px] font-semibold text-[var(--ink-muted)] block truncate">
+                  {hi ? 'बाहर गया मूलधन' : 'Principal Out'}
+                </span>
+                <span className="font-bold text-[var(--ink)] text-sm block truncate mt-0.5">
+                  {formatExactINR(portfolio.givenPrincipal)}
+                </span>
+              </div>
+              <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 py-2 min-w-0">
+                <span className="text-[10px] font-semibold text-[var(--ink-muted)] block truncate">
+                  {hi ? 'बकाया अर्जित ब्याज' : 'Accrued Interest'}
+                </span>
+                <span className="font-bold text-[var(--brand)] text-sm block truncate mt-0.5">
+                  {formatExactINR(portfolio.totalLiveInterest)}
+                </span>
+              </div>
+              <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 py-2 min-w-0">
+                <span className="text-[10px] font-semibold text-[var(--ink-muted)] block truncate">
+                  {hi ? 'मिला/जमा ब्याज' : 'Paid Interest'}
+                </span>
+                <span className="font-bold text-[var(--debit-green)] text-sm block truncate mt-0.5">
+                  {formatExactINR(portfolio.totalPaidInterest)}
+                </span>
+              </div>
+              <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 py-2 min-w-0">
+                <span className="text-[10px] font-semibold text-[var(--ink-muted)] block truncate">
+                  {hi ? 'कुल देय / बकाया' : 'Total Due'}
+                </span>
+                <span className="font-bold text-[var(--ink)] text-sm block truncate mt-0.5">
+                  {formatExactINR(portfolio.totalDue)}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  if (dueReminders.length > 0) {
+                    const dueTodayItem = dueReminders.find((r) => r.reasonType === 'due_today');
+                    if (dueTodayItem) {
+                      openPersonPassbook(dueTodayItem.loan.personName.trim().toLowerCase());
+                    }
+                  }
+                }}
+                className="min-h-[44px] rounded-2xl bg-[var(--alert-tint)] border border-[var(--alert-amber)]/30 px-3 py-2 flex items-center justify-between gap-2 text-left active:scale-[0.98] transition"
+              >
+                <div className="min-w-0">
+                  <span className="text-[10px] font-bold text-[var(--alert-amber)] block truncate">
+                    {hi ? 'आज देय' : 'Due Today'} ({portfolio.dueTodayCount})
+                  </span>
+                  <span className="font-extrabold text-[var(--ink)] text-xs block truncate">
+                    {formatExactINR(portfolio.dueTodayAmount)}
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap();
+                  setActiveFilter((prev) => (prev === 'overdue' ? 'all' : 'overdue'));
+                }}
+                className={`min-h-[44px] rounded-2xl border px-3 py-2 flex items-center justify-between gap-2 text-left active:scale-[0.98] transition ${
+                  activeFilter === 'overdue'
+                    ? 'bg-[var(--credit-red)] text-white border-[var(--credit-red)]'
+                    : 'bg-[var(--credit-tint)] border-[var(--credit-red)]/30'
+                }`}
+              >
+                <div className="min-w-0">
+                  <span
+                    className={`text-[10px] font-bold block truncate ${
+                      activeFilter === 'overdue' ? 'text-white/90' : 'text-[var(--credit-red)]'
+                    }`}
+                  >
+                    {hi ? 'तारीख पार (Overdue)' : 'Overdue'} ({portfolio.overdueCount})
+                  </span>
+                  <span
+                    className={`font-extrabold text-xs block truncate ${
+                      activeFilter === 'overdue' ? 'text-white' : 'text-[var(--ink)]'
+                    }`}
+                  >
+                    {formatExactINR(portfolio.overdueAmount)}
+                  </span>
+                </div>
+              </button>
             </div>
 
             {activeFilter === 'all' ? (
@@ -2545,7 +2888,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowAllReminders((v) => !v)}
-                    className="text-[10px] font-bold text-[var(--brand)]"
+                    className="min-h-[44px] -my-2 px-2 text-[11px] font-bold text-[var(--brand)]"
                   >
                     {showAllReminders
                       ? hi
@@ -2573,9 +2916,13 @@ export const InterestView: React.FC<InterestViewProps> = ({
                           ? hi
                             ? 'वापसी तारीख पार'
                             : 'Past Due Date'
-                          : hi
-                            ? 'मासिक देय'
-                            : 'Monthly Due';
+                          : rem.reasonType === 'due_today'
+                            ? hi
+                              ? 'आज देय'
+                              : 'Due Today'
+                            : hi
+                              ? 'मासिक देय'
+                              : 'Monthly Due';
 
                   return (
                     <div
@@ -2587,7 +2934,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                         onClick={() =>
                           openPersonPassbook(rem.loan.personName.trim().toLowerCase())
                         }
-                        className="min-w-0 flex-1 text-left"
+                        className="min-w-0 min-h-[44px] flex-1 text-left flex flex-col justify-center"
                       >
                         <div className="flex items-center gap-1.5 text-xs">
                           <span className="font-bold text-[var(--ink)] truncate">
@@ -2608,7 +2955,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                         </span>
                       </button>
 
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
                           onClick={() =>
@@ -2622,14 +2969,14 @@ export const InterestView: React.FC<InterestViewProps> = ({
                             )
                           }
                           aria-label={hi ? 'तकाज़ा भेजें' : `Remind ${rem.loan.personName}`}
-                          className="min-h-[30px] px-2 rounded-lg bg-[var(--brand-tint)] text-[var(--brand)] text-[10px] font-bold active:scale-95 transition"
+                          className="min-h-[44px] px-3 rounded-xl bg-[var(--brand-tint)] text-[var(--brand)] text-[11px] font-bold active:scale-95 transition"
                         >
                           {hi ? 'तकाज़ा' : 'Remind'}
                         </button>
                         <button
                           type="button"
                           onClick={() => openPaymentModal(rem.loan.id, rem.dueAmount)}
-                          className={`min-h-[30px] px-2 rounded-lg text-[10px] font-bold active:scale-95 transition ${
+                          className={`min-h-[44px] px-3 rounded-xl text-[11px] font-bold active:scale-95 transition ${
                             rem.loan.direction === 'given'
                               ? 'bg-[var(--debit-tint)] text-[var(--debit-green)]'
                               : 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
@@ -2649,23 +2996,23 @@ export const InterestView: React.FC<InterestViewProps> = ({
           {personGroups.length > 0 && (
             <div className="flex items-center gap-2">
               <div className="relative flex-1 min-w-0">
-                <Search className="w-3.5 h-3.5 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={hi ? 'नाम, फ़ोन या नोट से खोजें' : 'Search name, phone or note'}
                   aria-label={hi ? 'ब्याज खाता खोजें' : 'Search interest accounts'}
-                  className="w-full min-h-[38px] rounded-xl ios-liquid-glass-regular pl-8 pr-8 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
+                  className="w-full min-h-[44px] rounded-xl ios-liquid-glass-regular pl-9 pr-11 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
                     aria-label={hi ? 'खोज साफ़ करें' : 'Clear search'}
-                    className="w-6 h-6 rounded-full flex items-center justify-center text-[var(--ink-muted)] absolute right-1.5 top-1/2 -translate-y-1/2"
+                    className="w-11 h-11 rounded-full flex items-center justify-center text-[var(--ink-muted)] absolute right-0 top-1/2 -translate-y-1/2"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-4 h-4" />
                   </button>
                 )}
               </div>
@@ -2674,7 +3021,7 @@ export const InterestView: React.FC<InterestViewProps> = ({
                 value={sortMode}
                 onChange={(e) => setSortMode(e.target.value as SortMode)}
                 aria-label={hi ? 'क्रम चुनें' : 'Sort loans by'}
-                className="min-h-[38px] rounded-xl ios-liquid-glass-regular px-2.5 text-[11px] font-semibold text-[var(--ink)] outline-none shrink-0"
+                className="min-h-[44px] rounded-xl ios-liquid-glass-regular px-2.5 text-xs font-semibold text-[var(--ink)] outline-none shrink-0"
               >
                 <option value="due_desc">{hi ? 'ज्यादा बाकी' : 'Highest Due'}</option>
                 <option value="overdue_first">{hi ? 'तारीख पार' : 'Overdue First'}</option>
@@ -2746,7 +3093,9 @@ export const InterestView: React.FC<InterestViewProps> = ({
 
                 const nonZeroRates = group.loans
                   .filter(({ metrics }) => metrics.khataType !== 'no_interest' && metrics.activeRatePct > 0)
-                  .map(({ metrics }) => formatSaikdaRate(metrics.activeRatePct, metrics.activeRatePeriod, hi));
+                  .map(({ loan, metrics }) =>
+                    formatSaikdaRate(metrics.activeRatePct, metrics.activeRatePeriod, hi, loan.rateInputMode)
+                  );
                 const rateLabels = group.hasMixedRates
                   ? hi
                     ? group.rateSummaryLabelHi
@@ -3047,6 +3396,8 @@ export const InterestView: React.FC<InterestViewProps> = ({
         setYouGaveGotRatePct={setYouGaveGotRatePct}
         youGaveGotRatePeriod={youGaveGotRatePeriod}
         setYouGaveGotRatePeriod={setYouGaveGotRatePeriod}
+        youGaveGotRateInputMode={youGaveGotRateInputMode}
+        setYouGaveGotRateInputMode={setYouGaveGotRateInputMode}
         youGaveGotDayConv={youGaveGotDayConv}
         setYouGaveGotDayConv={setYouGaveGotDayConv}
         youGaveGotInterestType={youGaveGotInterestType}
@@ -3057,6 +3408,36 @@ export const InterestView: React.FC<InterestViewProps> = ({
         setYouGaveGotNote={setYouGaveGotNote}
         youGaveGotPreview={youGaveGotPreview}
         onSubmitYouGaveGot={handleSubmitYouGaveGot}
+        postSavePreview={postSavePreview}
+        onClosePostSavePreview={() => setPostSavePreview(null)}
+        onUpdatePostSaveMessage={(msg) =>
+          setPostSavePreview((prev) => (prev ? { ...prev, message: msg } : null))
+        }
+        onSendPostSaveWhatsApp={(msg, phone) => shareText(msg, phone)}
+        onCopyPostSaveMessage={(msg) => {
+          void copyTextNatively(msg).then((ok) => {
+            showToast(
+              ok
+                ? hi
+                  ? 'संदेश कॉपी हो गया'
+                  : 'Message copied'
+                : hi
+                  ? 'कॉपी नहीं हो सका'
+                  : 'Could not copy message',
+              ok ? 'added' : 'error'
+            );
+          });
+        }}
+        showPdfRangeModal={Boolean(pdfExportTarget)}
+        onClosePdfRangeModal={() => setPdfExportTarget(null)}
+        pdfTitle={pdfExportTarget?.titleOverride || (hi ? 'ब्याज खाता विवरण' : 'Interest Statement')}
+        pdfFromDate={pdfFromDate}
+        setPdfFromDate={setPdfFromDate}
+        pdfToDate={pdfToDate}
+        setPdfToDate={setPdfToDate}
+        pdfCurrentFyRange={pdfCurrentFyRange}
+        pdfMatchStats={pdfMatchStats}
+        onConfirmExportPdf={() => void handleConfirmExportPdf()}
       />
 
       {selectedGroup && (

@@ -219,7 +219,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
                         setManualDetent(detent === 'full' ? 'peek' : 'full');
                       }}
                       aria-label={detent === 'full' ? 'Compact sheet size' : 'Expand sheet'}
-                      className="w-10 h-10 rounded-full ios-liquid-glass-clear text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center transition"
+                      className="w-11 h-11 rounded-full ios-liquid-glass-clear text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center transition"
                     >
                       {detent === 'full' ? (
                         <Minimize2 className="w-4 h-4" strokeWidth={1.6} />
@@ -238,7 +238,7 @@ export const DetentSheetOverlay: React.FC<DetentSheetOverlayProps> = ({
                       handleClose();
                     }}
                     aria-label={`Close ${title}`}
-                    className="w-10 h-10 rounded-full ios-liquid-glass-clear text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center transition"
+                    className="w-11 h-11 rounded-full ios-liquid-glass-clear text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center transition"
                   >
                     <X className="w-4 h-4" strokeWidth={1.6} />
                   </motion.button>

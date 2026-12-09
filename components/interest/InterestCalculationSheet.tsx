@@ -3,6 +3,8 @@
 import React, { useMemo } from 'react';
 import { AlertTriangle, Calendar, Share2 } from 'lucide-react';
 import {
+  addDaysToIso,
+  addMonthsToIso,
   buildPartyCalculationBreakdown,
   buildCompoundCapitalizationMilestones,
   calculateLoanMetrics,
@@ -159,44 +161,64 @@ export const InterestCalculationSheet: React.FC<InterestCalculationSheetProps> =
         )}
 
         {/* Interactive Calculation Date Selector */}
-        <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-1 h-7 rounded-full bg-[var(--brand)] shrink-0" />
-            <div className="min-w-0">
-              <p className="text-[11px] font-medium text-[var(--ink-muted)]">
-                {hi ? 'गणना की तारीख' : 'Calculation date'}
-              </p>
-              <p className="text-sm font-bold text-[var(--ink)] font-tabular truncate">
-                {calcDateIso === todayIso
-                  ? hi
-                    ? `आज (${formatReadableDate(calcDateIso, true)})`
-                    : `Today (${formatReadableDate(calcDateIso, false)})`
-                  : formatReadableDate(calcDateIso, hi)}
-              </p>
+        <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 py-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-1 h-7 rounded-full bg-[var(--brand)] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-[var(--ink-muted)]">
+                  {hi ? 'गणना की तारीख' : 'Calculation date'}
+                </p>
+                <p className="text-sm font-bold text-[var(--ink)] font-tabular truncate">
+                  {calcDateIso === todayIso
+                    ? hi
+                      ? `आज (${formatReadableDate(calcDateIso, true)})`
+                      : `Today (${formatReadableDate(calcDateIso, false)})`
+                    : formatReadableDate(calcDateIso, hi)}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {calcDateIso !== todayIso && (
+                <button
+                  type="button"
+                  onClick={() => onChangeCalcDate(todayIso)}
+                  className="min-h-[44px] px-3 rounded-xl bg-[var(--brand-tint)] text-[var(--brand)] text-xs font-bold active:scale-95 transition"
+                >
+                  {hi ? 'आज' : 'Today'}
+                </button>
+              )}
+              <label className="relative flex items-center justify-center min-w-[44px] min-h-[44px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] text-[var(--brand)] cursor-pointer hover:opacity-80 transition">
+                <Calendar className="w-4 h-4 pointer-events-none" />
+                <input
+                  type="date"
+                  aria-label={hi ? 'गणना की तारीख चुनें' : 'Select calculation date'}
+                  value={calcDateIso}
+                  onChange={(e) => {
+                    if (e.target.value) onChangeCalcDate(e.target.value);
+                  }}
+                  className="absolute inset-0 opacity-0 cursor-pointer"
+                />
+              </label>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {calcDateIso !== todayIso && (
+
+          <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-[var(--glass-border)]/70">
+            {[
+              { label: '-1d', target: addDaysToIso(calcDateIso || todayIso, -1) },
+              { label: '+1d', target: addDaysToIso(calcDateIso || todayIso, 1) },
+              { label: '+1m', target: addMonthsToIso(calcDateIso || todayIso, 1) },
+              { label: '+6m', target: addMonthsToIso(calcDateIso || todayIso, 6) },
+            ].map((step) => (
               <button
+                key={step.label}
                 type="button"
-                onClick={() => onChangeCalcDate(todayIso)}
-                className="px-2.5 py-1.5 rounded-xl bg-[var(--brand-tint)] text-[var(--brand)] text-[11px] font-bold active:scale-95 transition"
+                onClick={() => onChangeCalcDate(step.target)}
+                className="min-h-[44px] rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] text-[var(--ink)] text-xs font-bold active:scale-95 transition"
               >
-                {hi ? 'आज' : 'Today'}
+                {step.label}
               </button>
-            )}
-            <label className="relative flex items-center justify-center w-9 h-9 rounded-xl bg-[var(--surface)] border border-[var(--glass-border)] text-[var(--brand)] cursor-pointer hover:opacity-80 transition">
-              <Calendar className="w-4 h-4 pointer-events-none" />
-              <input
-                type="date"
-                aria-label={hi ? 'गणना की तारीख चुनें' : 'Select calculation date'}
-                value={calcDateIso}
-                onChange={(e) => {
-                  if (e.target.value) onChangeCalcDate(e.target.value);
-                }}
-                className="absolute inset-0 opacity-0 cursor-pointer"
-              />
-            </label>
+            ))}
           </div>
         </div>
 

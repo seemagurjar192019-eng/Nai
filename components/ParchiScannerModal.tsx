@@ -295,12 +295,7 @@ export const ParchiScannerModal: React.FC<ParchiScannerModalProps> = ({
         .map((i) => `${i.name} (${i.qty})`)
         .join(', ');
       const composedNote =
-        notes.trim() ||
-        (itemSummary
-          ? `${hi ? 'रसीद' : 'Receipt'}: ${itemSummary}`
-          : hi
-            ? 'स्कैन की गई रसीद'
-            : 'Scanned Receipt');
+        notes.trim() || (itemSummary ? `${hi ? 'रसीद' : 'Receipt'}: ${itemSummary}` : '');
 
       await onPostToKhata({
         customerName: matchedAccount?.name || partyName.trim(),

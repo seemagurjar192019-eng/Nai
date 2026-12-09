@@ -502,7 +502,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                           setLegalModalTab('terms');
                           setOpenLegalModal(true);
                         }}
-                        className="font-bold underline text-[var(--ink)] hover:opacity-80"
+                        className="inline-flex items-center min-h-[36px] px-1 font-bold underline text-[var(--ink)] hover:opacity-80"
                       >
                         {isHi ? 'शर्तें' : 'Terms'}
                       </button>
@@ -513,7 +513,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                           setLegalModalTab('privacy');
                           setOpenLegalModal(true);
                         }}
-                        className="font-bold underline text-[var(--ink)] hover:opacity-80"
+                        className="inline-flex items-center min-h-[36px] px-1 font-bold underline text-[var(--ink)] hover:opacity-80"
                       >
                         {isHi ? 'गोपनीयता नीति' : 'Privacy Policy'}
                       </button>
@@ -566,7 +566,7 @@ export const PersonaOnboardingSheet: React.FC<PersonaOnboardingSheetProps> = ({
                 <button
                   type="button"
                   onClick={handleToggleAll}
-                  className="min-h-[36px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-semibold text-[var(--ink)] active:scale-95 transition"
+                  className="min-h-[44px] px-3.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-semibold text-[var(--ink)] active:scale-95 transition"
                 >
                   {isHi
                     ? allSelected

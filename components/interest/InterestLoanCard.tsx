@@ -223,7 +223,7 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
           <p className="text-[11px] text-[var(--ink-muted)] leading-snug truncate">
             {metrics.khataType === 'no_interest'
               ? `${hi ? '0% · बिना ब्याज' : '0% Free'} · ${ruleMetaParts.join(' · ')}`
-              : `${formatSaikdaRate(metrics.activeRatePct, metrics.activeRatePeriod, hi)} · ${
+              : `${formatSaikdaRate(metrics.activeRatePct, metrics.activeRatePeriod, hi, loan.rateInputMode)} · ${
                   metrics.activeInterestType === 'compound'
                     ? getCompoundFrequencyLabel(metrics.activeCompoundFrequency, hi)
                     : ruleMetaParts.join(' · ')
@@ -278,36 +278,36 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
             onClick={() => onOpenEditRules(loan)}
             aria-label={hi ? 'नियम व शर्तें बदलें' : 'Edit calculation rules'}
             title={hi ? 'नियम व शर्तें बदलें' : 'Edit calculation rules'}
-            className="min-w-[34px] min-h-[34px] rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
+            className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
           >
-            <Settings2 className="w-3.5 h-3.5" />
+            <Settings2 className="w-4 h-4" />
           </button>
           <button
             type="button"
             onClick={() => onExportPdf(loan, index)}
             aria-label={hi ? 'PDF डाउनलोड' : 'Download Loan PDF'}
             title={hi ? 'PDF डाउनलोड' : 'Download Loan PDF'}
-            className="min-w-[34px] min-h-[34px] rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
+            className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
           >
-            <FileText className="w-3.5 h-3.5" />
+            <FileText className="w-4 h-4" />
           </button>
           <button
             type="button"
             onClick={() => onShareWhatsApp(loan)}
             aria-label={hi ? 'भेजें' : 'Share Loan Statement'}
             title={hi ? 'भेजें' : 'Share Loan Statement'}
-            className="min-w-[34px] min-h-[34px] rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
+            className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)] flex items-center justify-center active:scale-95 transition"
           >
-            <Share2 className="w-3.5 h-3.5" />
+            <Share2 className="w-4 h-4" />
           </button>
           <button
             type="button"
             onClick={() => onDelete(loan)}
             aria-label={copy.deleteLabel}
             title={copy.deleteLabel}
-            className="min-w-[34px] min-h-[34px] rounded-full bg-[var(--credit-tint)] text-[var(--credit-red)] flex items-center justify-center active:scale-95 transition"
+            className="min-w-[44px] min-h-[44px] rounded-full bg-[var(--credit-tint)] text-[var(--credit-red)] flex items-center justify-center active:scale-95 transition"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -388,7 +388,7 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
             <button
               type="button"
               onClick={() => setShowSchedule((prev) => !prev)}
-              className="flex-1 min-w-0 flex items-center justify-between text-left text-xs font-bold text-[var(--ink)]"
+              className="flex-1 min-w-0 min-h-[44px] flex items-center justify-between text-left text-xs font-bold text-[var(--ink)]"
             >
               <span className="flex items-center gap-1.5 truncate">
                 <Calendar className="w-3.5 h-3.5 text-[var(--brand)] shrink-0" />
@@ -399,15 +399,15 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
                 </span>
               </span>
               {showSchedule ? (
-                <ChevronUp className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
+                <ChevronUp className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
               ) : (
-                <ChevronDown className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
+                <ChevronDown className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
               )}
             </button>
           </div>
 
           {!metrics.isSettled && emiSummary.nextDueAmount > 0 && emiSummary.nextDueDate && (
-            <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--glass-border)] text-[11px]">
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--glass-border)] text-[11px]">
               <div className="min-w-0">
                 <span
                   className={`font-bold block ${
@@ -429,7 +429,7 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
                   haptics.tap();
                   onOpenPayment(loan.id, emiSummary.nextDueAmount);
                 }}
-                className="min-h-[30px] px-2.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-[10px] shrink-0 active:scale-95 transition"
+                className="min-h-[44px] px-3 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-[11px] shrink-0 active:scale-95 transition"
               >
                 {hi
                   ? `किस्त भरें ${formatExactINR(emiSummary.nextDueAmount)}`
@@ -485,7 +485,7 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
           <button
             type="button"
             onClick={onToggleSlices}
-            className="w-full min-h-[34px] flex items-center justify-between text-[11px] font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)] py-1 transition"
+            className="w-full min-h-[44px] flex items-center justify-between text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)] py-1 transition"
           >
             <span>
               {hi
@@ -560,7 +560,7 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
                 haptics.tap();
                 onOpenPayment(loan.id);
               }}
-              className={`min-h-[40px] rounded-xl font-bold text-[11px] flex items-center justify-center gap-1 active:scale-[0.965] transition ${
+              className={`min-h-[44px] rounded-xl font-bold text-xs flex items-center justify-center gap-1 active:scale-[0.965] transition ${
                 isGiven
                   ? 'ios-liquid-glass-tinted-jama text-[var(--debit-green)]'
                   : 'ios-liquid-glass-tinted-udhar text-[var(--credit-red)]'
@@ -582,7 +582,7 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
                 haptics.tap();
                 onOpenTopUp(loan.id);
               }}
-              className="min-h-[40px] rounded-xl ios-liquid-glass-regular text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-[0.965] transition"
+              className="min-h-[44px] rounded-xl ios-liquid-glass-regular text-[var(--ink)] font-semibold text-xs flex items-center justify-center gap-1 active:scale-[0.965] transition"
             >
               <Plus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
               <span className="truncate">{hi ? 'मूलधन बढ़ाएं' : 'Top Up'}</span>
@@ -595,9 +595,9 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
                   haptics.tap();
                   onOpenReviseRate(loan);
                 }}
-                className="min-h-[38px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
+                className="min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-xs flex items-center justify-center gap-1 active:scale-95 transition"
               >
-                <Edit3 className="w-3 h-3 shrink-0" />
+                <Edit3 className="w-3.5 h-3.5 shrink-0" />
                 <span>{hi ? 'दर बदलें' : 'Revise Rate'}</span>
               </button>
             )}
@@ -614,16 +614,16 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
                     haptics.tap();
                     onOpenPause(loan.id);
                   }}
-                  className="min-h-[38px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--alert-amber)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
+                  className="min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--alert-amber)] font-semibold text-xs flex items-center justify-center gap-1 active:scale-95 transition"
                 >
                   {metrics.isPausedNow ? (
                     <>
-                      <Play className="w-3 h-3 shrink-0" />
+                      <Play className="w-3.5 h-3.5 shrink-0" />
                       <span>{hi ? 'शुरू' : 'Resume'}</span>
                     </>
                   ) : (
                     <>
-                      <Pause className="w-3 h-3 shrink-0" />
+                      <Pause className="w-3.5 h-3.5 shrink-0" />
                       <span>{hi ? 'रोकें' : 'Pause'}</span>
                     </>
                   )}
@@ -636,9 +636,9 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
                   haptics.tap();
                   onOpenSettle(loan);
                 }}
-                className="min-h-[38px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--debit-green)] font-semibold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition"
+                className="min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--debit-green)] font-semibold text-xs flex items-center justify-center gap-1 active:scale-95 transition"
               >
-                <ShieldCheck className="w-3 h-3 shrink-0" />
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>{hi ? 'चुकता' : 'Settle'}</span>
               </button>
             </div>
@@ -648,10 +648,10 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
           <button
             type="button"
             onClick={onToggleTools}
-            className="w-full min-h-[32px] flex items-center justify-between text-[11px] font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)] pt-1 border-t border-[var(--glass-border)] transition"
+            className="w-full min-h-[44px] flex items-center justify-between text-xs font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)] pt-1 border-t border-[var(--glass-border)] transition"
           >
             <span>{hi ? 'दस्तावेज़ व रसीद' : 'Documents & Receipt'}</span>
-            {expandedTools ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            {expandedTools ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </button>
 
           {expandedTools && (
@@ -660,9 +660,9 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
                 <button
                   type="button"
                   onClick={() => onBahiBadli(loan.id)}
-                  className="min-h-[36px] rounded-xl bg-[var(--brand-tint)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
+                  className="min-h-[44px] rounded-xl bg-[var(--brand-tint)] text-[var(--ink)] font-semibold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
                 >
-                  <RefreshCw className="w-3 h-3 text-[var(--brand)] shrink-0" />
+                  <RefreshCw className="w-3.5 h-3.5 text-[var(--brand)] shrink-0" />
                   <span className="truncate">
                     {hi ? 'बही बदली' : 'Capitalize Interest'}
                   </span>
@@ -671,25 +671,25 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
               <button
                 type="button"
                 onClick={() => onPrintThermal(loan)}
-                className="min-h-[36px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
+                className="min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
               >
-                <Printer className="w-3 h-3 shrink-0" />
+                <Printer className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{hi ? '58mm पर्ची' : '58mm Receipt'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onExportPromissory(loan)}
-                className="min-h-[36px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
+                className="min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
               >
-                <FileSignature className="w-3 h-3 shrink-0" />
+                <FileSignature className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{hi ? 'इकरारनामा' : 'Promissory Note'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onExportNotice(loan)}
-                className="min-h-[36px] rounded-xl bg-[var(--credit-tint)] text-[var(--credit-red)] font-semibold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
+                className="min-h-[44px] rounded-xl bg-[var(--credit-tint)] text-[var(--credit-red)] font-semibold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
               >
-                <Scale className="w-3 h-3 shrink-0" />
+                <Scale className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{hi ? 'बकाया नोटिस' : 'Demand Notice'}</span>
               </button>
             </div>
@@ -715,33 +715,33 @@ export const InterestLoanCard: React.FC<InterestLoanCardProps> = ({
             <button
               type="button"
               onClick={() => onExportNoDuesPdf(loan)}
-              className="min-h-[36px] rounded-xl bg-[var(--debit-tint)] text-[var(--debit-green)] font-bold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
+              className="min-h-[44px] rounded-xl bg-[var(--debit-tint)] text-[var(--debit-green)] font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
             >
-              <FileText className="w-3 h-3 shrink-0" />
+              <FileText className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{hi ? 'नो-ड्यूज़ PDF' : 'No-Dues PDF'}</span>
             </button>
             <button
               type="button"
               onClick={() => onShareNoDuesText(loan)}
-              className="min-h-[36px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
+              className="min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
             >
-              <Share2 className="w-3 h-3 shrink-0" />
+              <Share2 className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{hi ? 'नो-ड्यूज़ भेजें' : 'Share No-Dues'}</span>
             </button>
             <button
               type="button"
               onClick={() => onPrintThermal(loan)}
-              className="min-h-[36px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
+              className="min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-semibold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
             >
-              <Printer className="w-3 h-3 shrink-0" />
+              <Printer className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{hi ? '58mm रसीद' : '58mm Slip'}</span>
             </button>
             <button
               type="button"
               onClick={() => onOpenReopen(loan)}
-              className="min-h-[36px] rounded-xl bg-[var(--alert-tint)] text-[var(--alert-amber)] font-bold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition"
+              className="min-h-[44px] rounded-xl bg-[var(--alert-tint)] text-[var(--alert-amber)] font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
             >
-              <RotateCcw className="w-3 h-3 shrink-0" />
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{hi ? 'फिर खोलें' : 'Re-open Loan'}</span>
             </button>
           </div>

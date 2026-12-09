@@ -536,7 +536,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 void onChangeAppearance('light');
                 flash(isHi ? 'लाइट थीम' : 'Light theme');
               }}
-              className={`relative min-h-[36px] px-2.5 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors will-change-transform ${
+              className={`relative min-h-[40px] px-3 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors will-change-transform ${
                 !isDarkActive ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
               }`}
             >
@@ -560,7 +560,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 void onChangeAppearance('dark');
                 flash(isHi ? 'डार्क थीम' : 'Dark theme');
               }}
-              className={`relative min-h-[36px] px-2.5 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors will-change-transform ${
+              className={`relative min-h-[40px] px-3 rounded-[10px] text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors will-change-transform ${
                 isDarkActive ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
               }`}
             >
@@ -590,7 +590,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               if (e.detail === 0 && feedbackActive) haptics.tap();
               toggleSoundAndHaptics();
             }}
-            className={`min-h-[38px] px-2.5 rounded-xl border text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors will-change-transform ${
+            className={`min-h-[44px] px-3 rounded-xl border text-[11px] sm:text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors will-change-transform ${
               feedbackActive
                 ? 'bg-[var(--surface)] border-[var(--glass-border)] text-[var(--ink)] shadow-xs'
                 : 'bg-[var(--surface-subtle)] border-transparent text-[var(--ink-muted)]'
@@ -646,7 +646,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       void onChangeLanguage(opt.id);
                       flash(opt.id === 'hi' ? 'भाषा: हिंदी' : 'Language: English');
                     }}
-                    className={`relative min-h-[34px] px-2.5 min-[390px]:px-3 rounded-[10px] text-xs font-extrabold whitespace-nowrap transition-colors will-change-transform ${
+                    className={`relative min-h-[40px] px-3 min-[390px]:px-3.5 rounded-[10px] text-xs font-extrabold whitespace-nowrap transition-colors will-change-transform ${
                       active ? 'text-[var(--ink)]' : 'text-[var(--ink-muted)]'
                     }`}
                   >
@@ -1136,7 +1136,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         haptics.tap();
                         onOpenLegal('privacy');
                       }}
-                      className="hover:underline font-semibold text-[var(--ink)]"
+                      className="min-h-[44px] inline-flex items-center px-1 hover:underline font-semibold text-[var(--ink)]"
                     >
                       {isHi ? 'गोपनीयता' : 'Privacy Policy'}
                     </button>
@@ -1147,18 +1147,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         haptics.tap();
                         onOpenLegal('terms');
                       }}
-                      className="hover:underline font-semibold text-[var(--ink)]"
+                      className="min-h-[44px] inline-flex items-center px-1 hover:underline font-semibold text-[var(--ink)]"
                     >
                       {isHi ? 'शर्तें' : 'Terms'}
                     </button>
                   </>
                 ) : (
                   <>
-                    <Link href="/privacy" className="hover:underline">
+                    <Link href="/privacy" className="min-h-[44px] inline-flex items-center px-1 hover:underline">
                       {isHi ? 'गोपनीयता' : 'Privacy'}
                     </Link>
                     <span className="text-[var(--ink-muted)]">·</span>
-                    <Link href="/terms" className="hover:underline">
+                    <Link href="/terms" className="min-h-[44px] inline-flex items-center px-1 hover:underline">
                       {isHi ? 'शर्तें' : 'Terms'}
                     </Link>
                   </>
@@ -2080,6 +2080,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   if (ok) {
                     setSelfTestCopied(true);
                     setTimeout(() => setSelfTestCopied(false), 2500);
+                  } else {
+                    dispatchIslandToast({
+                      kind: 'error',
+                      title: isHi ? 'क्लिपबोर्ड कॉपी उपलब्ध नहीं है' : 'Clipboard copy blocked in preview',
+                    });
                   }
                 }}
                 className="min-h-[44px] rounded-2xl bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-bold inline-flex items-center justify-center gap-1.5 active:scale-95 transition"
@@ -2157,14 +2162,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </span>
                   </div>
                   <div className="grid grid-cols-1 gap-0.5 text-[11px] text-[var(--ink-muted)]">
-                    <p className="break-words">
+                    <p className="break-words [overflow-wrap:anywhere]">
                       <span className="font-semibold text-[var(--ink)]">Expected:</span> {item.expected}
                     </p>
-                    <p className="break-words">
+                    <p className="break-words [overflow-wrap:anywhere]">
                       <span className="font-semibold text-[var(--ink)]">Actual:</span> {item.actual}
                     </p>
                     {item.details && (
-                      <p className="text-[10px] text-[var(--credit-red)] font-semibold break-words">
+                      <p className="text-[10px] text-[var(--credit-red)] font-semibold break-words [overflow-wrap:anywhere]">
                         {item.details}
                       </p>
                     )}
@@ -2633,14 +2638,18 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
             </motion.button>
             <div className="min-w-0">
               <h2 className="font-display text-xl font-extrabold truncate">{cardDisplayName}</h2>
-              <p className="text-xs opacity-90 truncate">
-                {isPersonal
-                  ? about.trim() || (isHi ? 'निजी' : 'Personal')
-                  : isAgriculture
-                    ? [farmAreaDisplay, address.trim()].filter(Boolean).join(' · ') ||
-                      (isHi ? 'खेती' : 'Agriculture & Farming')
-                    : `${category || (isHi ? 'जनरल स्टोर' : 'General Store')} · ${businessType || (isHi ? 'रिटेल' : 'Retail')}`}
-              </p>
+              {(isPersonal ||
+                isAgriculture ||
+                Boolean(category.trim() || businessType.trim())) && (
+                <p className="text-xs opacity-90 truncate">
+                  {isPersonal
+                    ? about.trim() || (isHi ? 'निजी' : 'Personal')
+                    : isAgriculture
+                      ? [farmAreaDisplay, address.trim()].filter(Boolean).join(' · ') ||
+                        (isHi ? 'खेती' : 'Agriculture & Farming')
+                      : [category.trim(), businessType.trim()].filter(Boolean).join(' · ')}
+                </p>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -3056,14 +3065,16 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
               />
               <div className="min-w-0">
                 <p className="font-display text-xl font-extrabold truncate">{cardDisplayName}</p>
-                <p className="text-xs opacity-90 truncate">
-                  {isPersonal
-                    ? about || (isHi ? 'निजी' : 'Personal')
-                    : isAgriculture
-                      ? [farmAreaDisplay, about].filter(Boolean).join(' · ') ||
-                        (isHi ? 'खेती' : 'Agriculture & Farming')
-                      : about || category}
-                </p>
+                {(isPersonal || isAgriculture || Boolean(about.trim() || category.trim())) && (
+                  <p className="text-xs opacity-90 truncate">
+                    {isPersonal
+                      ? about.trim() || (isHi ? 'निजी' : 'Personal')
+                      : isAgriculture
+                        ? [farmAreaDisplay, about.trim()].filter(Boolean).join(' · ') ||
+                          (isHi ? 'खेती' : 'Agriculture & Farming')
+                        : about.trim() || category.trim()}
+                  </p>
+                )}
               </div>
             </div>
             {phone && (
@@ -3086,9 +3097,14 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                   if (ok) {
                     setUpiCopied(true);
                     setTimeout(() => setUpiCopied(false), 2000);
+                  } else {
+                    dispatchIslandToast({
+                      kind: 'error',
+                      title: isHi ? 'यूपीआई कॉपी नहीं हो सका' : 'Clipboard copy blocked',
+                    });
                   }
                 }}
-                className="mx-auto min-h-[34px] px-3 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-bold text-[var(--ink)] inline-flex items-center gap-1.5 active:scale-95 transition"
+                className="mx-auto min-h-[40px] px-3.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-xs font-bold text-[var(--ink)] inline-flex items-center gap-1.5 active:scale-95 transition"
               >
                 {upiCopied ? <Check className="w-3.5 h-3.5 text-[var(--debit-green)]" /> : <Copy className="w-3.5 h-3.5" />}
                 <span className="font-tabular">{upiCopied ? (isHi ? 'यूपीआई कॉपी हुआ' : 'UPI Copied') : upiId}</span>

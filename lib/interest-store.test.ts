@@ -6,6 +6,7 @@ import {
   applyPaymentToLoanObject,
   buildPartyCalculationBreakdown,
   buildPartyPassbookEntries,
+  buildPostSaveNotificationMessage,
   calculateLoanMetrics,
   capitalizeInterestBahiBadli,
   clearInterestLoansForTests,
@@ -14,6 +15,7 @@ import {
   computeLiveSecondFractionAccrual,
   computeMahajaniDayEquivalent,
   createInterestLoan,
+  dailyRateToMonthlyRate,
   filterLoansByFinancialYear,
   formatHumanDuration,
   formatSaikdaRate,
@@ -23,6 +25,7 @@ import {
   groupLoansByPerson,
   loadInterestLoans,
   modifyPartyPassbookEntry,
+  monthlyRateToDailyRate,
   previewModifyPartyPassbookEntry,
   reconcileLoanTimeline,
   recordLoanPayment,
@@ -1112,6 +1115,142 @@ describe('Byaj Khata Compounding, Saikda & Borrow/Lend Separation', () => {
       delete (globalThis as unknown as { window?: unknown }).window;
       delete (globalThis as unknown as { CustomEvent?: unknown }).CustomEvent;
     }
+  });
+
+  it('supports daily rate conversion, dashboard KPIs (paid interest, due today, overdue), empty-note preservation, no-interest safety, and post-save message preview', () => {
+    // 1. Daily rate conversion round-trip & accrual parity
+    const monthlyEq = dailyRateToMonthlyRate(0.1);
+    assert.equal(monthlyEq, 3);
+    assert.equal(monthlyRateToDailyRate(monthlyEq), 0.1);
+    assert.ok(formatSaikdaRate(monthlyEq, 'month', false, 'pct_day').includes('0.1%/day'));
+
+    const dailyLoan = makeLoan({
+      id: 'daily_1',
+      principal: 10000,
+      currentPrincipal: 10000,
+      ratePct: dailyRateToMonthlyRate(0.1),
+      ratePeriod: 'month',
+      rateInputMode: 'pct_day',
+      dayCountConvention: 'calendar',
+      startDate: '2026-06-01',
+      dueDate: '2026-06-11',
+    });
+    const dailyM = calculateLoanMetrics(dailyLoan, '2026-06-11');
+    // 10 days @ 0.1%/day = 1% = Rs 100
+    assert.equal(dailyM.netInterestDue, 100);
+    assert.equal(dailyM.totalDue, 10100);
+
+    // 2. Dashboard KPIs: Paid Interest, Due Today, Overdue Amount, and due_today reminder
+    const paidLoan = reconcileLoanTimeline(
+      makeLoan({
+        id: 'paid_1',
+        principal: 10000,
+        currentPrincipal: 10000,
+        ratePct: 2,
+        ratePeriod: 'month',
+        dayCountConvention: 'mahajani_30',
+        startDate: '2026-01-01',
+        dueDate: '2026-05-01', // overdue on 2026-06-11
+        payments: [
+          {
+            id: 'pay_1',
+            loanId: 'paid_1',
+            paymentDate: '2026-03-01', // 2 months interest = 400
+            amount: 1400,
+            allocation: 'interest-first',
+            interestDeducted: 0,
+            principalDeducted: 0,
+            createdAt: '2026-03-01T00:00:00Z',
+          },
+        ],
+      })
+    );
+    const noIntLoan = makeLoan({
+      id: 'noint_1',
+      khataType: 'no_interest',
+      ratePct: 0,
+      principal: 5000,
+      currentPrincipal: 5000,
+      startDate: '2026-01-01',
+    });
+    assert.equal(calculateLoanMetrics(noIntLoan, '2026-06-11').netInterestDue, 0);
+
+    const portfolio = computeInterestPortfolioSummary([dailyLoan, paidLoan, noIntLoan], '2026-06-11');
+    assert.equal(portfolio.totalPaidInterest, 400);
+    assert.equal(portfolio.dueTodayCount, 1);
+    assert.equal(portfolio.dueTodayAmount, 10100);
+    assert.equal(portfolio.overdueCount, 1);
+    assert.ok(portfolio.overdueAmount > 9000);
+
+    const reminders = getPortfolioDueReminders([dailyLoan, paidLoan, noIntLoan], '2026-06-11');
+    assert.ok(reminders.some((r) => r.loan.id === 'daily_1' && r.reasonType === 'due_today'));
+    assert.ok(reminders.some((r) => r.loan.id === 'paid_1' && r.reasonType === 'overdue_due_date'));
+
+    // 3. Empty optional note never invented on payment / settle / capitalize
+    const payBlank = applyPaymentToLoanObject(dailyLoan, {
+      amount: 100,
+      allocation: 'interest-first',
+      paymentDate: '2026-06-05',
+      note: '   ',
+    });
+    assert.equal(payBlank.payments[0].note, undefined);
+
+    clearInterestLoansForTests();
+    const store = new Map<string, string>();
+    (globalThis as unknown as { window?: { localStorage: unknown; dispatchEvent: () => void }; CustomEvent?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+      },
+      dispatchEvent: () => {},
+    };
+    (globalThis as unknown as { CustomEvent?: unknown }).CustomEvent = class {
+      constructor(public type: string) {}
+    };
+    try {
+      const l = createInterestLoan({
+        businessId: 'biz_note_test',
+        personName: 'Blank Note Check',
+        direction: 'given',
+        principal: 5000,
+        ratePct: 2,
+        ratePeriod: 'month',
+        interestType: 'simple',
+        startDate: '2026-01-01',
+      });
+      assert.equal(l.note, undefined);
+      const settled = settleLoanWithWaiver(l.id, {
+        paidAmount: 5000,
+        paymentDate: '2026-02-01',
+        allocation: 'interest-first',
+      });
+      assert.ok(settled?.settledAt);
+      assert.equal(settled?.waivers?.[0]?.note, undefined);
+      assert.equal(settled?.payments?.[0]?.note, undefined);
+    } finally {
+      clearInterestLoansForTests();
+      delete (globalThis as unknown as { window?: unknown }).window;
+      delete (globalThis as unknown as { CustomEvent?: unknown }).CustomEvent;
+    }
+
+    // 4. Optional post-save preview builder
+    const msg = buildPostSaveNotificationMessage({
+      kind: 'payment',
+      businessName: 'Patel Traders',
+      personName: 'Ramesh',
+      date: '2026-06-11',
+      amount: 1400,
+      principalPart: 1000,
+      interestPart: 400,
+      updatedBalanceDue: 9000,
+      balanceDirection: 'receivable',
+      upiId: 'patel@upi',
+      hi: false,
+    });
+    assert.ok(msg.includes('Interest'));
+    assert.ok(msg.includes('Principal'));
+    assert.ok(msg.includes('upi://pay'));
   });
 });
 

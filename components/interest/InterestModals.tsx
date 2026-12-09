@@ -11,15 +11,21 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Copy,
+  FileText,
+  MessageCircle,
   RotateCcw,
   Scale,
+  Smartphone,
 } from 'lucide-react';
 import {
   computeStandardEmiPaise,
   previewRateAccrual,
 } from '@/lib/calcEngine';
 import {
+  addDaysToIso,
   calculateLoanMetrics,
+  dailyRateToMonthlyRate,
   formatSaikdaRate,
   getCompoundFrequencyLabel,
   getTodayIso,
@@ -41,6 +47,7 @@ import {
 } from '@/lib/interest-store';
 import {
   blockNonNumericKeys,
+  buildSmsUrl,
   formatExactINR,
   sanitizeAmountInput,
   type AppCopy,
@@ -228,6 +235,8 @@ export interface InterestModalsProps {
   setYouGaveGotRatePct: (v: string) => void;
   youGaveGotRatePeriod: InterestRatePeriod;
   setYouGaveGotRatePeriod: (v: InterestRatePeriod) => void;
+  youGaveGotRateInputMode: RateInputMode;
+  setYouGaveGotRateInputMode: (v: RateInputMode) => void;
   youGaveGotInterestType: InterestType;
   setYouGaveGotInterestType: (v: InterestType) => void;
   youGaveGotCompoundFreq: CompoundFrequency;
@@ -246,6 +255,30 @@ export interface InterestModalsProps {
     projectedNetBalance: number;
   } | null;
   onSubmitYouGaveGot: (e: React.FormEvent) => void;
+
+  // Optional Post-Save WhatsApp/SMS Message Preview
+  postSavePreview: {
+    title: string;
+    personName: string;
+    phone?: string;
+    message: string;
+  } | null;
+  onClosePostSavePreview: () => void;
+  onUpdatePostSaveMessage: (msg: string) => void;
+  onSendPostSaveWhatsApp: (msg: string, phone?: string) => void;
+  onCopyPostSaveMessage: (msg: string) => void;
+
+  // Mobile-friendly PDF Statement Date Range Sheet
+  showPdfRangeModal: boolean;
+  onClosePdfRangeModal: () => void;
+  pdfTitle: string;
+  pdfFromDate: string;
+  setPdfFromDate: (v: string) => void;
+  pdfToDate: string;
+  setPdfToDate: (v: string) => void;
+  pdfCurrentFyRange: { startIso: string; endIso: string } | null;
+  pdfMatchStats: { loanCount: number; txCount: number };
+  onConfirmExportPdf: () => void;
 }
 
 export const InterestModals: React.FC<InterestModalsProps> = ({
@@ -359,6 +392,8 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
   setYouGaveGotRatePct,
   youGaveGotRatePeriod,
   setYouGaveGotRatePeriod,
+  youGaveGotRateInputMode,
+  setYouGaveGotRateInputMode,
   youGaveGotDayConv,
   setYouGaveGotDayConv,
   youGaveGotInterestType,
@@ -369,9 +404,28 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
   setYouGaveGotNote,
   youGaveGotPreview,
   onSubmitYouGaveGot,
+  postSavePreview,
+  onClosePostSavePreview,
+  onUpdatePostSaveMessage,
+  onSendPostSaveWhatsApp,
+  onCopyPostSaveMessage,
+  showPdfRangeModal,
+  onClosePdfRangeModal,
+  pdfTitle,
+  pdfFromDate,
+  setPdfFromDate,
+  pdfToDate,
+  setPdfToDate,
+  pdfCurrentFyRange,
+  pdfMatchStats,
+  onConfirmExportPdf,
 }) => {
   const newRatePeriod: InterestRatePeriod =
     newForm.rateInputMode === 'pct_year' ? 'year' : 'month';
+  const effectiveNewRatePct =
+    newForm.rateInputMode === 'pct_day'
+      ? dailyRateToMonthlyRate(parseFloat(newForm.ratePct) || 0)
+      : parseFloat(newForm.ratePct) || 0;
 
   const [showRateEdit, setShowRateEdit] = useState(false);
 
@@ -379,10 +433,9 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
     const p = parseFloat(newForm.principal) || 0;
     const c = Math.max(1, parseInt(newForm.installmentCount || '1', 10) || 1);
     if (p <= 0) return;
-    const r = parseFloat(newForm.ratePct) || 0;
     const emiAmt = computeStandardEmiPaise(
       p,
-      r,
+      effectiveNewRatePct,
       newRatePeriod,
       newForm.installmentFrequency,
       c
@@ -418,7 +471,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
             <button
               type="button"
               onClick={() => setNewForm((p) => ({ ...p, direction: 'given' }))}
-              className={`min-h-[42px] rounded-xl font-bold flex items-center justify-center gap-1.5 transition ${
+              className={`min-h-[44px] rounded-xl font-bold flex items-center justify-center gap-1.5 transition ${
                 newForm.direction === 'given'
                   ? 'bg-[var(--debit-green)] text-white shadow-sm'
                   : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -430,7 +483,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
             <button
               type="button"
               onClick={() => setNewForm((p) => ({ ...p, direction: 'taken' }))}
-              className={`min-h-[42px] rounded-xl font-bold flex items-center justify-center gap-1.5 transition ${
+              className={`min-h-[44px] rounded-xl font-bold flex items-center justify-center gap-1.5 transition ${
                 newForm.direction === 'taken'
                   ? 'bg-[var(--credit-red)] text-white shadow-sm'
                   : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -469,7 +522,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                         phone: a.phone || p.phone,
                       }))
                     }
-                    className="px-2.5 py-1 rounded-lg bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] text-[var(--ink)] whitespace-nowrap"
+                    className="min-h-[44px] px-3 rounded-lg bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[11px] text-[var(--ink)] whitespace-nowrap"
                   >
                     {a.name}
                   </button>
@@ -551,7 +604,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                       ratePct: kt.id === 'no_interest' ? '0' : p.ratePct === '0' ? '2' : p.ratePct,
                     }))
                   }
-                  className={`p-2.5 rounded-xl border text-left transition ${
+                  className={`min-h-[48px] p-2.5 rounded-xl border text-left transition ${
                     newForm.khataType === kt.id
                       ? 'bg-[var(--brand)] text-[var(--brand-fg)] border-transparent shadow-sm'
                       : 'bg-[var(--surface-subtle)] border-[var(--glass-border)] text-[var(--ink)]'
@@ -573,19 +626,31 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
           {/* Rate Mode + Input (Hidden for 0% No Interest) */}
           {newForm.khataType !== 'no_interest' && (
             <div className="space-y-2 p-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)]">
-              <div className="grid grid-cols-3 gap-1">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 {(
                   [
                     { id: 'saikda_month' as RateInputMode, label: hi ? '₹ सैकड़ा/माह' : '₹ Saikda/mo' },
                     { id: 'pct_month' as RateInputMode, label: hi ? '% मासिक' : '% Monthly' },
+                    { id: 'pct_day' as RateInputMode, label: hi ? '% दैनिक' : '% Daily' },
                     { id: 'pct_year' as RateInputMode, label: hi ? '% सालाना' : '% Yearly' },
                   ] as const
                 ).map((rm) => (
                   <button
                     key={rm.id}
                     type="button"
-                    onClick={() => setNewForm((p) => ({ ...p, rateInputMode: rm.id }))}
-                    className={`min-h-[34px] px-1.5 rounded-lg text-[10px] font-bold transition ${
+                    onClick={() =>
+                      setNewForm((p) => ({
+                        ...p,
+                        rateInputMode: rm.id,
+                        ratePct:
+                          rm.id === 'pct_day' && p.ratePct === '2'
+                            ? '0.1'
+                            : rm.id !== 'pct_day' && p.rateInputMode === 'pct_day' && p.ratePct === '0.1'
+                              ? '2'
+                              : p.ratePct,
+                      }))
+                    }
+                    className={`min-h-[44px] px-2 rounded-lg text-[11px] font-bold transition ${
                       newForm.rateInputMode === rm.id
                         ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                         : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
@@ -602,25 +667,35 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                     ? hi
                       ? 'प्रति ₹100 मासिक दर (सैकड़ा)'
                       : 'Rate per ₹100 / month (Saikda)'
-                    : newForm.rateInputMode === 'pct_year'
+                    : newForm.rateInputMode === 'pct_day'
                       ? hi
-                        ? 'सालाना ब्याज दर (%)'
-                        : 'Annual Rate (%)'
-                      : hi
-                        ? 'मासिक ब्याज दर (%)'
-                        : 'Monthly Rate (%)'}
+                        ? 'दैनिक ब्याज दर (% प्रति दिन)'
+                        : 'Daily Rate (% per day)'
+                      : newForm.rateInputMode === 'pct_year'
+                        ? hi
+                          ? 'सालाना ब्याज दर (%)'
+                          : 'Annual Rate (%)'
+                        : hi
+                          ? 'मासिक ब्याज दर (%)'
+                          : 'Monthly Rate (%)'}
                 </label>
                 <input
                   type="text"
                   inputMode="decimal"
                   required
-                  placeholder={newForm.rateInputMode === 'pct_year' ? '24' : '2'}
+                  placeholder={
+                    newForm.rateInputMode === 'pct_year'
+                      ? '24'
+                      : newForm.rateInputMode === 'pct_day'
+                        ? '0.1'
+                        : '2'
+                  }
                   value={newForm.ratePct}
                   onKeyDown={blockNonNumericKeys}
                   onChange={(e) =>
-                    setNewForm((p) => ({ ...p, ratePct: sanitizeAmountInput(e.target.value, 3, 2) }))
+                    setNewForm((p) => ({ ...p, ratePct: sanitizeAmountInput(e.target.value, 5, 3) }))
                   }
-                  className="w-full min-w-0 min-h-[42px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-sm font-bold font-tabular outline-none focus:ring-2 focus:ring-[var(--brand)]"
+                  className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-sm font-bold font-tabular outline-none focus:ring-2 focus:ring-[var(--brand)]"
                 />
               </div>
 
@@ -636,7 +711,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                           key={freq}
                           type="button"
                           onClick={() => setNewForm((p) => ({ ...p, compoundFrequency: freq }))}
-                          className={`min-h-[34px] px-2 rounded-lg text-[10px] font-semibold transition ${
+                          className={`min-h-[44px] px-2 rounded-lg text-[11px] font-semibold transition ${
                             newForm.compoundFrequency === freq
                               ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                               : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
@@ -650,9 +725,9 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 </div>
               )}
 
-              {parseFloat(newForm.principal) > 0 && parseFloat(newForm.ratePct) > 0 && (
+              {parseFloat(newForm.principal) > 0 && effectiveNewRatePct > 0 && (
                 <div
-                  className={`rounded-xl px-2.5 py-1.5 text-[11px] font-semibold ${
+                  className={`rounded-xl px-2.5 py-2 text-[11px] font-semibold ${
                     newForm.direction === 'given'
                       ? 'bg-[var(--debit-tint)] text-[var(--debit-green)]'
                       : 'bg-[var(--credit-tint)] text-[var(--credit-red)]'
@@ -660,14 +735,13 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 >
                   {(() => {
                     const p = parseFloat(newForm.principal) || 0;
-                    const r = parseFloat(newForm.ratePct) || 0;
                     const prev = previewRateAccrual({
                       principal: p,
-                      ratePct: r,
+                      ratePct: effectiveNewRatePct,
                       ratePeriod: newRatePeriod,
                       dayCountConvention: newForm.dayCountConvention,
                     });
-                    return `${formatSaikdaRate(r, newRatePeriod, hi)} · +${formatExactINR(prev.dailyAmount)}/${
+                    return `${formatSaikdaRate(effectiveNewRatePct, newRatePeriod, hi, newForm.rateInputMode)} · +${formatExactINR(prev.dailyAmount)}/${
                       hi ? 'दिन' : 'day'
                     } (${formatExactINR(prev.monthlyAmount)}/${hi ? 'माह' : 'mo'})`;
                   })()}
@@ -686,7 +760,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 <button
                   type="button"
                   onClick={splitEmiEqual}
-                  className="px-2 py-1 rounded-lg bg-[var(--glass-bg)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--brand)] active:scale-95 transition"
+                  className="min-h-[44px] px-3 rounded-lg bg-[var(--glass-bg)] border border-[var(--glass-border)] text-[11px] font-bold text-[var(--brand)] active:scale-95 transition"
                 >
                   {hi ? 'मूलधन बराबर बाँटें' : 'Auto Split Principal'}
                 </button>
@@ -704,7 +778,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                     key={f.id}
                     type="button"
                     onClick={() => setNewForm((p) => ({ ...p, installmentFrequency: f.id }))}
-                    className={`min-h-[34px] rounded-lg text-[11px] font-semibold transition ${
+                    className={`min-h-[44px] rounded-lg text-[11px] font-semibold transition ${
                       newForm.installmentFrequency === f.id
                         ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                         : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
@@ -731,7 +805,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                         installmentCount: sanitizeAmountInput(e.target.value, 3, 0),
                       }))
                     }
-                    className="w-full min-h-[38px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs font-bold text-[var(--ink)] outline-none"
+                    className="w-full min-h-[44px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs font-bold text-[var(--ink)] outline-none"
                   />
                 </div>
                 <div>
@@ -750,7 +824,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                         installmentAmount: sanitizeAmountInput(e.target.value, 10, 2),
                       }))
                     }
-                    className="w-full min-h-[38px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs font-bold text-[var(--ink)] outline-none"
+                    className="w-full min-h-[44px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs font-bold text-[var(--ink)] outline-none"
                   />
                 </div>
               </div>
@@ -765,16 +839,17 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                   onChange={(e) =>
                     setNewForm((p) => ({ ...p, installmentStartDate: e.target.value }))
                   }
-                  className="w-full min-h-[38px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
+                  className="w-full min-h-[44px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
                 />
               </div>
             </div>
           )}
 
+          {/* Loan Date, Due Date & Monthly Reminder (First-class Khata Schedule) */}
           <div className="grid grid-cols-2 gap-2">
             <div className="min-w-0">
               <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'शुरू तारीख' : 'Start Date'}
+                {hi ? 'लोन तारीख (शुरू)' : 'Loan Date (Start)'}
               </label>
               <input
                 type="date"
@@ -785,7 +860,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
             </div>
             <div className="min-w-0">
               <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
-                {hi ? 'वापसी तारीख (वैकल्पिक)' : 'Due Date (Optional)'}
+                {hi ? 'वापसी तारीख (देय)' : 'Due Date (Optional)'}
               </label>
               <input
                 type="date"
@@ -796,12 +871,32 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
             </div>
           </div>
 
+          <div>
+            <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+              {hi ? 'मासिक ब्याज रिमाइंडर' : 'Monthly Reminder'}
+            </label>
+            <select
+              value={newForm.reminderDayOfMonth}
+              onChange={(e) =>
+                setNewForm((p) => ({ ...p, reminderDayOfMonth: e.target.value }))
+              }
+              className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs text-[var(--ink)] font-semibold outline-none"
+            >
+              <option value="">{hi ? 'बंद (केवल देय तारीख पर याद दिलाएं)' : 'Off (Remind on Due Date only)'}</option>
+              {[1, 5, 10, 15, 20, 25, 28].map((d) => (
+                <option key={d} value={String(d)}>
+                  {hi ? `हर महीने ${d} तारीख को रिमाइंडर` : `Remind on ${d}th of every month`}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Expandable Calculation Rules */}
           <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] overflow-hidden">
             <button
               type="button"
               onClick={() => setShowNewRules(!showNewRules)}
-              className="w-full p-3 flex items-center justify-between text-[11px] font-bold text-[var(--ink)]"
+              className="w-full min-h-[44px] p-3 flex items-center justify-between text-[11px] font-bold text-[var(--ink)]"
             >
               <span>
                 {hi
@@ -822,7 +917,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                     <button
                       type="button"
                       onClick={() => setNewForm((p) => ({ ...p, dayCountConvention: 'calendar' }))}
-                      className={`min-h-[36px] rounded-xl px-1.5 font-semibold text-[10px] transition ${
+                      className={`min-h-[44px] rounded-xl px-1.5 font-semibold text-[10px] transition ${
                         newForm.dayCountConvention === 'calendar' ||
                         newForm.dayCountConvention === 'actual_30'
                           ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
@@ -834,7 +929,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                     <button
                       type="button"
                       onClick={() => setNewForm((p) => ({ ...p, dayCountConvention: 'mahajani_30' }))}
-                      className={`min-h-[36px] rounded-xl px-1.5 font-semibold text-[10px] transition ${
+                      className={`min-h-[44px] rounded-xl px-1.5 font-semibold text-[10px] transition ${
                         newForm.dayCountConvention === 'mahajani_30'
                           ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                           : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
@@ -845,7 +940,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                     <button
                       type="button"
                       onClick={() => setNewForm((p) => ({ ...p, dayCountConvention: 'actual_365' }))}
-                      className={`min-h-[36px] rounded-xl px-1.5 font-semibold text-[10px] transition ${
+                      className={`min-h-[44px] rounded-xl px-1.5 font-semibold text-[10px] transition ${
                         newForm.dayCountConvention === 'actual_365'
                           ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                           : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
@@ -870,7 +965,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 </div>
 
                 <div>
-                  <label className="flex items-center justify-between cursor-pointer">
+                  <label className="min-h-[44px] flex items-center justify-between cursor-pointer py-1">
                     <span className="text-[var(--ink)] font-medium">
                       {hi ? 'शुरू दिन भी ब्याज में जोड़ें (Day-0)' : 'Include Start Day in Interest'}
                     </span>
@@ -878,7 +973,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                       type="checkbox"
                       checked={newForm.includeStartDay}
                       onChange={(e) => setNewForm((p) => ({ ...p, includeStartDay: e.target.checked }))}
-                      className="rounded accent-[var(--brand)]"
+                      className="w-5 h-5 rounded accent-[var(--brand)]"
                     />
                   </label>
                   <p className="text-[10px] text-[var(--ink-muted)]">
@@ -889,7 +984,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 </div>
 
                 <div>
-                  <label className="flex items-center justify-between cursor-pointer">
+                  <label className="min-h-[44px] flex items-center justify-between cursor-pointer py-1">
                     <span className="text-[var(--ink)] font-medium">
                       {hi ? 'अंतिम दिन भी ब्याज में जोड़ें' : 'Include Closing Day in Interest'}
                     </span>
@@ -897,7 +992,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                       type="checkbox"
                       checked={newForm.includeEndDay}
                       onChange={(e) => setNewForm((p) => ({ ...p, includeEndDay: e.target.checked }))}
-                      className="rounded accent-[var(--brand)]"
+                      className="w-5 h-5 rounded accent-[var(--brand)]"
                     />
                   </label>
                   <p className="text-[10px] text-[var(--ink-muted)]">
@@ -907,57 +1002,36 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                   </p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[10px] text-[var(--ink-muted)] mb-1">
-                      {hi ? 'न्यूनतम ब्याज दिन' : 'Min Interest Days'}
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      placeholder="0"
-                      value={newForm.minimumInterestDays}
-                      onKeyDown={blockNonNumericKeys}
-                      onChange={(e) =>
-                        setNewForm((p) => ({
-                          ...p,
-                          minimumInterestDays: sanitizeAmountInput(e.target.value, 3, 0),
-                        }))
-                      }
-                      className="w-full min-h-[36px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
-                    />
-                    <p className="text-[9.5px] text-[var(--ink-muted)] mt-0.5 leading-tight">
-                      {hi
-                        ? 'चाहे कम दिन हों, कम से कम इतने दिन का ब्याज लगेगा।'
-                        : 'Charges at least this many days even if settled sooner.'}
-                    </p>
-                  </div>
-                  <div>
-                    <label className="block text-[10px] text-[var(--ink-muted)] mb-1">
-                      {hi ? 'मासिक रिमाइंडर दिन' : 'Monthly Reminder Day'}
-                    </label>
-                    <select
-                      value={newForm.reminderDayOfMonth}
-                      onChange={(e) =>
-                        setNewForm((p) => ({ ...p, reminderDayOfMonth: e.target.value }))
-                      }
-                      className="w-full min-h-[36px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2 text-xs text-[var(--ink)] outline-none"
-                    >
-                      <option value="">{hi ? 'बंद' : 'Off'}</option>
-                      {[1, 5, 10, 15, 20, 25, 28].map((d) => (
-                        <option key={d} value={String(d)}>
-                          {hi ? `हर महीने ${d} तारीख` : `${d}th of every month`}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <div>
+                  <label className="block text-[10px] text-[var(--ink-muted)] mb-1">
+                    {hi ? 'न्यूनतम ब्याज दिन' : 'Min Interest Days'}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="0"
+                    value={newForm.minimumInterestDays}
+                    onKeyDown={blockNonNumericKeys}
+                    onChange={(e) =>
+                      setNewForm((p) => ({
+                        ...p,
+                        minimumInterestDays: sanitizeAmountInput(e.target.value, 3, 0),
+                      }))
+                    }
+                    className="w-full min-h-[44px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
+                  />
+                  <p className="text-[9.5px] text-[var(--ink-muted)] mt-0.5 leading-tight">
+                    {hi
+                      ? 'चाहे कम दिन हों, कम से कम इतने दिन का ब्याज लगेगा।'
+                      : 'Charges at least this many days even if settled sooner.'}
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() => setNewForm((p) => ({ ...p, roundingMode: 'exact_paise' }))}
-                    className={`min-h-[34px] rounded-xl px-2 font-semibold transition ${
+                    className={`min-h-[44px] rounded-xl px-2 font-semibold transition ${
                       newForm.roundingMode === 'exact_paise'
                         ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                         : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
@@ -968,7 +1042,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                   <button
                     type="button"
                     onClick={() => setNewForm((p) => ({ ...p, roundingMode: 'nearest_rupee' }))}
-                    className={`min-h-[34px] rounded-xl px-2 font-semibold transition ${
+                    className={`min-h-[44px] rounded-xl px-2 font-semibold transition ${
                       newForm.roundingMode === 'nearest_rupee'
                         ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                         : 'bg-[var(--glass-bg)] text-[var(--ink-muted)]'
@@ -983,7 +1057,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
 
           {/* Optional Security / Collateral */}
           <div className="p-3 rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] space-y-2">
-            <label className="flex items-center justify-between cursor-pointer">
+            <label className="min-h-[44px] flex items-center justify-between cursor-pointer">
               <span className="text-[11px] font-bold text-[var(--ink)] flex items-center gap-1.5">
                 <Scale className="w-3.5 h-3.5 text-[var(--alert-amber)]" />
                 <span>{hi ? 'गिरवी वस्तु जोड़ें (वैकल्पिक)' : 'Security / Collateral (Optional)'}</span>
@@ -992,7 +1066,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 type="checkbox"
                 checked={newForm.hasCollateral}
                 onChange={(e) => setNewForm((p) => ({ ...p, hasCollateral: e.target.checked }))}
-                className="rounded accent-[var(--alert-amber)]"
+                className="w-5 h-5 rounded accent-[var(--alert-amber)]"
               />
             </label>
 
@@ -1004,7 +1078,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                     onChange={(e) =>
                       setNewForm((p) => ({ ...p, collateralItemType: e.target.value }))
                     }
-                    className="min-h-[38px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2 text-[11px] text-[var(--ink)] font-semibold outline-none"
+                    className="min-h-[44px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2 text-[11px] text-[var(--ink)] font-semibold outline-none"
                   >
                     <option value="gold">{hi ? 'सोना' : 'Gold'}</option>
                     <option value="silver">{hi ? 'चांदी' : 'Silver'}</option>
@@ -1026,7 +1100,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                         collateralWeightGrams: sanitizeAmountInput(e.target.value, 6, 2),
                       }))
                     }
-                    className="min-h-[38px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
+                    className="min-h-[44px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
                   />
                 </div>
 
@@ -1038,7 +1112,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                     onChange={(e) =>
                       setNewForm((p) => ({ ...p, collateralDescription: e.target.value }))
                     }
-                    className="min-h-[38px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
+                    className="min-h-[44px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] outline-none"
                   />
                   <input
                     type="text"
@@ -1052,11 +1126,11 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                         collateralEstimatedValue: sanitizeAmountInput(e.target.value, 12, 0),
                       }))
                     }
-                    className="min-h-[38px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] font-bold outline-none"
+                    className="min-h-[44px] rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] px-2.5 text-xs text-[var(--ink)] font-bold outline-none"
                   />
                 </div>
 
-                <label className="min-h-[34px] rounded-xl bg-[var(--glass-bg)] border border-dashed border-[var(--glass-border)] px-3 text-[10px] text-[var(--ink-muted)] flex items-center justify-center gap-1.5 cursor-pointer">
+                <label className="min-h-[44px] rounded-xl bg-[var(--glass-bg)] border border-dashed border-[var(--glass-border)] px-3 text-[11px] text-[var(--ink-muted)] flex items-center justify-center gap-1.5 cursor-pointer">
                   <span>
                     {newForm.collateralPhotoUri
                       ? hi
@@ -1121,7 +1195,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 type="tel"
                 value={editRulesForm.phone}
                 onChange={(e) => setEditRulesForm((p) => ({ ...p, phone: e.target.value }))}
-                className="w-full min-h-[42px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
+                className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
               />
             </div>
             <div>
@@ -1132,7 +1206,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 type="date"
                 value={editRulesForm.dueDate}
                 onChange={(e) => setEditRulesForm((p) => ({ ...p, dueDate: e.target.value }))}
-                className="w-full min-h-[42px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
+                className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
               />
             </div>
           </div>
@@ -1142,7 +1216,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
               <button
                 type="button"
                 onClick={() => setEditRulesForm((p) => ({ ...p, dayCountConvention: 'calendar' }))}
-                className={`min-h-[38px] rounded-xl px-1.5 text-[11px] font-semibold transition ${
+                className={`min-h-[44px] rounded-xl px-1.5 text-[11px] font-semibold transition ${
                   editRulesForm.dayCountConvention === 'calendar' ||
                   editRulesForm.dayCountConvention === 'actual_30'
                     ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
@@ -1154,7 +1228,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
               <button
                 type="button"
                 onClick={() => setEditRulesForm((p) => ({ ...p, dayCountConvention: 'mahajani_30' }))}
-                className={`min-h-[38px] rounded-xl px-1.5 text-[11px] font-semibold transition ${
+                className={`min-h-[44px] rounded-xl px-1.5 text-[11px] font-semibold transition ${
                   editRulesForm.dayCountConvention === 'mahajani_30'
                     ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                     : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
@@ -1165,7 +1239,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
               <button
                 type="button"
                 onClick={() => setEditRulesForm((p) => ({ ...p, dayCountConvention: 'actual_365' }))}
-                className={`min-h-[38px] rounded-xl px-1.5 text-[11px] font-semibold transition ${
+                className={`min-h-[44px] rounded-xl px-1.5 text-[11px] font-semibold transition ${
                   editRulesForm.dayCountConvention === 'actual_365'
                     ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                     : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
@@ -1189,7 +1263,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
             </p>
           </div>
 
-          <label className="block cursor-pointer p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] space-y-0.5">
+          <label className="block cursor-pointer p-2.5 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] space-y-0.5">
             <div className="flex items-center justify-between">
               <span className="font-medium text-[var(--ink)]">
                 {hi ? 'शुरू दिन ब्याज में जोड़ें' : 'Include Start Day'}
@@ -1200,7 +1274,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 onChange={(e) =>
                   setEditRulesForm((p) => ({ ...p, includeStartDay: e.target.checked }))
                 }
-                className="rounded accent-[var(--brand)]"
+                className="w-5 h-5 rounded accent-[var(--brand)]"
               />
             </div>
             <span className="block text-[10px] text-[var(--ink-muted)]">
@@ -1210,7 +1284,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
             </span>
           </label>
 
-          <label className="block cursor-pointer p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] space-y-0.5">
+          <label className="block cursor-pointer p-2.5 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] space-y-0.5">
             <div className="flex items-center justify-between">
               <span className="font-medium text-[var(--ink)]">
                 {hi ? 'अंतिम दिन ब्याज में जोड़ें' : 'Include Closing Day'}
@@ -1221,7 +1295,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 onChange={(e) =>
                   setEditRulesForm((p) => ({ ...p, includeEndDay: e.target.checked }))
                 }
-                className="rounded accent-[var(--brand)]"
+                className="w-5 h-5 rounded accent-[var(--brand)]"
               />
             </div>
             <span className="block text-[10px] text-[var(--ink-muted)]">
@@ -1247,7 +1321,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                     minimumInterestDays: sanitizeAmountInput(e.target.value, 3, 0),
                   }))
                 }
-                className="w-full min-h-[40px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
+                className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
               />
               <p className="text-[10px] text-[var(--ink-muted)] mt-0.5 leading-tight">
                 {hi
@@ -1264,7 +1338,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 onChange={(e) =>
                   setEditRulesForm((p) => ({ ...p, reminderDayOfMonth: e.target.value }))
                 }
-                className="w-full min-h-[40px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
+                className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
               >
                 <option value="">{hi ? 'बंद' : 'Off'}</option>
                 {[1, 5, 10, 15, 20, 25, 28].map((d) => (
@@ -1280,7 +1354,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
             <button
               type="button"
               onClick={() => setEditRulesForm((p) => ({ ...p, roundingMode: 'exact_paise' }))}
-              className={`min-h-[36px] rounded-xl font-semibold transition ${
+              className={`min-h-[44px] rounded-xl font-semibold transition ${
                 editRulesForm.roundingMode === 'exact_paise'
                   ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                   : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
@@ -1291,7 +1365,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
             <button
               type="button"
               onClick={() => setEditRulesForm((p) => ({ ...p, roundingMode: 'nearest_rupee' }))}
-              className={`min-h-[36px] rounded-xl font-semibold transition ${
+              className={`min-h-[44px] rounded-xl font-semibold transition ${
                 editRulesForm.roundingMode === 'nearest_rupee'
                   ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                   : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
@@ -1309,7 +1383,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
               type="text"
               value={editRulesForm.note}
               onChange={(e) => setEditRulesForm((p) => ({ ...p, note: e.target.value }))}
-              className="w-full min-h-[42px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
+              className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
             />
           </div>
         </form>
@@ -1760,7 +1834,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                         key={freq}
                         type="button"
                         onClick={() => setRevCompoundFrequency(freq)}
-                        className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-semibold transition ${
+                        className={`min-h-[44px] px-2.5 rounded-xl text-[11px] font-semibold transition ${
                           revCompoundFrequency === freq
                             ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                             : 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]'
@@ -2202,7 +2276,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                   required
                   value={youGaveGotDate}
                   onChange={(e) => setYouGaveGotDate(e.target.value)}
-                  className="w-full min-h-[42px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
+                  className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                 />
               </div>
             ) : (
@@ -2217,7 +2291,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                     required
                     value={youGaveGotDate}
                     onChange={(e) => setYouGaveGotDate(e.target.value)}
-                    className="w-full min-h-[42px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
+                    className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
                   />
                 </div>
 
@@ -2234,7 +2308,17 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                             ? 'बिना ब्याज (0%)'
                             : '0% No Interest'
                           : `${youGaveGotRatePct}% / ${
-                              youGaveGotRatePeriod === 'month' ? (hi ? 'माह' : 'mo') : hi ? 'साल' : 'yr'
+                              youGaveGotRateInputMode === 'pct_day'
+                                ? hi
+                                  ? 'दिन'
+                                  : 'day'
+                                : youGaveGotRatePeriod === 'month'
+                                  ? hi
+                                    ? 'माह'
+                                    : 'mo'
+                                  : hi
+                                    ? 'साल'
+                                    : 'yr'
                             } · ${
                               youGaveGotInterestType === 'compound'
                                 ? `${hi ? 'चक्रवृद्धि' : 'Compound'} (${getCompoundFrequencyLabel(youGaveGotCompoundFreq, hi)})`
@@ -2268,7 +2352,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                             setYouGaveGotRatePct('0');
                           }
                         }}
-                        className={`min-h-[30px] px-2.5 rounded-lg text-[10px] font-bold transition ${
+                        className={`min-h-[44px] px-3 rounded-lg text-[11px] font-bold transition ${
                           parseFloat(youGaveGotRatePct) === 0
                             ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
                             : 'bg-[var(--surface)] border border-[var(--glass-border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -2279,7 +2363,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowRateEdit((v) => !v)}
-                        className="min-h-[30px] px-2 rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--brand)] active:scale-95 transition"
+                        className="min-h-[44px] px-3 rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] text-[11px] font-bold text-[var(--brand)] active:scale-95 transition"
                       >
                         {showRateEdit ? (hi ? 'छुपाएं' : 'Hide') : hi ? 'दर बदलें' : 'Change'}
                       </button>
@@ -2300,9 +2384,9 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                             value={youGaveGotRatePct}
                             onKeyDown={blockNonNumericKeys}
                             onChange={(e) =>
-                              setYouGaveGotRatePct(sanitizeAmountInput(e.target.value, 5, 2))
+                              setYouGaveGotRatePct(sanitizeAmountInput(e.target.value, 5, 3))
                             }
-                            className="w-full min-h-[36px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-2 text-xs font-bold text-[var(--ink)] outline-none"
+                            className="w-full min-h-[44px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-2 text-xs font-bold text-[var(--ink)] outline-none"
                           />
                         </div>
                         <div>
@@ -2310,13 +2394,25 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                             {hi ? 'अवधि' : 'Period'}
                           </label>
                           <select
-                            value={youGaveGotRatePeriod}
-                            onChange={(e) =>
-                              setYouGaveGotRatePeriod(e.target.value as InterestRatePeriod)
+                            value={
+                              youGaveGotRateInputMode === 'pct_day'
+                                ? 'day'
+                                : youGaveGotRatePeriod
                             }
-                            className="w-full min-h-[36px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-1.5 text-xs text-[var(--ink)] outline-none"
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === 'day') {
+                                setYouGaveGotRateInputMode('pct_day');
+                                setYouGaveGotRatePeriod('month');
+                              } else {
+                                setYouGaveGotRateInputMode(val === 'year' ? 'pct_year' : 'pct_month');
+                                setYouGaveGotRatePeriod(val as InterestRatePeriod);
+                              }
+                            }}
+                            className="w-full min-h-[44px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-1.5 text-xs text-[var(--ink)] outline-none"
                           >
                             <option value="month">{hi ? 'माह' : 'Month'}</option>
+                            <option value="day">{hi ? 'दैनिक' : 'Daily'}</option>
                             <option value="year">{hi ? 'साल' : 'Year'}</option>
                           </select>
                         </div>
@@ -2329,7 +2425,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                             onChange={(e) =>
                               setYouGaveGotDayConv(e.target.value as DayCountConvention)
                             }
-                            className="w-full min-h-[36px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-1.5 text-xs text-[var(--ink)] outline-none"
+                            className="w-full min-h-[44px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-1.5 text-xs text-[var(--ink)] outline-none"
                           >
                             <option value="mahajani_30">{hi ? 'महाजनी 30' : 'Mahajani'}</option>
                             <option value="calendar">{hi ? 'असली दिन / 30' : 'Actual / 30'}</option>
@@ -2348,7 +2444,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                             onChange={(e) =>
                               setYouGaveGotInterestType(e.target.value as InterestType)
                             }
-                            className="w-full min-h-[36px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-1.5 text-xs font-semibold text-[var(--ink)] outline-none"
+                            className="w-full min-h-[44px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-1.5 text-xs font-semibold text-[var(--ink)] outline-none"
                           >
                             <option value="simple">{hi ? 'साधारण (Simple)' : 'Simple'}</option>
                             <option value="compound">{hi ? 'चक्रवृद्धि (Compound)' : 'Compound'}</option>
@@ -2365,7 +2461,7 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                               onChange={(e) =>
                                 setYouGaveGotCompoundFreq(e.target.value as CompoundFrequency)
                               }
-                              className="w-full min-h-[36px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-1.5 text-xs font-semibold text-[var(--ink)] outline-none"
+                              className="w-full min-h-[44px] rounded-lg bg-[var(--surface)] border border-[var(--glass-border)] px-1.5 text-xs font-semibold text-[var(--ink)] outline-none"
                             >
                               <option value="monthly">{hi ? 'मासिक' : 'Monthly'}</option>
                               <option value="quarterly">{hi ? 'तिमाही' : 'Quarterly'}</option>
@@ -2390,11 +2486,182 @@ export const InterestModals: React.FC<InterestModalsProps> = ({
                 placeholder={hi ? 'जैसे: नकद, UPI, बिल...' : 'e.g. Cash, UPI, settlement'}
                 value={youGaveGotNote}
                 onChange={(e) => setYouGaveGotNote(e.target.value)}
-                className="w-full min-h-[40px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
+                className="w-full min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-[var(--ink)] text-xs outline-none"
               />
             </div>
           </form>
         )}
+      </DetentSheetOverlay>
+
+      {/* SHEET 9: Optional Post-Save WhatsApp / SMS Preview */}
+      <DetentSheetOverlay
+        open={Boolean(postSavePreview)}
+        onClose={onClosePostSavePreview}
+        title={postSavePreview?.title || (hi ? 'सेव हो गया · संदेश भेजें?' : 'Saved · Share Update?')}
+        subtitle={
+          postSavePreview
+            ? `${postSavePreview.personName}${postSavePreview.phone ? ` · ${postSavePreview.phone}` : ''}`
+            : undefined
+        }
+        initialDetent="peek"
+        allowDetentToggle={false}
+        maxWidthClass="max-w-[440px]"
+        footer={
+          <button
+            type="button"
+            onClick={onClosePostSavePreview}
+            className="w-full min-h-[48px] rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-bold text-sm active:scale-95 transition"
+          >
+            {hi ? 'पूरा हुआ (बंद करें)' : 'Done'}
+          </button>
+        }
+      >
+        {postSavePreview && (
+          <div className="space-y-3 text-xs">
+            <div>
+              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                {hi ? 'WhatsApp / SMS संदेश प्रीव्यू (बदल सकते हैं)' : 'Message Preview (Optional · Editable)'}
+              </label>
+              <textarea
+                rows={5}
+                value={postSavePreview.message}
+                onChange={(e) => onUpdatePostSaveMessage(e.target.value)}
+                className="w-full rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] p-3 text-xs text-[var(--ink)] leading-relaxed font-tabular outline-none focus:ring-2 focus:ring-[var(--brand)]"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => onSendPostSaveWhatsApp(postSavePreview.message, postSavePreview.phone)}
+                className="min-h-[44px] rounded-xl bg-[var(--debit-green)] text-white font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" />
+                <span>WhatsApp</span>
+              </button>
+              <a
+                href={buildSmsUrl(postSavePreview.phone || '', postSavePreview.message)}
+                className="min-h-[44px] rounded-xl bg-[var(--brand)] text-[var(--brand-fg)] font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
+              >
+                <Smartphone className="w-4 h-4 shrink-0" />
+                <span>SMS</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => onCopyPostSaveMessage(postSavePreview.message)}
+                className="min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)] font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
+              >
+                <Copy className="w-4 h-4 shrink-0" />
+                <span>{hi ? 'कॉपी' : 'Copy'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </DetentSheetOverlay>
+
+      {/* SHEET 10: Mobile-Friendly PDF Statement Date Range Picker */}
+      <DetentSheetOverlay
+        open={showPdfRangeModal}
+        onClose={onClosePdfRangeModal}
+        title={hi ? 'PDF स्टेटमेंट तारीख चुनें' : 'PDF Statement Date Range'}
+        subtitle={pdfTitle}
+        initialDetent="peek"
+        allowDetentToggle={false}
+        maxWidthClass="max-w-[440px]"
+        footer={
+          <button
+            type="button"
+            onClick={onConfirmExportPdf}
+            disabled={pdfMatchStats.loanCount === 0}
+            className="w-full min-h-[48px] rounded-full bg-[var(--brand)] text-[var(--brand-fg)] font-extrabold text-sm tactile-key-primary flex items-center justify-center gap-2 active:scale-95 transition disabled:opacity-45"
+          >
+            <FileText className="w-4 h-4" />
+            <span>{hi ? 'PDF स्टेटमेंट डाउनलोड करें' : 'Download PDF Statement'}</span>
+          </button>
+        }
+      >
+        <div className="space-y-3 text-xs font-tabular">
+          <div className="grid grid-cols-2 gap-1.5">
+            {(() => {
+              const today = getTodayIso();
+              const monthStart = `${today.slice(0, 7)}-01`;
+              const last30 = addDaysToIso(today, -30);
+              const presets: Array<{ id: string; label: string; from: string; to: string }> = [
+                { id: 'all', label: hi ? 'सभी तारीख' : 'All Time', from: '', to: today },
+                { id: 'month', label: hi ? 'इस महीने' : 'This Month', from: monthStart, to: today },
+                { id: '30d', label: hi ? 'पिछले 30 दिन' : 'Last 30 Days', from: last30, to: today },
+                ...(pdfCurrentFyRange
+                  ? [
+                      {
+                        id: 'fy',
+                        label: hi ? 'चालू वित्त वर्ष' : 'Current FY',
+                        from: pdfCurrentFyRange.startIso,
+                        to: pdfCurrentFyRange.endIso < today ? pdfCurrentFyRange.endIso : today,
+                      },
+                    ]
+                  : []),
+              ];
+              return presets.map((preset) => {
+                const isSelected = pdfFromDate === preset.from && pdfToDate === preset.to;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setPdfFromDate(preset.from);
+                      setPdfToDate(preset.to);
+                    }}
+                    className={`min-h-[44px] px-3 rounded-xl font-bold text-xs transition ${
+                      isSelected
+                        ? 'bg-[var(--brand)] text-[var(--brand-fg)]'
+                        : 'bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[var(--ink)]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              });
+            })()}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="min-w-0">
+              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                {hi ? 'तारीख से (From)' : 'From Date'}
+              </label>
+              <input
+                type="date"
+                value={pdfFromDate}
+                max={pdfToDate || undefined}
+                onChange={(e) => setPdfFromDate(e.target.value)}
+                className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs text-[var(--ink)] outline-none"
+              />
+            </div>
+            <div className="min-w-0">
+              <label className="block text-[11px] font-semibold text-[var(--ink-muted)] mb-1">
+                {hi ? 'तारीख तक (To)' : 'To Date'}
+              </label>
+              <input
+                type="date"
+                value={pdfToDate}
+                min={pdfFromDate || undefined}
+                onChange={(e) => setPdfToDate(e.target.value || getTodayIso())}
+                className="w-full min-w-0 min-h-[44px] rounded-xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3 text-xs text-[var(--ink)] outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-[var(--surface-subtle)] border border-[var(--glass-border)] px-3.5 py-2.5 flex items-center justify-between">
+            <span className="text-[11px] text-[var(--ink-muted)] font-medium">
+              {hi ? 'चयनित अवधि का सारांश' : 'Matching Summary'}
+            </span>
+            <span className="text-xs font-bold text-[var(--ink)]">
+              {hi
+                ? `${pdfMatchStats.loanCount} खाते · ${pdfMatchStats.txCount} प्रविष्टियां`
+                : `${pdfMatchStats.loanCount} ${pdfMatchStats.loanCount === 1 ? 'loan' : 'loans'} · ${pdfMatchStats.txCount} entries`}
+            </span>
+          </div>
+        </div>
       </DetentSheetOverlay>
 
       {/* DIALOGS: Pause, Delete, Reverse Event, Re-open Loan */}

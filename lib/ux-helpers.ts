@@ -426,3 +426,24 @@ export function buildReadOnlyPartyStatementHtml(params: {
 
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtmlSafe(params.partyName)} ${hi ? 'खाता विवरण' : 'Statement'}</title><style>body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;padding:16px;max-width:640px;margin:0 auto}header{background:#0f172a;color:#fff;padding:16px;border-radius:14px;margin-bottom:14px}table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0}th,td{padding:10px 12px;border-bottom:1px solid #f1f5f9;font-size:13px;text-align:left}th{background:#f1f5f9;font-size:11px;text-transform:uppercase}</style></head><body><header><div style="font-size:12px;opacity:.7">${escapeHtmlSafe(params.shopName)} · ${hi ? 'खाता विवरण' : 'Read-Only Statement'} (${escapeHtmlSafe(params.fyLabel)})</div><h2 style="margin:4px 0 2px">${escapeHtmlSafe(params.partyName)}</h2><div style="font-size:14px;font-weight:700">${escapeHtmlSafe(netText)}</div>${params.upiId && params.balance > 0 ? `<div style="margin-top:6px;font-size:12px">UPI: ${escapeHtmlSafe(params.upiId)}</div>` : ''}</header><table><thead><tr><th>${hi ? 'तारीख' : 'Date'}</th><th>${hi ? 'विवरण' : 'Details'}</th><th style="text-align:right">${hi ? 'राशि' : 'Amount'}</th></tr></thead><tbody>${rows || `<tr><td colspan="3">${hi ? 'इस अवधि में कोई एंट्री नहीं।' : 'No entries in selected period.'}</td></tr>`}</tbody></table></body></html>`;
 }
+
+export function buildTransactionMetaParts(params: {
+  timeLabel: string;
+  createdByName?: string;
+  gallaSynced?: boolean;
+  showStaffAudit?: boolean;
+}): string[] {
+  const parts: string[] = [];
+  if (params.timeLabel) parts.push(params.timeLabel);
+  const creator = (params.createdByName || '').trim();
+  if (
+    params.showStaffAudit &&
+    creator &&
+    creator !== 'Shop Owner' &&
+    creator !== 'मालिक'
+  ) {
+    parts.push(creator);
+  }
+  if (params.gallaSynced) parts.push('Cashbook');
+  return parts;
+}

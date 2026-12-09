@@ -880,7 +880,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                   handleOpenAddModal('customer');
                 }}
                 aria-label={copy.add}
-                className="min-h-[38px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs will-change-transform"
+                className="min-h-[44px] px-3.5 rounded-full bg-[var(--brand)] text-[var(--brand-fg)] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs will-change-transform"
               >
                 <Plus className="w-3.5 h-3.5" strokeWidth={1.6} />
                 <span>{copy.add}</span>
@@ -1714,7 +1714,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                         haptics.tap();
                         setQuickNote(preset);
                       }}
-                      className={`min-h-[38px] px-3 rounded-xl text-[11px] font-bold whitespace-nowrap shrink-0 active:scale-95 transition ${
+                      className={`min-h-[40px] px-3 rounded-xl text-[11px] font-bold whitespace-nowrap shrink-0 active:scale-95 transition ${
                         quickNote === preset
                           ? 'bg-[var(--brand-tint)] text-[var(--brand-accent)]'
                           : 'liquid-glass text-[var(--ink-muted)]'
@@ -1732,7 +1732,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                     value={quickNote}
                     onChange={(e) => setQuickNote(e.target.value)}
                     placeholder={activeAdaptation.quickNotePlaceholder}
-                    className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] pl-3.5 pr-14 text-base font-semibold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
+                    className="w-full min-h-[44px] rounded-2xl bg-[var(--app-bg)] pl-3.5 pr-20 text-base font-semibold text-[var(--ink)] outline-none focus:ring-2 focus:ring-[var(--brand)]"
                   />
                   <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
                     {quickNote && (
@@ -1740,7 +1740,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                         type="button"
                         onClick={() => setQuickNote('')}
                         aria-label="Clear note"
-                        className="w-6 h-6 rounded-full bg-[var(--surface)] text-[var(--ink-muted)] flex items-center justify-center hover:text-[var(--ink)]"
+                        className="w-8 h-8 rounded-full bg-[var(--surface)] text-[var(--ink-muted)] flex items-center justify-center hover:text-[var(--ink)]"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -2109,7 +2109,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                         haptics.tap();
                         setNewDueDate(computeDateOffsetIso(preset.days));
                       }}
-                      className="min-h-[26px] px-2 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap active:scale-95 transition"
+                      className="min-h-[36px] px-2.5 rounded-full bg-[var(--surface-subtle)] border border-[var(--glass-border)] text-[10px] font-bold text-[var(--ink)] whitespace-nowrap active:scale-95 transition"
                     >
                       {preset.label}
                     </button>
@@ -2121,7 +2121,7 @@ export const CashKhataFeed: React.FC<CashKhataFeedProps> = ({
                         haptics.tap();
                         setNewDueDate('');
                       }}
-                      className="min-h-[26px] px-1.5 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
+                      className="min-h-[36px] px-2 rounded-full text-[10px] font-bold text-[var(--ink-muted)] hover:text-[var(--credit-red)]"
                     >
                       {copy.isHindi ? 'साफ़' : 'Clear'}
                     </button>

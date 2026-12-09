@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildReadOnlyPartyStatementHtml,
+  buildTransactionMetaParts,
   checkGallaDeficitWarning,
   computeDateOffsetIso,
   computeProjectedLedgerBalance,
@@ -117,4 +118,46 @@ test('checks Galla physical cash deficit warnings, RBAC roles, Stealth amounts, 
   });
   assert.equal(html.includes('<script>alert(1)</script>'), false);
   assert.ok(html.includes('Receivable Due: ₹1,500'));
+});
+
+test('never emits Shop Owner default label in transaction row metadata', () => {
+  assert.deepEqual(
+    buildTransactionMetaParts({
+      timeLabel: '11:44 am',
+      createdByName: 'Shop Owner',
+      gallaSynced: false,
+      showStaffAudit: false,
+    }),
+    ['11:44 am']
+  );
+
+  assert.deepEqual(
+    buildTransactionMetaParts({
+      timeLabel: '11:44 am',
+      createdByName: 'Shop Owner',
+      gallaSynced: false,
+      showStaffAudit: true,
+    }),
+    ['11:44 am']
+  );
+
+  assert.deepEqual(
+    buildTransactionMetaParts({
+      timeLabel: '11:44 am',
+      createdByName: 'मालिक',
+      gallaSynced: true,
+      showStaffAudit: true,
+    }),
+    ['11:44 am', 'Cashbook']
+  );
+
+  assert.deepEqual(
+    buildTransactionMetaParts({
+      timeLabel: '11:44 am',
+      createdByName: 'Ramesh Staff',
+      gallaSynced: true,
+      showStaffAudit: true,
+    }),
+    ['11:44 am', 'Ramesh Staff', 'Cashbook']
+  );
 });

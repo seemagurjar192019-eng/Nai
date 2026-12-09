@@ -123,7 +123,9 @@ export const PartyLedgerCard: React.FC<PartyLedgerCardProps> = ({
     ? isHi
       ? `सीमा पार · ${formatINR(account.creditLimit || 0)}`
       : `Over Limit · ${formatINR(account.creditLimit || 0)}`
-    : account.lastNote && account.lastNote !== 'Added Today'
+    : account.lastNote &&
+        account.lastNote !== 'Added Today' &&
+        account.lastNote !== 'No recent transactions'
       ? account.lastNote
       : account.dueDate
         ? isHi

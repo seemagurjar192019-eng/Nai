@@ -225,4 +225,73 @@ describe('Standard PDF Statement Generator', () => {
     assert.ok(bataidariPdf.includes('BATAIDARI'));
     assert.ok(bataidariPdf.includes('Hariram'));
   });
+
+  it('filters Byaj Khata PDF by custom fromDate..toDate range and renders Paid Interest and Prin/Int split rows', () => {
+    const olderSettledLoan: InterestLoan = {
+      id: 'l_old',
+      businessId: 'biz_1',
+      personName: 'Excluded Early Settled',
+      direction: 'given',
+      principal: 10000,
+      currentPrincipal: 0,
+      ratePct: 2,
+      ratePeriod: 'month',
+      interestType: 'simple',
+      startDate: '2025-01-01',
+      settledAt: '2025-12-31',
+      isPaused: false,
+      payments: [],
+      principalAdditions: [],
+      createdAt: '2025-01-01T00:00:00Z',
+      updatedAt: '2025-12-31T00:00:00Z',
+    };
+
+    const rangedLoan: InterestLoan = {
+      id: 'l_range',
+      businessId: 'biz_1',
+      personName: 'Gopal Verma',
+      direction: 'given',
+      principal: 20000,
+      currentPrincipal: 18800,
+      ratePct: 2,
+      ratePeriod: 'month',
+      interestType: 'simple',
+      dayCountConvention: 'mahajani_30',
+      startDate: '2026-01-01',
+      isPaused: false,
+      payments: [
+        {
+          id: 'pay_range_1',
+          loanId: 'l_range',
+          paymentDate: '2026-04-01', // 3m int = 1200; paid 2400 => Prin 1200 + Int 1200
+          amount: 2400,
+          allocation: 'interest-first',
+          interestDeducted: 1200,
+          principalDeducted: 1200,
+          createdAt: '2026-04-01T00:00:00Z',
+        },
+      ],
+      principalAdditions: [],
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-04-01T00:00:00Z',
+    };
+
+    const decoded = decodePdfPrefix(
+      buildInterestStatementPdfBase64({
+        businessName: biz.name,
+        loans: [olderSettledLoan, rangedLoan],
+        fyLabel: 'FY 2026-27',
+        refDateIso: '2026-06-30',
+        fromDate: '2026-04-01',
+        toDate: '2026-06-30',
+      })
+    );
+    assert.ok(decoded.startsWith('%PDF-'));
+    assert.ok(decoded.includes('2026-04-01 to 2026-06-30'));
+    assert.ok(decoded.includes('Gopal Verma'));
+    assert.ok(decoded.includes('Paid Interest'));
+    assert.ok(decoded.includes('Prin Rs.'));
+    assert.ok(!decoded.includes('Excluded Early Settled'));
+  });
 });
+

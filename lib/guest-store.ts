@@ -551,7 +551,7 @@ export function applyCreateAccount(
     dueDate: clampStr(params.dueDate, 24),
     ...(limitVal > 0 ? { creditLimit: limitVal } : {}),
     balance: 0,
-    lastNote: 'Added Today',
+    lastNote: '',
     lastActivityAt: new Date().toISOString(),
   };
   return {
@@ -633,9 +633,7 @@ export function applyAddTransactionAtomic(
   const nowIso = params.billDate || new Date().toISOString();
   const delta = params.direction === 'given' ? cleanAmount : -cleanAmount;
   const txId = makeGuestId('tx');
-  const noteSummary =
-    clampStr(params.note, 160) ||
-    `${params.direction === 'given' ? 'Credit' : 'Payment'} ${formatExactINR(cleanAmount)}`;
+  const userNote = clampStr(params.note, 160);
   const shouldSyncGalla = Boolean(params.syncToGalla);
 
   let nextAccounts: LedgerAccount[];
@@ -651,7 +649,7 @@ export function applyAddTransactionAtomic(
     resolvedAccount = {
       ...liveMatch,
       balance: nextBalance,
-      lastNote: noteSummary,
+      lastNote: userNote,
       lastActivityAt: nowIso,
     };
     const existsInVault = vault.accounts.some((a) => a.id === liveMatch.id);
@@ -671,7 +669,7 @@ export function applyAddTransactionAtomic(
       phone: '',
       dueDate: '',
       balance: delta,
-      lastNote: noteSummary,
+      lastNote: userNote,
       lastActivityAt: nowIso,
     };
     nextAccounts = [resolvedAccount, ...vault.accounts];
@@ -720,7 +718,10 @@ export function applyAddTransactionAtomic(
         mode: params.syncToGalla.mode,
         category,
         amount: cleanAmount,
-        note: clampStr(`${resolvedAccount.name}: ${noteSummary}`, 200),
+        note: clampStr(
+          userNote ? `${resolvedAccount.name}: ${userNote}` : resolvedAccount.name,
+          200
+        ),
         entryDate: clampStr(nowIso, 40),
         linkedRefId: txId,
         ...(params.createdByName ? { actorName: clampStr(params.createdByName, 80) } : {}),
@@ -753,7 +754,7 @@ function recalculateAccountSummary(
     return {
       ...account,
       balance: 0,
-      lastNote: 'No recent transactions',
+      lastNote: '',
     };
   }
   const sorted = [...accountTxs].sort((a, b) => b.billDate.localeCompare(a.billDate));
@@ -763,9 +764,7 @@ function recalculateAccountSummary(
   }
   nextBalance = Math.round(nextBalance * 100) / 100;
   const latest = sorted[0];
-  const lastNote =
-    clampStr(latest.note, 160) ||
-    `${latest.direction === 'given' ? 'Credit' : 'Payment'} ${formatExactINR(latest.amount)}`;
+  const lastNote = clampStr(latest.note, 160);
   return {
     ...account,
     balance: nextBalance,
@@ -1379,7 +1378,7 @@ export function applyRestoreBusinessBackup(
         ...(a.promiseDate ? { promiseDate: clampStr(String(a.promiseDate), 24) } : {}),
         ...(a.promiseNote ? { promiseNote: clampStr(String(a.promiseNote), 160) } : {}),
         balance: Math.round((Number(a.balance) || 0) * 100) / 100,
-        lastNote: clampStr(String(a.lastNote || 'Restored'), 160),
+        lastNote: clampStr(String(a.lastNote || ''), 160),
         lastActivityAt: clampStr(String(a.lastActivityAt || new Date().toISOString()), 40),
       });
     }

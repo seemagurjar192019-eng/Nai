@@ -385,7 +385,11 @@ export const AgricultureDealersView: React.FC<AgricultureDealersViewProps> = ({
                       </span>
                     </div>
                     <p className="text-xs text-[var(--ink-muted)] truncate">
-                      {acc.lastNote ||
+                      {(acc.lastNote &&
+                        acc.lastNote !== 'Added Today' &&
+                        acc.lastNote !== 'No recent transactions'
+                        ? acc.lastNote
+                        : '') ||
                         (acc.kind === 'supplier'
                           ? hi
                             ? 'खाद / बीज / डीज़ल'

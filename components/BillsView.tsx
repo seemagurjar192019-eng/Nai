@@ -890,7 +890,11 @@ export const BillsView: React.FC<BillsViewProps> = ({
                       </p>
                       <p className="text-[11px] font-medium text-[var(--ink-muted)] mt-0.5 leading-snug truncate">
                         {b.items.length} {hi ? 'सामान' : 'item(s)'} · {formatDateTime(b.billDate)}
-                        {b.createdByName ? ` · ${b.createdByName}` : ''}
+                        {b.createdByName &&
+                        b.createdByName !== 'Shop Owner' &&
+                        b.createdByName !== 'मालिक'
+                          ? ` · ${b.createdByName}`
+                          : ''}
                       </p>
                     </div>
                   </button>
